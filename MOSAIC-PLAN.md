@@ -138,10 +138,15 @@ it has one home).
 - Earlier ring mockup in Mosaic's old palette (superseded by the astrolabe art):
   https://claude.ai/artifact/At4aF9T8sNjXRMZxnXLYfW
 
-## 8. What "proven" means (proposed; settled in the build plan)
+## 8. What "proven" means — LOCKED (user, 2026-10-18)
 
-*The regression cases every change must keep are in `CLAUDE.md` §11. This section is the
-milestone definition.*
+**Proven = all three, with no waiting period:**
+1. Every item below.
+2. Every regression case in `CLAUDE.md` §11, observed on a real server at least once.
+3. Your mod loop running on Mosaic, not Funcom's launcher.
+
+Then come the 2.0.0 release and the cutover. The order of work is
+`docs/design/build-plan.md` (LOCKED).
 
 - **Conan:**
   - Stop and Restart never lose a save, every time. Proven by a complete exit sequence

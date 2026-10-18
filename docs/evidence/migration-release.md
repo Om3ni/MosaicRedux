@@ -41,6 +41,12 @@ Read-only. Secrets were redacted when printed.
   `root\steamapps\workshop\content\<app>`. Funcom's launcher instead runs SteamCMD with
   `+force_install_dir <install>`, so its Workshop content lands **inside the install**
   (`…\ConanExilesDedicatedServer\steamapps\workshop\content\440900`, DSL log 2026-10-18).
+  - **Updated 2026-10-18 (later): the Workshop part above is wrong.** `paths.rs:61-65` builds
+    it from `install_dir`, not the root. A grep had shown those lines without their base, and
+    it was misread. On disk, the old Mosaic install's `modlist.txt` points at
+    `C:\Mosaic\ConanExilesDedicatedServer\steamapps\workshop\content\440900\…`, and
+    `C:\Mosaic\steamapps\` holds only `libraryfolders.vdf`. **Both launchers keep Workshop
+    content inside the install.**
 
 ## 3. The frozen app's binary
 

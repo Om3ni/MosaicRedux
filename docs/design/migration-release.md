@@ -52,10 +52,12 @@ those places. The single exception is Q3, and it needs your OK.
   manager's SteamCMD is self-contained, so the apps can't interfere.
 - **Why slots never go in `C:\Mosaic\Mosaic-Backups`:** the frozen PZ app lists every slot
   there regardless of game, and can delete it.
-- **One-time consequence for (b):** that install's `modlist.txt` points Workshop lines at
+- ~~**One-time consequence for (b):** that install's `modlist.txt` points Workshop lines at
   `C:\Mosaic\steamapps\…` (the old shared root). Adopting it means re-downloading its one
-  Workshop mod into the install and repointing that line. It happens in Stopped, and is
-  shown to you before it's done.
+  Workshop mod into the install and repointing that line.~~
+  - **Correction 2026-10-18 (a fact, not a decision change):** that install already keeps its
+    Workshop content inside the install, so no repointing is ever needed (evidence §2,
+    updated).
 
 ## 3. Retiring Conan from the frozen app
 
