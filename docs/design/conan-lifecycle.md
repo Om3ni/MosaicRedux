@@ -1,0 +1,184 @@
+# Conan manager — lifecycle design (LOCKED 2026-10-17)
+
+Grounded in `docs/evidence/conan-official-launcher-shutdown.md`. Governed by plan §5 rule 8
+(**process truth, not clocks**) and the rule that **mod files change only while the server is
+stopped**. Anything marked *verify* is a hypothesis until observed.
+
+## 1. The processes the manager deals with
+
+| Process | Role | Identity (never the image name alone) |
+|---|---|---|
+| `ConanSandboxServer.exe` (stub) | spawned by the manager; starts the server; exits with it | path under the instance folder + PID + creation time |
+| `ConanSandboxServer-Win64-Shipping.exe` | **the server** | path under the instance folder + PID + creation time; child of the stub |
+| `steamcmd.exe` | updates for the server and Workshop mods | spawned by the manager; one at a time per install |
+| `UnrealEditor.exe` (the Dev Kit) | launched from the GUI; the cook needs it closed | path under the configured Dev Kit root |
+| Deploy(t).py (cook + push) | external tool for now | — (§8) |
+| Game client | launched from the GUI only; never supervised | — |
+
+## 2. Server states
+
+Every state is defined by process facts. No state is entered because time passed.
+
+| State | Defined by |
+|---|---|
+| **Unknown** | the manager hasn't observed yet (startup, before reconciliation). Never shown as Stopped. |
+| **Stopped** | no server process exists under the instance folder |
+| **Starting** | our server process is alive, not yet ready |
+| **Running** | alive and ready. Ready = **owns its game + query ports** (approved as the primary signal; confirm at implementation that the binding coincides with readiness), cross-checked against the `LogServerStats` line |
+| **Stopping** | a stop was requested and the process is still alive |
+| **Stalled** | alive, but **no CPU and no I/O progress** across consecutive observations. A reported state, never a kill trigger |
+| **Updating** | SteamCMD is running against this install (the server is stopped by definition) |
+| **Crashed** | the process exited without a requested stop and **without** the clean exit sequence (no `Log file closed`, a non-zero exit code, or a fresh crash dump). Exit code and log tail are captured. Recovery: `conan-automation.md` §4. *(Amended 2026-10-18: "Failed" split in two.)* |
+| **Stopped outside Mosaic** | the process exited without a requested stop **with** the full clean exit sequence (`Log file closed`, exit code 0, no `-wal`): someone closed it on purpose, or Windows ended the session. Never restarted. *(Added 2026-10-18; evidence: the 13:44:02 exit in `docs/evidence/conan-automation.md`.)* |
+| **Foreign** | a server is running from this folder that the manager didn't start or can't verify. Reported, never touched without an explicit decision |
+
+## 3. Start
+
+1. **Preflight** (each failure is reported, never worked around):
+   - **Collisions:** no other process owns the instance's ports or runs from its folder.
+   - **Last shutdown clean?** If `game_0.db-wal` exists while no server is running, the last
+     exit was unclean. Run `PRAGMA integrity_check` on a copy before booting and report the
+     result.
+   - **Mod files settled:** no SteamCMD running; the modlist resolves.
+   - **Memory:** compare free RAM with this instance's **peak working set from its last run**
+     (a recorded process fact, not a guess). Warn if it won't fit. Today's evidence: client
+     9.8 GB + server 8.7 GB, plus the Dev Kit at ~11 GB, on a 32 GB machine.
+2. **Spawn** the stub the way Funcom does: no `-log`, same argument family. Spawn it detached
+   from the manager: no kill-on-close job object, so a manager exit never takes the server
+   with it. Apply CPU affinity and priority if configured (§9).
+3. **Identify** the Shipping child by parent PID + path. Record PID + creation time.
+4. **Starting → Running** when the ready facts appear. **Starting → Crashed** (start failed)
+   if the process exits first.
+
+## 4. Stop: requested → acknowledged → verified
+
+1. **Requested:** post `WM_CLOSE` to the `Conan Exiles Control Window` owned by our Shipping
+   process. That's the vendor's method. No RCON is needed.
+   - If there's no control window (e.g. hung during boot), say so, and offer the explicit
+     force-kill decision.
+2. **Acknowledged:** the control window disappears. **Verified:** it vanished within 0.18 s
+   of the request, in step with `Engine exit requested` (10 ms) in the log. Either fact
+   counts; the window is the process-level one.
+3. **Progress:** while alive, CPU and I/O counters are sampled to drive the UI. "Stopping"
+   shows activity; Stalled appears only if both CPU and I/O are flat. **There is no timeout.**
+   Evidence: shutdowns of 68 s and 5 min 23 s, with up to 4 min 51 s of log silence at one
+   core and zero disk I/O.
+4. **Exited:** the Shipping process handle signals; the stub follows; the exit code is
+   recorded.
+5. **Verified:**
+   - `Log file closed` present
+   - no `game_0.db-wal`/`-shm` left
+   - `PRAGMA integrity_check` = ok (on a copy)
+
+   Missing any of these → **Stopped (unverified)**, shown as such with the reason.
+
+**Force-kill** is never automatic. It's offered when Stalled, or when there's no control
+window. The user confirms each time, unless they've approved a per-instance policy: the
+equivalent of Funcom's opt-in Zombie Check, expressed as **"stalled + not answering the query
+port", never as "N minutes". That is the only automatic trigger an instance can opt into.** It always ends as **Stopped (unverified)**, and the next start runs
+the integrity preflight.
+
+## 5. Restart and "apply new build"
+
+- **Restart = Stop (verified) → Start.** A Stop that ends unverified halts the restart and
+  reports. It never boots on top of an unknown state.
+- **Apply new build = Stop (verified) → update mods while stopped (SteamCMD) → Start.** This
+  is the only way mod files change. It structurally prevents the 16:12 swap of a `.pak` under
+  a running server.
+- **Warnings before a restart:** RCON `broadcast` when RCON is available. That's an optional
+  transport and never required for the stop itself. If the query port reports zero players,
+  the warning countdown is skipped (the vendor's "early shutdown"). The scheduling policy is
+  topic 5.
+
+## 6. The manager's own lifecycle
+
+- **One manager per Conan install,** enforced by a named mutex keyed on the install path (as
+  the vendor does).
+- **Starting:** it **autostarts at logon by default** via the `Run` key (the vendor's
+  "Autostart with Windows"), with a user setting to turn that off. The GUI also starts it if
+  it isn't running, detached, so closing the GUI never stops it. A Windows service for a
+  headless box is later.
+- **Exit:** the manager's exit never stops a server. Its own crash leaves the server running,
+  to be reattached.
+
+## 7. Reattach (manager restart or upgrade)
+
+1. State = **Unknown** until reconciled.
+2. Find server processes by path under the instance folder.
+   - **Recorded PID + creation time match** → adopt as **Running** (or Stopping, if a stop was
+     in flight).
+   - **A server from this folder that doesn't match the record** → **Foreign.**
+   - **None** → Stopped. Run the `-wal` check (§3).
+3. Never launch a second server because adoption was uncertain.
+4. **GUI ↔ manager version handshake** on connect. On a mismatch, the GUI shows it and offers
+   to restart the manager. Restarting the manager is safe by construction (step 2).
+
+## 8. Dev Kit and the dev loop
+
+- **Launch the Dev Kit** from the Conan GUI. The manager runs
+  `<DevKitRoot>\Engine\Binaries\Win64\UnrealEditor.exe "<DevKitRoot>\UE4\ConanSandbox.uproject" -ModDevKit`
+  (the exact command in `RunDevKit.bat`), with `DevKitRoot` set per user (here:
+  `C:\CEDevKit\CEUE5Devkit`). It tracks the editor process by path. "Dev Kit running" is a
+  process fact the GUI shows. Launching is detached: closing the GUI or manager never closes
+  the editor.
+- **The cook guard follows from it:** "Cook" is unavailable while the Dev Kit is running. Same
+  rule as `deploy-workshop.py`, but by path instead of image name.
+- **Deploy(t).py now:** it stays the cook-and-push tool. **Both** integration points are
+  decided:
+  1. **The GUI can run it** as a configured external tool, with mod, mode (cook / cook+push /
+     push) and change note passed as validated arguments. Never arbitrary shell. Output
+     streams to a GUI pane.
+  2. **After a push, the manager runs "apply new build"** (§5): from a GUI button, or from the
+     script calling the manager's CLI (`mosaic-conan apply-build`). The second needs a
+     one-line addition to the script, at your discretion.
+- **Local-`.pak` fast path:** cook → apply the cooked `.pak` directly while stopped, with no
+  Workshop round trip. That belongs to the mods topic (4), but it uses §5's ordering.
+- **Later phase:** universal Deploy(t), walking each game's mod folders (plan §3).
+
+## 9. CPU affinity and priority (decided: yes, in V1)
+
+- **Per instance and optional.** Default: none (Windows decides).
+- **Presets that match this CPU:** the 3700X's two 4-core clusters each have their own L3
+  cache. "Server on cluster 2" (logical 8–15) keeps the server's threads on one cache and
+  leaves cluster 1 for Windows, the client and the Dev Kit. With Conan and PZ running at once,
+  one cluster each.
+- **Applied at spawn.** Windows children inherit the parent's affinity, so it's set on the
+  stub (created suspended → set → resumed) and the Shipping child inherits it (*verify*: the
+  stub may reset it). Priority is the same. Then **read back** from the Shipping process and
+  shown as actual, not as requested.
+- **On reattach,** report the server's actual mask. Never silently re-pin.
+- *Verify:* Funcom passes `-useallavailablecores`. Its semantics, and how it interacts with an
+  affinity mask, are unknown.
+
+## 10. LLM dock (decided: never in the control loop; MCP-ready API now; dock later)
+
+A local model would need a hardware upgrade first (user, 2026-10-17). Revisit the dock then,
+or drive it with a hosted model.
+
+- **Not for CPU control.** Affinity is a small deterministic assignment: you set it once per
+  instance, or a fixed rule rebalances it. A model in that loop adds nondeterminism and
+  violates "force-kill and escalation are explicit decisions." It also costs the scarcest
+  resource on this machine: a useful local model needs roughly 4–8 GB of RAM, on a 32 GB box
+  that today had 2.3 GB free.
+- **As an operator interface, later:** the manager's API is already the contract. An MCP
+  adapter is one more thin client beside the GUI and CLI. Any model can drive it, including
+  the Claude you already use, at zero local RAM. Its rules:
+  - same capabilities as a human client
+  - destructive actions need confirmation
+  - untrusted text (logs, chat, mod names) never carries authority
+- **What it would be good for:** triaging a failed start from the log, "restart after the
+  next clean save, warn players first," explaining a Stalled state. Not deciding cores.
+
+## Decisions (user, 2026-10-17)
+
+1. **Ready** = the server owns its game + query ports (primary signal).
+2. **Force-kill:** "stalled + not answering the query port" is the only automatic trigger an
+   instance can opt into. Everything else is a per-event user decision.
+3. **Manager autostart at logon:** on by default.
+4. **Deploy(t):** the GUI runs it as an external tool, **plus** the `mosaic-conan
+   apply-build` CLI.
+5. **CPU affinity + priority:** in V1.
+6. **LLM dock:** never in the control loop; MCP-ready API now; the dock waits for a hardware
+   upgrade.
+7. **Amendment (user, 2026-10-18, automation Q4):** "Failed" splits into **Crashed** and
+   **Stopped outside Mosaic**. Only Crashed is ever auto-restarted.
