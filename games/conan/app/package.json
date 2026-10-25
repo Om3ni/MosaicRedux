@@ -1,0 +1,5 @@
+{
+  "name": "@mosaic/conan-app",
+  "private": true,
+  "version": "2.0.0"
+}

@@ -129,6 +129,8 @@ been drawn.**
 
 - **This is a sole-maintainer project,** designed and scoped by the user. Don't impose
   contributor process, or imply that outside review is expected.
+- **Single author: there are never pull requests.** Commits go straight to `main`. Never
+  open, draft or suggest a PR. Don't create a branch unless the user asks for one.
 - **Git is a safety and recovery boundary,** not ceremony. **Don't branch, commit, push or
   open a pull request unless asked.**
 - **When a commit is requested,** keep the message short and descriptive. Evidence and

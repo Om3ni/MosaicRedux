@@ -1,0 +1,29 @@
+# Historical Conan evidence tools
+
+These six scripts were copied byte-for-byte on 2026-10-25 from the session
+scratchpad used for `docs/evidence/conan-official-launcher-shutdown.md`. They are
+kept here so the binary and process observations can be reproduced. Their original
+source was the `scratchpad/tools/` folder under the Claude session
+`fdf0bf82-6d51-49c4-9e3c-294811a6d1c3` for `conan-server-launcher` in the
+user's temporary files. SHA-256 equality was checked after copying.
+
+| File | SHA-256 |
+|---|---|
+| `pestrings.py` | `5BE9EB067E374E90B7F8D24E2E6075CD9E31F1ABBA641B19054C14FDFD055850` |
+| `pecalls.py` | `3C1808420FA5773DB531FC10720606A1343674219F4C12EDC494C341B5812617` |
+| `pecalls_range.py` | `8D8695B01DA7C7C26005A1595A0BED895034F8188D96331FB2C70F265D330D24` |
+| `pexref.py` | `267A0431A50033DDF911C84DBB023F681F6E5C8FBE3A3DCC38988F29A2DA70CC` |
+| `findstr.py` | `B651D3C376CC5C427AEB7DDBCB11BBC22184B68D2C1A20FBF0B1D9C6D0E86A3D` |
+| `watch-shutdown.ps1` | `03434871729E3E34E6B1EAF5162AE7593F85B5A2BD77FFCC8CA43B5A651FC265` |
+
+The Python scripts read a binary; they never execute it. Run with `py -3 -I`,
+for example `py -3 -I tools/Evidence/findstr.py <binary> <needle>`.
+`pecalls.py` and `pecalls_range.py` target specific Windows x64 PE import shapes;
+they are evidence tools, not general PE parsers.
+
+`watch-shutdown.ps1` reads process counters and writes a CSV while the chosen
+server process is alive. Its historical default root is a personal test install;
+pass `-Root` and an absolute `-Out` outside this repository for any new run.
+Do not run it as an incidental test of a live server. It does not start, stop or
+modify the server. Review output paths and redact any process details before
+sharing them.

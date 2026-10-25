@@ -255,13 +255,16 @@ check-helpers.bat    duplicate function bodies across Rust and TypeScript, names
                      ignored; ratchet (ported from RotD)
 check-bindings.bat   regenerates TypeScript from the protocol types and fails on
                      any difference
-cargo clippy         -D warnings, with unwrap_used/expect_used denied outside tests
-cargo test
-svelte-check         strict TypeScript across the Svelte apps and ui/
+clippy.bat           cargo clippy -D warnings, with unwrap_used/expect_used denied
+                     outside tests (clippy.toml)
+cargo-test.bat       cargo test, every workspace member
+svelte-check.bat     strict TypeScript across the Svelte apps and ui/
+tests\               planted-violation fixtures: every gate must fail for its own reason
 ```
 
 - **They're built in the first slice.** Until a gate exists, it's reported as *not run*,
-  never as passing.
+  never as passing. A gate that doesn't exist yet exits 77, and `gate.bat` lists it as
+  NOT RUN.
 - **Ratchets only go down** (Working is not good).
 - **None of these is a runtime test.** A lifecycle, save, mod or update change also needs a
   real-server smoke test, with approval to start or stop the server.
@@ -306,7 +309,8 @@ A green test suite is not proof of any of these on a real server.
 
 ## 13. Repository boundaries
 
-- `C:\VSCodeProjects\Mosaic` is the only authoritative tree.
+- `C:\VSCodeProjects\Mosaic` is the only authoritative tree. Its remote is the private
+  `Om3ni/MosaicRedux`. Source never goes to the public `Om3ni/Mosaic`.
 - `C:\VSCodeProjects\conan-server-launcher` is the old repo, frozen at `pz-frozen`. It's
   read-only reference (see `docs/audit-2026-10-17.md`).
 - `C:\VSCodeProjects\Mosaic-release` is the public `Om3ni/Mosaic` repo: release README and

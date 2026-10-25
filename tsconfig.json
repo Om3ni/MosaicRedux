@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "noEmit": true,
+    "allowJs": false,
+    "skipLibCheck": false
+  },
+  "include": ["ui/**/*.ts", "ui/**/*.svelte", "hub/**/*.ts", "hub/**/*.svelte", "games/*/app/**/*.ts", "games/*/app/**/*.svelte"],
+  "exclude": ["**/node_modules/**", "**/dist/**", "**/target/**"]
+}

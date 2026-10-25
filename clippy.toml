@@ -1,0 +1,5 @@
+# CLAUDE.md §7: unwrap/expect are denied outside tests (Cargo.toml [workspace.lints]).
+# Clippy treats #[test] functions and anything under #[cfg(test)] as tests. A helper in an
+# integration-test file counts only when the file starts with #![cfg(test)].
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
