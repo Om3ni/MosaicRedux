@@ -182,3 +182,16 @@ or drive it with a hosted model.
    upgrade.
 7. **Amendment (user, 2026-10-18, automation Q4):** "Failed" splits into **Crashed** and
    **Stopped outside Mosaic**. Only Crashed is ever auto-restarted.
+
+## Amendment — user decisions, 2026-10-25
+
+**R7:** the manager owns Dev Kit launch, identity tracking and the cook guard; GUI
+plumbing's shell is only the request relay. No second launch owner is permitted.
+
+**R3:** recovery across interrupted operations must be explicitly designed before
+implementation. The operation-by-operation proposal is `conan-recovery.md` (DRAFT).
+It must cover durable intent, current-run exit evidence, readiness on reattach,
+destructive-operation interruption and manager upgrades. A matching PID/path/time
+is identity evidence, not alone proof of readiness. Existing process-fact and
+no-duplicate-launch invariants continue to apply. Draft recovery policy must not
+be silently treated as LOCKED by an implementing agent.

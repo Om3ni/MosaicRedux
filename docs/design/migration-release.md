@@ -143,3 +143,27 @@ subcommands).
    its commit; release builds refuse a dirty tree; published on `Om3ni/Mosaic`; no
    auto-updater in V1; upgrades restart the manager without touching the server.
 5. **Dependencies approved** as listed in §5.
+
+## Amendment — user decisions, 2026-10-25
+
+**R1, approved:** SteamCMD is per install, including its caches, locks and working
+directory. Replace the shared `C:\Mosaic\Conan\steamcmd\` location in §2 with
+`%LOCALAPPDATA%\Mosaic\conan\<install id>\steamcmd\`, under the already specified
+per-install manager data directory. Both Workshop and game-update operations for
+that install use this one owner. Never use the frozen PZ app's SteamCMD. Prove two
+Conan installs can update independently without sharing SteamCMD mutable files.
+
+**R6, superseding decision 1 and the build plan's round trip:** preserving/transferring
+old development worlds is no longer an acceptance requirement. No mandatory DSL →
+bench → DSL transfer or subsequent handoff remains. Prove persistence on newly
+created development worlds instead. The user selects the server install and, separately,
+the save to use; the current Funcom launcher is reported under
+`C:\Users\micha\Downloads\DedicatedServerLauncher`. Do not assume that launcher
+folder itself is the server install or that its current world is the chosen source.
+No existing files are authorized for deletion by this planning decision. The normal
+snapshot-first, stopped-only and per-occurrence approval rules remain in force.
+
+Selecting an external world means importing/mounting a copy through the Conan saves
+owner; it does not move the server or make Conan open an arbitrary live database path.
+The source stays unchanged. Detailed import contract is drafted in
+`conan-dev-workflow.md`; preserve new-world persistence proofs regardless of source.

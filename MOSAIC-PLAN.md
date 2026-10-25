@@ -243,3 +243,84 @@ Then come the 2.0.0 release and the cutover. The order of work is
   the helper gate: `tools\Gates\check-helpers.py`.
 - Shape of the rule files: the user's CLAUDE.md / AGENTS.md drafts (2026-10-17). Write the
   real files in that shape, without restating rules across both.
+
+## Agent recommendations — review note (2026-10-25)
+
+Requested staffing notes, not changes to LOCKED architecture or permission to open a
+phase. The user remains the architect. No agents were launched for this review.
+
+**Updated 2026-10-25: Claude and Codex are equal candidates.** Sol = **GPT-6.1 Sol**;
+Astra = **GPT-6 Astra**; Luna = **GPT-6 Luna**; Opus = **Claude Opus 5.5**;
+Sonnet = **Claude Sonnet 5.5**; Fable = **Claude Fable 5.1**.
+Broad roles follow the [OpenAI guide](https://developers.openai.com/api/docs/guides/model-selection)
+and [Anthropic guide](https://platform.claude.com/docs/en/about-claude/models/choosing-a-model),
+read 2026-10-25. Assignments are task-fit recommendations, not measured superiority
+on Mosaic. A capable agent already holding the slice's context may be the better
+choice than switching to the preferred model below.
+
+I recommend Opus for integrated recovery/state-machine work, Sonnet for settled
+presentation-heavy work, Sol for tooling and focused OS integration, and Astra for
+stop/spawn and trust boundaries. Fable is worth its extra time/budget for unresolved
+cross-document recovery analysis and independent acceptance review. Luna remains
+useful for bounded fixtures and presentation. These are starting choices to test,
+not exclusive capabilities or a vendor ranking. Account costs/access were not checked.
+
+Each row names one preferred lead and an alternative from the other family, not two
+simultaneous owners. An optional independent review is useful on high-risk slices:
+Astra checks Claude's work; Opus/Fable checks Codex's work against original evidence.
+This is a tool for the sole maintainer, not a new approval gate. The same tests apply.
+Suggested effort: Astra high, Sol medium-to-high, Luna medium; Claude at its supported
+default, increased for demonstrated gaps. No automatic switching or delegation.
+
+| Section | Preferred lead | Other-family alternative | Luna note / rationale |
+|---|---|---|---|
+| Why this repo exists | Sonnet | Sol | Luna: source/link checking against the audit; preserve history. |
+| §1 Architecture | Opus | Astra | Independent processes and trust boundaries; Luna can maintain an approved diagram. |
+| §2 Repo and stack | Sol | Opus | Luna: workspace documentation after paths/commands are verified. |
+| §3 Scope and order | Sonnet | Sol | Luna: completion tracking. Only the user opens later phases. |
+| §4 Shared code placement | Opus | Sol | Luna: consumer inventory; lead verifies matching contracts. |
+| §5 Discipline and gates | Sol | Opus | Luna: approved fixtures; lead owns gate semantics. |
+| §6 Look | Sonnet | Sol | Good Luna work: token inventory and faithful presentation. |
+| §7 Hub launcher | Sonnet | Sol | Luna: static astrolabe; lead owns launch/status behavior. |
+| §8 Proven | Fable | Astra | Independent evidence review; Luna maintains the ledger. |
+| §9.1 Lifecycle | Astra | Opus | World-loss risk, identity and reattach; no Luna lead. |
+| §9.2 Config | Opus | Sol | Resolve comparison deviation first; Luna extracts redacted fixtures. |
+| §9.3 Saves | Opus | Astra | Destruction and recovery; Luna only for settled display work. |
+| §9.4 Mods / dev loop | Sol | Opus | Snapshot/update ordering; Luna renders build identity rows. |
+| §9.5 Automation | Opus | Astra | Joining, Abort and recovery interact; Luna formats history/fixtures. |
+| §9.6 GUI plumbing | Sol | Opus | Trust boundaries; Luna handles settled presentation. |
+| §9.7 Migration / release | Opus | Astra | Upgrade reattach/PZ protection; Luna drafts release prose. |
+| References | Luna | Sonnet | Bounded source inventory; never silently rewrite evidence. |
+
+See [build-plan assignments](docs/design/build-plan.md#agent-recommendations-and-review-notes-2026-10-25)
+for every phase, numbered slice and unnumbered live proof. The same note records seven
+findings with options: shared SteamCMD, float equality, interrupted-operation recovery,
+unassigned server-update execution, incomplete proof allocation, bench-to-DSL handoff,
+and conflicting Dev Kit launch ownership. Sources and the reproducible float check are
+in [review evidence](docs/evidence/plan-review-2026-10-25.md). Behavioral amendments
+remain for the user's decision.
+
+## Review decisions and development direction — user, 2026-10-25
+
+Accepted: per-install SteamCMD; investigate measured float comparison/type rules;
+explicit operation recovery design; allocate regression/slice proofs; manager-owned
+Dev Kit launch and cook guard. Dated amendments in the affected design docs and
+`build-plan.md` record the changes. R2's numeric policy and R3's detailed recovery
+choices remain open; agents must not invent them.
+
+Update checks run on **manager startup and Conan GUI open**, under the manager, with
+the existing stopped-only download and snapshot rules. Scheduled checks still serve
+headless operation. No mandatory legacy-world transfer/bench return remains. The user
+chooses install and world; new-world persistence still must be proven.
+
+Development workflow requested: launch Dev Kit → compile/save/close → existing Python
+cook/push → launch server → launch game. Add memory-pressure readings, cook progress
+log, filtered warnings/errors and confirmed completion. Program suppression/termination
+and a Funcom-launcher button require explicit target/ownership policy. Save selection
+uses Conan's fixed world destination through the saves owner, not a guessed server
+switch. Drafts: `docs/design/conan-recovery.md` and `docs/design/conan-dev-workflow.md`.
+These controls are design scope, not implemented capability or a release promise.
+The user approved a **read-only SQLite save explorer and verification** (2026-10-25):
+tables/schema, filtered rows, read-only queries and integrity checks on a working copy.
+The development draft separates structural database integrity from clean-save
+provenance. Save editing and repair are outside the approved scope.

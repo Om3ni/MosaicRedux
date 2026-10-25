@@ -157,3 +157,8 @@ The sampler ran from boot (01:22:04) to exit, recording window presence too.
 3. The semantics of Conan's RCON `shutdown` verb. The vendor doesn't use it, and we likely
    won't either.
 4. What interrupted the 2026-09-28 shutdown.
+
+**Updated 2026-10-25 (tool provenance only):** the original scripts named above
+were recovered from the session scratchpad and copied byte-for-byte into
+`tools/Evidence/`. Their SHA-256 values and invocation limits are in that folder's
+README. This does not change the 2026-10-17 observations or imply a new live test.

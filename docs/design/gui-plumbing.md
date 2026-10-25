@@ -196,3 +196,14 @@ process from day one.**
 6. **The look:** the current Mosaic look is shared by every game's GUI, with its styling in
    `ui/` and its colouring in each app. Conan keeps today's colours. The Hub stays the
    astrolabe. Sigil Remote is dropped.
+
+## Amendment — user decision, 2026-10-25
+
+R7 is resolved: **the Conan manager launches and tracks the Dev Kit** and owns the
+cook guard. In §4, the shell's Dev Kit launch convenience means relaying that request;
+it does not spawn the editor independently. The manager validates the configured
+path and reports observed process state. This supersedes the conflicting ownership
+wording, without changing game-client launch ownership.
+
+Additional development controls requested on this date are drafted in
+`conan-dev-workflow.md`; unapproved details there are not implementation authority.

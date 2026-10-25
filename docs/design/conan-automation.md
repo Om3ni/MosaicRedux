@@ -222,3 +222,19 @@ rotated. The GUI's history view (topic 6) reads it, and Discord can stream it (�
 6. **Discord hooks are configured in a settings menu:** per hook, choose the events and the
    logs to stream live. This supersedes the 2026-07-18 "curated streams, no per-event
    toggles".
+
+## Amendment — startup checks requested, 2026-10-25
+
+**Confirmed triggers: manager startup and Conan GUI open.** These request the
+manager-owned update check for the selected install, including while Stopped;
+this extends §3's Running-only scheduled checks. Scheduled checks remain available
+for long-running headless operation. Concurrent requests join an in-progress check
+rather than start competing SteamCMD metadata jobs; failure is reported as a failed
+check, never "up to date". A GUI connection alone cannot download or write game files.
+
+Existing found-update policy remains: while Running, join/arm the one warned restart
+engine, respecting Abort suppression; while Stopped, leave the update pending for
+the next authorized Start/update. A startup check does not start a stopped server.
+The stopped-only and snapshot-before-update rules remain. This covers Workshop and
+server-build checks, not a Mosaic application self-updater. Update execution still
+needs the explicit build slice proposed under R4.

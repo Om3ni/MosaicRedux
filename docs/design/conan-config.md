@@ -98,3 +98,19 @@ adds descriptions or defaults. It adds neither:
 5. **Schema from the launcher's data only** (names, defaults, file order, types inferred
    from defaults). The Dev Kit would be used only for descriptions or defaults, and it has
    neither (checked).
+
+## Amendment — user decision, 2026-10-25
+
+R2's recommendation is accepted: investigate and specify a bounded comparison for
+verified float settings, including defaults serialized without a decimal point,
+before implementing 8.1/8.2. §4's claim that float32 conversion alone makes the
+example pairs equal is withdrawn; the reproducible check is in
+`../evidence/plan-review-2026-10-25.md` R2. No rounding/tolerance constant is approved
+yet, and a setting name alone is not evidence of its type.
+
+Required evidence: raw observed values, independently established setting types,
+comparisons before/after server rewrites, and examples of deliberate small edits.
+The proposal must state which differences it suppresses and which edits it could
+hide. Unknown settings retain their bytes and receive no guessed numeric tolerance.
+Do not implement exact equality as a supposedly finished noise solution or choose
+a blanket rounding rule to fill this gap. Existing writer fidelity still applies.

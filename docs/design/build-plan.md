@@ -195,3 +195,287 @@ start (they're already downloaded).
 3. **Saves come right after Milestone A** (Phase 6), before the Hub and Config.
 4. **"Proven" = the checklist only:** plan §8, every regression case in `CLAUDE.md` §11
    observed on a real server once, and your mod loop on Mosaic. No trial period.
+
+## Agent recommendations and review notes (2026-10-25)
+
+Requested planning annotations only. Original LOCKED slices, order and decisions
+above remain unchanged. Proposed changes below are **not approved amendments**.
+Sources: [review evidence](../evidence/plan-review-2026-10-25.md).
+Sol = **GPT-6.1 Sol**; Astra = **GPT-6 Astra**; Luna = **GPT-6 Luna**.
+Opus = **Claude Opus 5.5**; Sonnet = **Claude Sonnet 5.5**; Fable = **Claude Fable 5.1**.
+Model rationale: [main plan](../../MOSAIC-PLAN.md#agent-recommendations--review-note-2026-10-25).
+
+The lead owns the entire slice: design, implementation, negative paths, gates,
+evidence and completion report. Luna work is an optional bounded handoff, not a
+second policy owner. Assignments do not authorize delegation, implementation, live
+actions or release. Resolve findings affecting a slice before implementing it.
+
+**Updated 2026-10-25 to include Claude equally:** the cross-family assignments below
+supersede the original OpenAI-only lead recommendations in the two tables that follow.
+Their scope, Luna subtasks and proof responsibilities remain. A preferred lead is a
+task-fit judgment, not a benchmark winner; its alternative can own the same work end
+to end. Preserve context with a capable existing lead rather than switch for a table.
+The chosen lead owns all responsibilities previously named for Sol or Astra in a row.
+
+| Phase / step | Preferred lead | Other-family alternative |
+|---|---|---|
+| 0 Skeleton and gates | Sol | Opus |
+| 1 Process facts | Sol | Opus |
+| 2 Manager daemon | Opus | Astra |
+| Bench outbound / return | Astra | Opus |
+| 3 Stop | Astra | Opus |
+| 4 Start / Restart | Astra | Opus |
+| 5 Minimal GUI / Milestone A | Sol | Sonnet |
+| 6 Saves | Opus | Astra |
+| 7 Hub | Sonnet | Sol |
+| 8 Config | Opus | Sol |
+| 9 Mods | Sol | Opus |
+| 10 Automation | Opus | Astra |
+| 11 Installer / cutover | Opus | Astra |
+
+| Slice | Preferred lead | Other-family alternative | Reason for the starting choice |
+|---|---|---|---|
+| 0.1 | Sol | Sonnet | Workspace/build wiring. |
+| 0.2 | Sol | Opus | Parser and enforcement iteration. |
+| 0.3 | Sol | Sonnet | Tool provenance and execution checks. |
+| 1.1 | Sol | Opus | Focused Windows identity measurements. |
+| 1.2 | Sol | Opus | OS facts and access-failure handling. |
+| 1.3 | Sol | Sonnet | Small CLI over verified observations. |
+| 2.1 | Astra | Opus | Pipe trust boundary and concurrent clients. |
+| 2.2 | Sol | Sonnet | Deterministic generation and gate wiring. |
+| 2.3 | Opus | Astra | Integrated identity/recovery state machine. |
+| 2.4 | Sol | Opus | CLI wiring and targeted reattach verification. |
+| 3.1 | Astra | Opus | Exact stop/exit evidence and save boundary. |
+| 3.2 | Astra | Opus | Force authorization and exact process target. |
+| 4.1 | Sol | Opus | Concrete preflight failures and fixtures. |
+| 4.2 | Astra | Opus | Detached/suspended spawn and child identity. |
+| 4.3 | Opus | Astra | Integrating restart with exit classification. |
+| 5.1 | Sonnet | Sol | Shared presentation with bounded transport helpers. |
+| 5.2 | Sol | Opus | Shell/manager relay and startup races. |
+| 6.1 | Opus | Astra | Multi-step destructive operations and recovery. |
+| 6.2 | Opus | Astra | Snapshot hooks integrated with lifecycle. |
+| 6.3 | Sonnet | Sol | Settled save-screen presentation and command wiring. |
+| 7.1 | Sonnet | Sol | Astrolabe presentation and manifest-driven shell. |
+| 7.2 | Sol | Opus | Observer connection and truthful reconnect status. |
+| 8.1 | Sol | Opus | Measurable parser/writer fidelity; resolve R2 first. |
+| 8.2 | Opus | Astra | Durable edits and three-way conflict integration. |
+| 8.3 | Sonnet | Sol | Fields/search/filters with settled manager rules. |
+| 9.1 | Sol | Opus | Modlist parsing and conflict fixtures. |
+| 9.2 | Sol | Opus | SteamCMD subprocess and failure verification. |
+| 9.3 | Opus | Sol | Copy/Direct, client restore and cook-guard interactions. |
+| 9.4 | Sol | Opus | External-tool arguments and apply-build wiring. |
+| 10.1 | Opus | Astra | Restart joins, Abort and lifecycle integration. |
+| 10.2 | Opus | Sol | Calendar edge cases and durable scheduling. |
+| 10.3 | Sol | Opus | Metadata mechanisms and no-download proof. |
+| 10.4 | Opus | Astra | Crash recovery, durable strikes and resets. |
+| 10.5 | Sonnet | Sol | History presentation plus bounded journal integration. |
+| 10.6 | Sol | Opus | HTTP failure paths, redaction and bounded streams. |
+| 11.1 | Sol | Opus | Provisioning and filesystem failure checks. |
+| 11.2 | Opus | Astra | Installer/manager recovery across process boundaries. |
+| 11.3 | Sonnet | Sol | Operator-facing release material; artifact checks still required. |
+| 11.4 | Astra | Opus | Exact-target cutover and frozen-PZ protection. |
+
+**Fable's concrete assignments:** optional lead for R3's recovery-contract investigation
+across 2.3, 3.1, 4.3, 6.1, 10.4 and 11.2, especially if Opus/Astra leave contradictions;
+preferred independent reviewer of the final regression/evidence ledger before "proven".
+Astra is the other-family alternative. Ask for counterexamples, missing evidence and
+contradictions from source documents and redacted results, not approval of an author's
+summary. Fable produces findings/options; the user decides amendments and acceptance.
+Its extra cost/latency is not justified for routine edits or a compulsory pass per slice.
+
+**Live proofs follow the chosen slice lead**, including the unnumbered checks below.
+The bench can remain with Astra or Opus. Final evidence review can use Fable or Astra.
+These recommendations launch no agents and authorize no live actions. Luna remains a
+bounded helper under either family. Cross-family review is optional, not a new gate.
+
+### Original phase rationale (lead choices superseded above)
+
+| Phase / step | Lead | Why |
+|---|---|---|
+| 0 Skeleton and gates | Sol | Build wiring and enforcement with positive/negative fixtures. |
+| 1 Process facts | Sol | Focused Windows work; identity and access failures need careful tests. |
+| 2 Manager daemon | Astra | Security, identity and durable reconciliation are foundational. |
+| Bench outbound / return | Astra | Exact paths, world preservation and mod parity; approval each occurrence. |
+| 3 Stop | Astra | The save-loss boundary; false success is unacceptable. |
+| 4 Start / Restart | Astra | Spawn races, detached lifetime and verified-stop ordering. |
+| 5 Minimal GUI / Milestone A | Sol | Relay and presentation over an established manager contract. |
+| 6 Saves | Astra | Snapshot-first and interruption recovery protect worlds. |
+| 7 Hub | Sol | Manifest-driven presentation and trustworthy observer status. |
+| 8 Config | Sol | Fidelity and three-way edits; Astra resolves comparison semantics. |
+| 9 Mods | Sol | File/update orchestration; Astra checks destructive ordering. |
+| 10 Automation | Astra | Multiple triggers, persistence and crash recovery interact. |
+| 11 Installer / cutover | Astra | Running-server survival and frozen-app isolation. |
+
+### Slice responsibilities and Luna notes (lead choices superseded above)
+
+| Slice | Lead | Bounded Luna work / lead's critical responsibility |
+|---|---|---|
+| 0.1 | Sol | Luna: README and ignore-file inventory after layout settles. Sol owns workspace/lint wiring. |
+| 0.2 | Sol | Luna: planted-violation fixtures from an approved matrix. Sol owns parsers and gate semantics. |
+| 0.3 | Sol | Luna: inventory/copy known source tools and document invocation. Sol checks provenance, redaction and safe execution. Report missing scratchpad sources. |
+| 1.1 | Sol | No Luna lead: path identity, creation time, PID reuse and stub/child association. |
+| 1.2 | Sol | Luna: format redacted observations. Sol owns access failures and window/port/mutex meaning. |
+| 1.3 | Sol | Luna: help/output layout once typed results exist; unknown facts never become invented defaults. |
+| 2.1 | Astra | No Luna lead: pipe ACL, observer rejection, handshake, duplicate manager and bounded transport. |
+| 2.2 | Sol | Luna: generated-output fixture checks. Sol owns type fidelity and deterministic generation. |
+| 2.3 | Astra | No Luna lead: durable identity, adoption, readiness and interrupted-stop reconciliation (R3). |
+| 2.4 | Sol | Luna: CLI usage examples. Lead proves recorded reattach separately from Foreign/Adopt. |
+| 3.1 | Astra | No Luna lead: current-run exit evidence, process handle, WAL/SHM and copied-db verification. |
+| 3.2 | Astra | No Luna lead: explicit authorization, exact process target and always-unverified result. |
+| 4.1 | Sol | Luna: fixture inventory. Sol owns collisions, missing executable, unreadable files and refusals. |
+| 4.2 | Astra | No Luna lead: suspended spawn failure, Shipping identity, affinity readback and detachment. |
+| 4.3 | Astra | No Luna lead: refusal after unverified stop; external clean stop versus crash. |
+| 5.1 | Sol | Good Luna task: static components/token extraction. Sol retains client/resync/error semantics. |
+| 5.2 | Sol | Luna: settled status/error presentation. Sol owns shell relay, startup race, CSP and reconnect. |
+| 6.1 | Astra | No Luna lead: safe slot paths, integrity, interrupted mount/wipe and cleanup failures. |
+| 6.2 | Astra | Luna: retention fixtures from decided rules. Lead proves snapshot failure blocks destruction. |
+| 6.3 | Sol | Good Luna task: slot list/metadata. Sol wires guarded commands and leads destructive live proof. |
+| 7.1 | Sol | Good Luna task: static SVG rings, labels and disabled slots. Sol owns window/manifest plumbing. |
+| 7.2 | Sol | Luna: Unknown/disconnected presentation. Sol owns observer connection and launch validation. |
+| 8.1 | Sol | Luna: schema extraction from redacted fixtures after type rules settle. Resolve R2 first. |
+| 8.2 | Astra | No Luna lead: durable queued bases, read failures, conflicts and stop/start ordering. |
+| 8.3 | Sol | Good Luna task: fields/search/filters/raw view. Sol owns masking and conflict-command wiring. |
+| 9.1 | Sol | Luna: fixtures from known mod lines. Sol owns path meaning, order and queued conflicts. |
+| 9.2 | Sol | No Luna lead: SteamCMD isolation (R1), failed downloads, snapshot ordering and Updating truth. |
+| 9.3 | Sol | Good Luna task: build identity display. Sol owns Copy/Direct, reversible client edits and Dev Kit guard (R7). |
+| 9.4 | Sol | Luna: operator instructions after commands work. Sol owns arguments/apply-build; external script edits need approval. |
+| 10.1 | Astra | No Luna lead: one countdown, join/Abort, RCON unavailable and unverified-stop refusal. |
+| 10.2 | Sol | Luna: calendar fixtures from approved outcomes. Sol owns DST, sleep, duplicate slots and restart persistence. |
+| 10.3 | Sol | Luna: redacted metadata fixtures. Sol verifies no-download checks; R4 needs an executor owner. |
+| 10.4 | Astra | No Luna lead: crash evidence, snapshot failure, persistent strikes, lockout and reset. |
+| 10.5 | Sol | Good Luna task: history view/filters. Sol owns bounded journal persistence and accurate records. |
+| 10.6 | Sol | Luna: settings/event-label presentation. Sol owns scrubbing, bounded queues, rate limits and follow-not-replay. No actual posts without authorization. |
+| 11.1 | Sol | Luna: setup instructions. Sol owns fresh-install failure cleanup and per-install SteamCMD. |
+| 11.2 | Astra | Luna: installer wording. Astra owns upgrade/recovery under a running server and PZ isolation. |
+| 11.3 | Sol | **Luna lead for prose only:** changelog/public README from proven capability. Sol validates artifacts; publishing needs user authorization. |
+| 11.4 | Astra | No Luna lead: exact target, dated backup, narrow edit and PZ coexistence proof. |
+
+**Unnumbered proofs:** Astra leads bench transfer/return and Phase 3/4 live stop/start/
+restart proofs. Sol leads GUI, Hub, config and mod-loop live checks; Astra leads save
+destruction, crash recovery and installer-under-running-server checks. Luna can collate
+redacted results, never turn a planned test into a pass. Milestone A needs the explicit
+handoff in R6. Final "proven" acceptance belongs to the user, with Astra assembling
+the evidence ledger. Each real-server action still needs approval at the time.
+
+### Review findings — decisions still needed
+
+R numbers refer to the evidence file. These are deviations or missing contracts/proofs,
+not permission to rewrite LOCKED designs. Recommendations are drafts.
+
+1. **R1 — High: shared SteamCMD violates instance isolation (9.2, 11.1).**
+   ❓ Recommend an install-keyed SteamCMD directory, with a dated layout amendment.
+   It costs disk space but preserves the invariant. A shared serialized service saves
+   space but changes ownership and the no-sharing rule; it is a larger architecture change.
+2. **R2 — High: float32 comparison does not suppress observed noise (8.1, 8.2).**
+   ❓ Recommend measuring a bounded comparison rule on known float settings and
+   approving its tolerance. A one-representable-step comparison covers the observed
+   pairs but is not yet a general rule; it can hide a deliberate small edit. Exact
+   comparison preserves differences but creates false conflicts. Also decide how to
+   handle defaults written as `1`: decimal-point inference classifies them as integers
+   even for multipliers. Do not silently widen the locked type rule.
+3. **R3 — High: interrupted-operation recovery is underspecified (2.3, 3.1, 4.3,
+   6.1, 10.4, 11.2).** ❓ Recommend a narrow contract for durable stop/operation intent,
+   current-run log identity and readiness reconciliation. Test manager loss during
+   Starting, Stopping and destructive operations. Alternatively halt interrupted
+   orchestration for human resumption: simpler, but changes unattended behavior.
+   Neither option may infer Running from identity alone or accept an old exit marker.
+4. **R4 — High: game-update execution has no assigned slice.** ❓ Recommend a slice
+   alongside 10.3, led by Sol with Astra checking the save boundary: verified stop →
+   successful snapshot → game update → verified result → start. Alternatively expand
+   9.2 to own both Workshop and game updates: fewer slices, broader responsibility.
+   Prove failed snapshot prevents update and failed update cannot report success.
+   Fresh provisioning (11.1) does not prove updating an existing server.
+5. **R5 — Medium: proof allocation is incomplete.** ❓ Recommend a ledger before
+   implementation: all 12 regression cases get a slice, negative checks, live procedure
+   and evidence link. Fill each `—` before its slice opens. Allocate RCON-off stop (3),
+   recorded reattach/PID reuse (1–2), malformed/version/observer/ACL tests (2), lost pipe
+   and GUI reopen (5), Hub reopen (7), two-instance isolation (9), unattended schedules
+   and crash lockout (10), upgrade reattach (11). Alternative: collect proofs at final
+   acceptance; that risks late discovery of foundational defects.
+6. **R6 — Medium: bench-to-DSL handoff and fresh preflight are missing.**
+   ❓ Recommend an explicit bench-versus-daily-use distinction and migration-doc
+   amendment, fresh build/mod/path/backup checks before transfer, and release of bench
+   ownership before DSL adoption at Milestone A. Staying on the bench avoids a handoff
+   but changes the decided return/adoption flow. Preserve the user's no-snapshot
+   return-leg exception; it is not approval to perform a transfer now.
+7. **R7 — Medium: Dev Kit launch has two named owners (9.3).** ❓ Recommend manager-
+   owned launch/tracking with the shell relaying the command, keeping the cook guard
+   with its owner. Shell-owned launch is possible if the manager observes process
+   facts, but needs a lifecycle amendment and explicit launch/guard race handling.
+   Resolve before implementing; do not build both owners.
+
+### Review verification and limits
+
+The Python float32 check reproduced R2. Repository status, source documents and final
+diff were checked; existing evidence was not rewritten. `tools\gate.bat`: **not run —
+absent**, as expected before Phase 0. No runtime or real-server tests were run.
+Historical evidence does not prove readiness-by-ports, A2S counts, Steam metadata
+checks, affinity inheritance or the new manager. Existing *verify* markers remain.
+All proposed behavioral amendments await the user.
+
+## Amendment — accepted review decisions (user, 2026-10-25)
+
+This amendment supersedes conflicting earlier planning notes; original text remains
+as history. No implementation or live action is authorized by this documentation edit.
+
+- **R1:** 9.2 and 11.1 use per-install SteamCMD under the manager's per-install data
+  directory, as amended in `migration-release.md`. Never the old shared app path.
+- **R2:** investigate and propose measured float semantics before 8.1/8.2. No tolerance
+  is selected yet; the config amendment withdraws the incorrect equality assertion.
+- **R3:** `conan-recovery.md` is the required operation-by-operation draft before 2.3
+  and dependent mutations. Open policy/format decisions must be locked before coding.
+- **R4:** check on manager startup and Conan GUI open, per the automation amendment.
+  This does not eliminate the need for update execution. A separate executor slice
+  alongside 10.3 remains proposed: snapshot failure blocks update, update failure
+  blocks successful launch, and manager loss follows the recovery contract. Sol/Opus
+  are suggested leads. Assign its final number/order when that scope is locked.
+- **R5:** the proof allocation below is accepted planning work. A slice cannot close
+  with an unexplained `—`; it reports passed, failed or not run with evidence.
+- **R6:** the old-world outbound/return procedure, the return after Phase 4, and
+  Milestone A's mandatory DSL adoption are superseded. User chooses install and world;
+  no forced transfer. Milestone A proves the selected development world and mod loop.
+  Existing worlds need not migrate, but newly created worlds must persist correctly.
+  Exact paths and destructive setup still require per-occurrence authorization.
+- **R7:** manager owns Dev Kit launch/tracking/cook guard; GUI relays. Requested
+  diagnostics, cook controls, save selection and Funcom button are being designed in
+  `conan-dev-workflow.md`. They do not silently expand the acceptance milestone.
+
+### Regression evidence ledger
+
+All rows are **not run**; no implementation exists yet. Each completion record must
+link a dated redacted evidence entry with build, install identity, procedure and
+observed result. Controlled tests support but do not replace the required live proof.
+
+| CLAUDE §11 case | Owning slices | Required observation |
+|---|---|---|
+| 1 Save survives Stop/Restart, RCON off | 3.1, 4.3 | Current-run clean exit, no WAL/SHM, integrity on copy, mod-item state survives restart; repeat with RCON off. |
+| 2 No clock kills | 3.1, 3.2 | Long silent shutdown is untouched; force path needs explicit approved trigger and reports unverified. |
+| 3 Independent windows/truthful state | 5.2, 7.2 | Close/reopen GUI and Hub with server running and mid-stop; lost pipe shows Unknown and reconnect shows actual state. |
+| 4 Headless automation | 10.1–10.6 | Schedules, checks, recovery and authorized Discord posts operate with all windows closed. |
+| 5 Reattach, no duplicate | 1.1, 2.3–2.4, 11.2 | Manager restart/crash/upgrade under live server; recorded identity automatically reattaches, Foreign requires decision. |
+| 6 Collision/duplicate launch | 4.1–4.2 | Existing process and independently occupied ports prevent spawn; original server remains untouched. |
+| 7 File ownership/conflicts | 8.1–8.3, 9.1–9.4 | No running-server writes; queued edit versus in-game/hand edit shows the three-way conflict. |
+| 8 Snapshot before destruction | 6.1–6.3, 9.2/9.4, proposed R4 executor | Mount/wipe/update refuse on failed snapshot; successful operation retains its recovery copy. |
+| 9 Crash lockout | 4.3, 10.4 | Five consecutive recovery attempts then lockout; integrity failure locks out immediately; clean external stop never recovers. |
+| 10 Protocol/observer boundary | 2.1–2.2, 7.2 | Malformed request, wrong version and observer commands are refused with typed errors against the real manager. |
+| 11 Accurate failures | 3.1–4.3, 6.1, 8.1–8.2, 9.2/9.4, R4 executor | Failed save/update, lost RCON/pipe, invalid paths, read denial, occupied port and interrupted shutdown yield truthful results. |
+| 12 Instance/game isolation | 2.1, 6.1, 9.2, 11.1–11.4 | Two Conan installs remain independent; PZ coexistence and cutover preserve the frozen app. |
+
+### Per-slice checks supplementing the original Proof column
+
+| Slices | Required focused checks before close |
+|---|---|
+| 0.1, 0.2, 0.3 | Empty builds; each documented gate has positive/negative fixtures and fails for its own reason; evidence tools have known source, correct invocation and safe failure. Missing tools are not run. |
+| 1.1, 1.2, 1.3 | Missing/stale/reused PID, inaccessible process, path aliases, stub/child relation, window/port mismatch; compare real read-only facts to Windows. |
+| 2.1, 2.2 | Same-install duplicate manager; current-user ACL/remote rejection; fragmented/oversized/malformed input, wrong version, observer commands, slow/lost client; stale generated bindings. |
+| 2.3, 2.4 | Recorded reattach versus Foreign/Adopt; corrupt/missing record, permission failure, Starting/Stopping manager loss; replay/lost reply cannot duplicate effects. |
+| 3.1, 3.2 | Missing executable/window, failed stop delivery, process exit, old log marker, rotated/unreadable log, WAL/SHM and failed integrity; force never reports verified. |
+| 4.1, 4.2, 4.3 | Port/folder collision, failed/suspended spawn, Shipping never appears, affinity readback, readiness measurement, missing mod, interrupted restart and clean external exit. |
+| 5.1, 5.2 | Theme/token gates, transport error/revision resync, failed manager spawn, version mismatch, CSP and close/reopen/lost-pipe behavior. |
+| 6.1, 6.2, 6.3 | Unsafe/duplicate slot names, corrupt manifest/db, partial copy, disk full, snapshot failure, retention, interrupted mount/wipe, accurate guarded UI; approved live mount/wipe round trip within chosen test world. |
+| 7.1, 7.2 | Missing/invalid manifest/executable, disabled titles, theme-generated accent, DPI/drag, denied observer command and Hub close/reopen under running server. |
+| 8.1, 8.2, 8.3 | Byte-preserving round trip, unknown/duplicate keys, malformed/read-denied input, approved numeric comparisons, write failure, durable queue/conflict after in-game edit and masked raw view. |
+| 9.1, 9.2, 9.3, 9.4 | Mod order/conflicts, missing source, isolated SteamCMD, failed download/copy, cook guard, source changing during copy/boot, client closed/restore rules, validated script args and end-to-end mod loop. |
+| 10.1, 10.2, 10.3 | Joined/aborted triggers, absent RCON, A2S measurement, DST/sleep/missed slots, minimum uptime, startup/GUI checks, offline/malformed metadata, checks without download side effects. |
+| 10.4, 10.5, 10.6 | Persistent strikes/reset, failed crash snapshot, clean exit, bounded/rotated journal, secret scrubbing, rate-limit/retry/queue bounds, log rotation and no historical replay. |
+| 11.1, 11.2, 11.3, 11.4 | Provision failure, upgrade with server alive and active-operation handling, autostart, commit stamp/dirty-tree refusal, release artifact identity and backup/narrow PZ cutover. Publishing remains separately authorized. |
