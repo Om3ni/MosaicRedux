@@ -5,8 +5,8 @@ come first. Each game has a headless manager and its own GUI; the Hub launches G
 and reads status. The [plan](MOSAIC-PLAN.md) and [engineering rules](CLAUDE.md) are
 the authority for work in this repository.
 
-The current repository is an empty workspace skeleton. It cannot launch, manage or
-update a server yet.
+So far the Conan manager only reads: it reports the processes running from an install.
+It cannot launch, stop, manage or update a server yet.
 
 ## Development commands
 
@@ -17,8 +17,19 @@ cargo build
 npm install
 ```
 
-`cargo build` checks the workspace's Conan manager placeholder. `npm install`
+`cargo build` builds the Conan manager, `target\debug\mosaic-conan.exe`. `npm install`
 links the local npm workspaces and installs the pinned validation tools.
+
+```powershell
+target\debug\mosaic-conan.exe status --install <Conan install folder>
+```
+
+`status` prints read-only facts about every process running from that install:
+identity (PID, path, creation time), parent, CPU and I/O, the server's control window,
+its ports, and whether a Mosaic manager holds the install. It exits 3 when a
+process named like the server can't be inspected or a fact about an identified
+process can't be read. Other uninspectable processes remain unlocated; exit 0
+is not proof that no process runs from the install.
 The workspace build script (`npm run build`) will build apps when they acquire
 build scripts in their own slices.
 

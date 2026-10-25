@@ -1,0 +1,221 @@
+//! Processes, read only: the system-wide list, and a handle opened with the limited query
+//! right plus SYNCHRONIZE (to see an exit). No right asked for here can terminate a
+//! process, write to it, or read its memory.
+
+use std::ffi::OsString;
+use std::mem::size_of;
+use std::os::windows::ffi::OsStringExt;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::path::PathBuf;
+
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES,
+    FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
+};
+use windows_sys::Win32::System::Threading::{
+    GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
+    WaitForSingleObject,
+};
+
+use super::{last_error, owned};
+use crate::error::{Error, Result};
+
+/// One row of the system's process list. The image name is only a label: it identifies
+/// nothing, because any program can carry any name.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub pid: u32,
+    pub parent: u32,
+    pub image_name: OsString,
+}
+
+/// Every process on the machine at one instant.
+pub fn list() -> Result<Vec<Listed>> {
+    // SAFETY: no pointer arguments.
+    let raw = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
+    if raw == INVALID_HANDLE_VALUE {
+        return Err(Error::os("CreateToolhelp32Snapshot", last_error()));
+    }
+    let snapshot = owned(raw);
+    let mut entry = PROCESSENTRY32W { dwSize: size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+    let mut listed = Vec::new();
+    // SAFETY: `entry` is a properly sized PROCESSENTRY32W for each call.
+    let mut more = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    while more {
+        let name_len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
+        listed.push(Listed {
+            pid: entry.th32ProcessID,
+            parent: entry.th32ParentProcessID,
+            image_name: OsString::from_wide(&entry.szExeFile[..name_len]),
+        });
+        // SAFETY: as above.
+        more = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    }
+    match last_error() {
+        ERROR_NO_MORE_FILES => Ok(listed),
+        error => Err(Error::os("Process32NextW", error)),
+    }
+}
+
+/// The outcome of asking Windows for a process by PID.
+pub enum Opened {
+    Open(Process),
+    /// No process has this PID now.
+    Gone,
+    /// A process has this PID, but Windows won't let this user query it.
+    Denied,
+}
+
+/// An open, query-only handle to one process. It stays valid after the process exits, so
+/// the facts read through it always describe the same process.
+pub struct Process {
+    pid: u32,
+    handle: OwnedHandle,
+    /// Granted SYNCHRONIZE. A few processes grant the limited query right but not this one;
+    /// for them, whether they've exited can't be read.
+    can_wait: bool,
+}
+
+/// CPU time and creation time, in 100 ns units. `created` counts from 1601-01-01 UTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Times {
+    pub created: u64,
+    pub kernel: u64,
+    pub user: u64,
+}
+
+/// Cumulative I/O since the process started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Io {
+    pub read_bytes: u64,
+    pub write_bytes: u64,
+    pub other_bytes: u64,
+    pub read_ops: u64,
+    pub write_ops: u64,
+    pub other_ops: u64,
+}
+
+pub fn open(pid: u32) -> Result<Opened> {
+    for (rights, can_wait) in
+        [(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, true), (PROCESS_QUERY_LIMITED_INFORMATION, false)]
+    {
+        // SAFETY: no pointer arguments.
+        let raw = unsafe { OpenProcess(rights, 0, pid) };
+        if !raw.is_null() {
+            return Ok(Opened::Open(Process { pid, handle: owned(raw), can_wait }));
+        }
+        match last_error() {
+            ERROR_INVALID_PARAMETER => return Ok(Opened::Gone),
+            ERROR_ACCESS_DENIED => {}
+            error => return Err(Error::os("OpenProcess", error).with("pid", pid)),
+        }
+    }
+    Ok(Opened::Denied)
+}
+
+impl Process {
+    pub fn pid(&self) -> u32 {
+        self.pid
+    }
+
+    /// The full path of the program the process runs, as Windows recorded it at launch.
+    /// Fails once the process has exited (Windows error 31), even through an open handle.
+    pub fn image_path(&self) -> Result<PathBuf> {
+        let mut buffer = vec![0u16; 512];
+        loop {
+            let mut len = buffer.len() as u32;
+            // SAFETY: `len` holds the buffer's capacity in characters.
+            let ok = unsafe {
+                QueryFullProcessImageNameW(self.handle.as_raw_handle(), PROCESS_NAME_WIN32, buffer.as_mut_ptr(), &mut len)
+            };
+            if ok != 0 {
+                return Ok(PathBuf::from(OsString::from_wide(&buffer[..len as usize])));
+            }
+            match last_error() {
+                // Windows paths stop at 32,767 characters.
+                ERROR_INSUFFICIENT_BUFFER if buffer.len() < 32_768 => buffer.resize(buffer.len() * 2, 0),
+                error => return Err(Error::os("QueryFullProcessImageNameW", error).with("pid", self.pid)),
+            }
+        }
+    }
+
+    pub fn times(&self) -> Result<Times> {
+        let (mut created, mut exited, mut kernel, mut user) =
+            (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+        // SAFETY: four valid FILETIME out-pointers.
+        let ok = unsafe { GetProcessTimes(self.handle.as_raw_handle(), &mut created, &mut exited, &mut kernel, &mut user) };
+        if ok == 0 {
+            return Err(Error::os("GetProcessTimes", last_error()).with("pid", self.pid));
+        }
+        Ok(Times { created: ticks(created), kernel: ticks(kernel), user: ticks(user) })
+    }
+
+    pub fn io(&self) -> Result<Io> {
+        let mut counters = IO_COUNTERS::default();
+        // SAFETY: a valid IO_COUNTERS out-pointer.
+        let ok = unsafe { GetProcessIoCounters(self.handle.as_raw_handle(), &mut counters) };
+        if ok == 0 {
+            return Err(Error::os("GetProcessIoCounters", last_error()).with("pid", self.pid));
+        }
+        Ok(Io {
+            read_bytes: counters.ReadTransferCount,
+            write_bytes: counters.WriteTransferCount,
+            other_bytes: counters.OtherTransferCount,
+            read_ops: counters.ReadOperationCount,
+            write_ops: counters.WriteOperationCount,
+            other_ops: counters.OtherOperationCount,
+        })
+    }
+
+    /// Whether the process has exited: its handle is signalled. Looks once; never waits.
+    pub fn has_exited(&self) -> Result<bool> {
+        if !self.can_wait {
+            return Err(Error::os("WaitForSingleObject", ERROR_ACCESS_DENIED).with("pid", self.pid));
+        }
+        // SAFETY: the handle is open and was granted SYNCHRONIZE.
+        match unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) } {
+            WAIT_OBJECT_0 => Ok(true),
+            WAIT_TIMEOUT => Ok(false),
+            _ => Err(Error::os("WaitForSingleObject", last_error()).with("pid", self.pid)),
+        }
+    }
+}
+
+fn ticks(time: FILETIME) -> u64 {
+    u64::from(time.dwHighDateTime) << 32 | u64::from(time.dwLowDateTime)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_includes_this_process_and_its_parent() {
+        let me = std::process::id();
+        let listed = list().expect("process list");
+        let row = listed.iter().find(|row| row.pid == me).expect("this process is listed");
+        assert_ne!(row.parent, 0);
+    }
+
+    #[test]
+    fn this_process_opens_and_reports_itself() {
+        let Opened::Open(process) = open(std::process::id()).expect("open self") else {
+            panic!("this process should open");
+        };
+        assert_eq!(process.image_path().expect("image path"), std::env::current_exe().expect("current exe"));
+        assert!(process.times().expect("times").created > 0);
+        assert!(!process.has_exited().expect("exit state"));
+        process.io().expect("io counters");
+    }
+
+    #[test]
+    fn a_pid_with_no_process_is_gone() {
+        // Windows ignores a PID's low two bits, so a small odd PID could alias a real one.
+        // The top of the range is never handed out.
+        assert!(matches!(open(0xFFFF_FFFC).expect("open unused pid"), Opened::Gone));
+    }
+}

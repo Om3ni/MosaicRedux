@@ -27,3 +27,13 @@ pass `-Root` and an absolute `-Out` outside this repository for any new run.
 Do not run it as an incidental test of a live server. It does not start, stop or
 modify the server. Review output paths and redact any process details before
 sharing them.
+
+## Written for Mosaic V2
+
+`compare-process-facts.ps1` (slice 1.3, 2026-10-25) prints what Windows itself
+reports about the processes running from an install. It reads through paths
+independent of `mosaic-conan`: WMI for PID, parent, creation time, path, CPU and I/O;
+`Get-NetUDPEndpoint` and `Get-NetTCPConnection` for ports; and a separate
+`EnumWindows` for windows. Use it to check `mosaic-conan status` against Windows. It's
+read-only and safe against a running server:
+`powershell -NoProfile -ExecutionPolicy Bypass -File tools\Evidence\compare-process-facts.ps1 -Install <folder>`.
