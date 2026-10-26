@@ -195,3 +195,44 @@ destructive-operation interruption and manager upgrades. A matching PID/path/tim
 is identity evidence, not alone proof of readiness. Existing process-fact and
 no-duplicate-launch invariants continue to apply. Draft recovery policy must not
 be silently treated as LOCKED by an implementing agent.
+
+## Amendment — 2026-10-25, later: the recovery contract is LOCKED
+
+`conan-recovery.md` is LOCKED (user, 2026-10-25) and completes R3 above. For this document:
+- §7's "recorded identity → Running" is read as the recovery contract's table 2: identity plus
+  the ready facts (control window present, game and query ports owned) is Running; identity
+  without them is Starting, Stopping or **Unknown with a stated reason** (e.g. "alive, no
+  control window"), never Running and never Stopped. Unknown always carries its reason.
+- A stop requested by Mosaic whose delivery was never confirmed is re-posted once after the
+  control window is re-validated as the recorded process's (D4).
+- A run bound to its log by the `Log file open` stamp and offset
+  (`docs/evidence/conan-run-identity.md`) is what "`Log file closed` present" in §4.5 means:
+  this run's log, after that offset, never an earlier run's file.
+
+## Amendment — user decision, 2026-10-25: the manager never runs elevated
+
+From the 2.1 open question "elevated manager with a non-elevated client, or the reverse".
+Recommended by the engineer, approved by the user.
+
+- **`serve` refuses to run with administrator rights** (`manager_elevated`), checked before it
+  claims the install or creates its pipe, so an elevated attempt holds and creates nothing
+  (`games/conan/manager/src/daemon.rs`). Why: an elevated manager's pipe would admit only
+  elevated clients, so the GUI and the Hub would show a running manager as unreachable.
+  Relabelling the pipe to admit them would let any unelevated program command an elevated
+  process that launches programs (SteamCMD, the server): a way past UAC. Nothing the manager
+  does needs elevation; its installs and data live where this user can write.
+- **An elevated client of an unelevated manager is harmless** (an elevated process may open a
+  normal one's pipe). Its only hazard is starting the manager, below.
+- **Requirements this places on later slices:**
+  - **5.2 (the GUI starts the manager, §6):** it starts the manager unelevated even when the
+    GUI itself runs elevated. If the manager refuses anyway, the GUI learns it from the
+    manager's exit and its typed error (a process fact), never by waiting for a pipe that
+    won't appear.
+  - **11.2 (upgrade, user decision):** after an update is in place, the restart of the
+    manager is done by an unelevated process, never by the elevated installer, so the
+    manager comes back unelevated and reattaches (§7). How the installer hands the restart
+    to an unelevated process is *verify* at 11.2.
+  - **Autostart** stays the per-user `Run` key, which starts unelevated. A scheduled task, if
+    ever used, must not run "with highest privileges".
+  - A **Windows service** (§6, "later") runs as a service account, not this user; it needs
+    its own access-list and elevation decision when it's scoped.

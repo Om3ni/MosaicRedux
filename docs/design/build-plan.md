@@ -424,6 +424,10 @@ as history. No implementation or live action is authorized by this documentation
   is selected yet; the config amendment withdraws the incorrect equality assertion.
 - **R3:** `conan-recovery.md` is the required operation-by-operation draft before 2.3
   and dependent mutations. Open policy/format decisions must be locked before coding.
+  - **Updated 2026-10-25, later: LOCKED.** Decisions D1–D9 and D11 taken as recommended, D10
+    declined. Its §6 proofs join the per-slice checks: 1–3 and 5 → 2.3; 4 and 6 → 2.3/4.2;
+    7 → 6.1; 8 → 9.2; 9–10 → 10.1/10.4; 10a → 4.3/10.4; 11 → 11.2. Saves and automation carry
+    dated amendments for D7 and D11. 2.3 may open.
 - **R4:** check on manager startup and Conan GUI open, per the automation amendment.
   This does not eliminate the need for update execution. A separate executor slice
   alongside 10.3 remains proposed: snapshot failure blocks update, update failure

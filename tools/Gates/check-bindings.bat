@@ -1,5 +1,7 @@
 @echo off
-rem The protocol types and generated bindings arrive in slice 2.2. Until then this gate
-rem exits 77, which gate.bat reports as NOT RUN, never as passing.
-echo check-bindings: NOT RUN - protocol generator does not exist before slice 2.2
-exit /b 77
+rem Export TypeScript from the Rust protocol types into a temporary directory and compare
+rem every generated file with the bindings checked into the repository.
+setlocal
+cd /d "%~dp0..\.." || exit /b 1
+py -3 "%~dp0check-bindings.py" %*
+exit /b %errorlevel%

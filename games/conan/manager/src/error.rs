@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use mosaic_core::conduit::Error as Wire;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Code {
     /// The command line didn't parse.
@@ -11,8 +13,19 @@ pub enum Code {
     InstallUnreadable,
     /// The folder exists but holds no Conan stub, so it isn't a Conan install.
     NotAConanInstall,
-    /// The install path is too long to name its manager mutex.
+    /// The install path is too long to name its manager mutex or pipe.
     InstallPathTooLong,
+    /// Another manager already holds this install (`CLAUDE.md` §3: one manager per install).
+    ManagerAlreadyRunning,
+    /// The manager's pipe couldn't be created, e.g. because another process already owns
+    /// the name. The manager doesn't serve under a name it can't prove is its own.
+    PipeUnavailable,
+    /// The manager was started with administrator rights, which it refuses
+    /// (`conan-lifecycle.md`, amendment of 2026-10-25, elevation).
+    ManagerElevated,
+    /// The manager's data folder for this install (`quarters`) can't be found, created,
+    /// read or written.
+    DataFolder,
     /// A Windows call failed for a reason the caller can't act on.
     OsCall,
 }
@@ -24,23 +37,28 @@ impl Code {
             Code::InstallUnreadable => "install_unreadable",
             Code::NotAConanInstall => "not_a_conan_install",
             Code::InstallPathTooLong => "install_path_too_long",
+            Code::ManagerAlreadyRunning => "manager_already_running",
+            Code::PipeUnavailable => "pipe_unavailable",
+            Code::ManagerElevated => "manager_elevated",
+            Code::DataFolder => "data_folder",
             Code::OsCall => "os_call",
         }
     }
 }
 
+/// A manager error: its `Code`, for matching in Rust, around the wire form that every
+/// client receives (`mosaic_core::conduit::Error`), so code, params and message have one home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {
     code: Code,
-    params: Vec<(&'static str, String)>,
-    message: String,
+    wire: Wire,
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
     pub fn new(code: Code, message: impl Into<String>) -> Self {
-        Error { code, params: Vec::new(), message: message.into() }
+        Error { code, wire: Wire::new(code.as_str(), message) }
     }
 
     /// A failed Windows call, with the call's name and its error number as parameters.
@@ -50,15 +68,22 @@ impl Error {
             .with("os_error", os_error)
     }
 
-    pub fn with(mut self, key: &'static str, value: impl fmt::Display) -> Self {
-        self.params.push((key, value.to_string()));
+    pub fn with(mut self, key: &str, value: impl fmt::Display) -> Self {
+        self.wire = self.wire.with(key, value);
+        self
+    }
+
+    /// Adds the Windows error number behind an I/O failure, when it carries one.
+    pub fn with_os_error(mut self, error: &std::io::Error) -> Self {
+        self.wire = self.wire.with_os_error(error);
         self
     }
 
     /// The same failure restated for the caller's purpose; the parameters are kept.
     pub fn recode(mut self, code: Code, message: impl Into<String>) -> Self {
         self.code = code;
-        self.message = message.into();
+        self.wire.code = code.as_str().into();
+        self.wire.message = message.into();
         self
     }
 
@@ -66,23 +91,25 @@ impl Error {
         self.code
     }
 
-    pub fn params(&self) -> &[(&'static str, String)] {
-        &self.params
-    }
-
     pub fn param(&self, key: &str) -> Option<&str> {
-        self.params.iter().find(|(name, _)| *name == key).map(|(_, value)| value.as_str())
+        self.wire.params.get(key).map(String::as_str)
     }
 
     pub fn message(&self) -> &str {
-        &self.message
+        &self.wire.message
+    }
+
+    /// The error as a client receives it.
+    pub fn wire(&self) -> &Wire {
+        &self.wire
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message)
+        fmt::Display::fmt(&self.wire, f)
     }
 }
 
 impl std::error::Error for Error {}
+

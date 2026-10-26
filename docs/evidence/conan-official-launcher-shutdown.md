@@ -162,3 +162,19 @@ The sampler ran from boot (01:22:04) to exit, recording window presence too.
 were recovered from the session scratchpad and copied byte-for-byte into
 `tools/Evidence/`. Their SHA-256 values and invocation limits are in that folder's
 README. This does not change the 2026-10-17 observations or imply a new live test.
+
+## Observed: the launcher has no client/manager split (2026-10-25)
+
+Method: read-only string and import scans of the same `DedicatedServerLauncher11000.exe`
+(4,814,184 bytes) with `tools/Evidence/findstr.py` and a byte search for named-pipe API
+names, run with `py -3 -I`. The binary was not run.
+
+- **No named-pipe server.** The only named-pipe API name in the binary is `PeekNamedPipe`
+  (offset `0x2f277c`). `CreateNamedPipe`, `ConnectNamedPipe` and `WaitNamedPipe` are absent.
+  `PeekNamedPipe` is commonly used to poll a child process's anonymous output pipe; what this
+  binary uses it for is *verify* (its call sites weren't decoded).
+- **Its only client surface is an embedded web server** (setting "Log web server warnings";
+  `WSAStartup`, `bind`, `listen`, `accept` present), the status page with login in Findings §6.
+  libcurl strings account for its outbound HTTP.
+- So the GUI and the controller are one process. It has no equivalent of Mosaic's manager
+  pipe, client slots, handshake or instance handover, and nothing to learn from it about them.

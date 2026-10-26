@@ -238,3 +238,16 @@ the next authorized Start/update. A startup check does not start a stopped serve
 The stopped-only and snapshot-before-update rules remain. This covers Workshop and
 server-build checks, not a Mosaic application self-updater. Update execution still
 needs the explicit build slice proposed under R4.
+
+## Amendment — user decision, 2026-10-25 (recovery contract D11)
+
+§4.1's Crashed row named "a fresh crash dump under `Saved\Crashes\`" as a fact. That folder has
+never been observed on the development install, even after an unclean exit
+(`docs/evidence/conan-run-identity.md` finding 6), so no classification may depend on it.
+**Crashed is decided from facts the manager observes itself:** no `Log file closed` after
+this run's recorded log offset, or a non-zero exit code when the manager held the handle.
+At classification the manager writes its own crash record (`conan-recovery.md` §4.10):
+`crash.json`, the run's log tail and the trailing vitals, in the install's data directory.
+That record is what the "Crashed (with the log tail)" Discord event and the GUI read. A
+vendor or Windows dump, if one ever exists, is an attachment to that record, never its basis.
+The user declined having Windows produce dumps (D10).

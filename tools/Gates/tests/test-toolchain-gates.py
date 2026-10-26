@@ -1,4 +1,4 @@
-"""Planted violations for the toolchain gates (clippy, cargo test, svelte-check).
+"""Planted violations for the toolchain gates (clippy, cargo test, svelte-check, bindings).
 
 Each case runs the gate's own wrapper in tools/Gates against a probe project built from the
 repository's real configuration (Cargo.toml lints, clippy.toml, tsconfig.json), and checks
@@ -13,12 +13,15 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from fixture_tree import write_tree
+
 
 GATES = Path(__file__).resolve().parents[1]
 REPO = GATES.parents[1]
 SCRATCH = REPO / "target" / "gate-fixtures"
 CARGO_PROBE = SCRATCH / "cargo"
 SVELTE_PROBE = SCRATCH / "svelte"
+BINDINGS_PROBE = SCRATCH / "bindings"
 
 MEMBER = """[package]
 name = "{name}"
@@ -81,13 +84,6 @@ SVELTE_CASES = [
 def wrapper(name, *args, env=None):
     result = subprocess.run([str(GATES / name), *map(str, args)], capture_output=True, text=True, env=env, check=False)
     return result.returncode, result.stdout + result.stderr
-
-
-def write_tree(root, files):
-    for rel, content in files.items():
-        path = root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
 
 
 def fresh(root):
@@ -190,6 +186,77 @@ def every_crate_inherits_lints():
     return len(packages)
 
 
+BINDINGS_MEMBER = """[package]
+name = "probe-core"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ts-rs = "{ts_rs}"
+"""
+# The doc comment isn't ASCII, so a stale diff must reach a redirected stream intact.
+BINDINGS_TYPE = """/// A probe type → exported for the gate.
+#[derive(ts_rs::TS)]
+#[ts(export, export_to = "{folder}")]
+pub struct Probe {{
+    pub version: {kind},
+}}
+"""
+
+
+def bindings_probe(kind, folder="core/bindings/"):
+    write_tree(BINDINGS_PROBE, {"core/src/lib.rs": BINDINGS_TYPE.format(kind=kind, folder=folder)})
+
+
+def check_bindings_probe(*args):
+    # The probe resolves from a copy of the real lock file, offline, into the shared probe target.
+    env = {**os.environ, "CARGO_TARGET_DIR": str(SCRATCH / "cargo-target"), "CARGO_NET_OFFLINE": "true"}
+    return wrapper("check-bindings.bat", "--root", BINDINGS_PROBE, *args, env=env)
+
+
+def stale_bindings_are_caught():
+    """Changing a Rust type without regenerating fails check-bindings, as do a file exported
+    outside an owner's bindings folder and a checked-in file Rust no longer exports."""
+    fresh(BINDINGS_PROBE)
+    ts_rs = tomllib.loads((REPO / "core" / "Cargo.toml").read_text(encoding="utf-8"))["dependencies"]["ts-rs"]
+    write_tree(BINDINGS_PROBE, {
+        "Cargo.toml": '[workspace]\nmembers = ["core"]\nresolver = "3"\n',
+        "core/Cargo.toml": BINDINGS_MEMBER.format(ts_rs=ts_rs),
+    })
+    shutil.copy(REPO / "Cargo.lock", BINDINGS_PROBE / "Cargo.lock")
+    bindings_probe("String")
+    code, output = check_bindings_probe("--write")
+    assert code == 0, f"check-bindings couldn't write the probe's bindings:\n{output}"
+    code, output = check_bindings_probe()
+    assert code == 0, f"check-bindings rejected freshly written bindings:\n{output}"
+
+    bindings_probe("u32")
+    code, output = check_bindings_probe()
+    assert code != 0 and "missing or stale: core/bindings/Probe.ts" in output and "Traceback" not in output, (
+        f"check-bindings missed a changed Rust type:\n{output}"
+    )
+
+    bindings_probe("String", folder="elsewhere/")
+    code, output = check_bindings_probe()
+    assert code != 0 and "outside an owner's bindings folder: elsewhere/Probe.ts" in output, (
+        f"check-bindings accepted a file exported outside an owner's bindings folder:\n{output}"
+    )
+
+    bindings_probe("String")
+    gone = BINDINGS_PROBE / "core" / "bindings" / "Gone.ts"
+    gone.write_bytes((BINDINGS_PROBE / "core" / "bindings" / "Probe.ts").read_bytes())
+    code, output = check_bindings_probe()
+    assert code != 0 and "stale file: core/bindings/Gone.ts" in output, (
+        f"check-bindings kept a file Rust no longer exports:\n{output}"
+    )
+
+    # ts-rs writes LF and the gate compares bytes, so a checkout must keep LF or every clone is stale.
+    for path in ("core/bindings/ManagerMessage.ts", "games/conan/bindings/Snapshot.ts"):
+        attributes = subprocess.run(["git", "check-attr", "eol", "--", path], cwd=REPO, capture_output=True, text=True, check=False)
+        assert attributes.stdout.strip().endswith("eol: lf"), f"{path} is not checked out as LF:\n{attributes.stdout}{attributes.stderr}"
+
+
 def main():
     crates = every_crate_inherits_lints()
     cargo_probe()
@@ -198,9 +265,11 @@ def main():
     fresh(SVELTE_PROBE)
     shutil.copy(REPO / "tsconfig.json", SVELTE_PROBE / "tsconfig.json")
     run_cases("svelte-check.bat", CLEAN_SVELTE, SVELTE_CASES, check_svelte)
+    stale_bindings_are_caught()
     print(
         f"toolchain gate fixtures: {crates} crate(s) inherit workspace lints; clean probes pass; "
-        f"{len(CLIPPY_CASES)} clippy, {len(TEST_CASES)} cargo test and {len(SVELTE_CASES)} svelte-check violations caught"
+        f"{len(CLIPPY_CASES)} clippy, {len(TEST_CASES)} cargo test, {len(SVELTE_CASES)} svelte-check "
+        "and 3 binding violations caught (a changed Rust type, a misplaced export, a stale file)"
     )
     return 0
 

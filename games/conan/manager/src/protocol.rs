@@ -1,0 +1,400 @@
+//! What this manager says over the conduit: its snapshot, its events and the methods it
+//! answers (`docs/design/gui-plumbing.md` §2–3). The envelope around them is
+//! `mosaic_core::conduit`. Every type here is exported to TypeScript under
+//! `games/conan/bindings/`.
+
+use mosaic_core::conduit::{Error, ManagerMessage, Method, NoParams, Role, code as conduit_code};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::census;
+use crate::ledger::Origin;
+use crate::overwatch::Orders;
+use crate::reckoning::ExitClass;
+
+/// The methods an observer may call. Everything else, including a method that doesn't
+/// exist, is refused to an observer, so a future command is never open to one by default.
+pub const QUERIES: &[&str] = &["snapshot"];
+
+/// This build's version, as the welcome and the snapshot report it.
+pub const MANAGER_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Every method this manager answers, with its params and result. `answer` routes each
+/// request through its entry here, so the router can't drift from the generated
+/// TypeScript, where a client types `call` by indexing this table.
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Methods {
+    pub snapshot: Method<NoParams, Snapshot>,
+    /// Manage the Foreign server the snapshot shows (lifecycle §7). Records it; touches
+    /// nothing of the server's.
+    pub adopt: Method<AdoptParams, Adopted>,
+    /// Set an unreadable ledger aside and start a fresh one (`conan-recovery.md` §1.4).
+    pub discard_ledger: Method<NoParams, Discarded>,
+    /// Take over the records of this install's old data folder, left behind when the
+    /// install was moved (D1).
+    pub adopt_ledger: Method<AdoptLedgerParams, LedgerAdopted>,
+}
+
+pub const METHODS: Methods = Methods {
+    snapshot: Method::NEW,
+    adopt: Method::NEW,
+    discard_ledger: Method::NEW,
+    adopt_ledger: Method::NEW,
+};
+
+/// The codes this manager's methods and `can` flags add to the conduit's.
+pub mod code {
+    /// Adopt needs a Foreign server, and the snapshot shows none.
+    pub const NOT_FOREIGN: &str = "not_foreign";
+    /// The Foreign process is a stub without its server: not something to manage.
+    pub const NOT_A_SERVER: &str = "not_a_server";
+    /// The Foreign server named isn't the one running now (its PID or creation time differ).
+    pub const ADOPT_TARGET_CHANGED: &str = "adopt_target_changed";
+    /// Discard is for an unreadable ledger; this one reads fine.
+    pub const LEDGER_READABLE: &str = "ledger_readable";
+    /// Adopt-ledger would replace a ledger that names a run.
+    pub const LEDGER_IN_USE: &str = "ledger_in_use";
+    pub const NO_ORPHANS: &str = "no_orphans";
+    pub const NO_SUCH_ORPHAN: &str = "no_such_orphan";
+    pub const ORPHAN_LEDGER_UNREADABLE: &str = "orphan_ledger_unreadable";
+    /// The overwatch, which holds the state, isn't taking orders: a defect or a shutdown.
+    pub const OVERWATCH_UNAVAILABLE: &str = "overwatch_unavailable";
+}
+
+/// What the manager sends without being asked. TypeScript calls it `ManagerEvent` so it never
+/// shadows the browser's own `Event`.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[serde(tag = "event", content = "data", rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/", rename = "ManagerEvent")]
+pub enum Event {
+    /// The whole status, after any change (`mosaic_core::conduit::client::SNAPSHOT_EVENT`).
+    Snapshot(Snapshot),
+}
+
+/// Every message this manager sends.
+pub type Message = ManagerMessage<Snapshot, Event>;
+
+/// The whole status, sent in full on every change, with a revision that grows by one each
+/// time (`gui-plumbing.md` §2, "Events"). Everything a GUI shows comes from here; it
+/// computes nothing about the server itself (`CLAUDE.md` §6.4).
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Snapshot {
+    pub revision: u64,
+    /// The install's final path.
+    pub install: String,
+    pub manager: ManagerInfo,
+    pub state: State,
+    /// Why the state is Unknown; null otherwise.
+    pub reason: Option<String>,
+    /// When the state (or its reason) last changed, ISO 8601 UTC: for display only.
+    pub since: String,
+    /// The process the state is about: the managed run, or the Foreign process.
+    pub server: Option<ServerFacts>,
+    /// How the last run this manager knew of ended.
+    pub last_exit: Option<ExitFacts>,
+    /// `game_0.db-wal` or `-shm` with no server running: the last exit was unclean
+    /// (saves §7). The integrity check on a copy belongs to the saves slice.
+    pub unclean_world: bool,
+    pub ledger: LedgerFacts,
+    /// Data folders of moved installs that this one could take over (D1).
+    pub orphans: Vec<OrphanFacts>,
+    /// Records the manager couldn't keep (its memoir or journal): an incomplete history,
+    /// said out loud.
+    pub record_failures: Vec<String>,
+    pub can: Can,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum State {
+    /// The facts don't settle it; `reason` says which (`conan-lifecycle.md` §2). Never
+    /// shown as Stopped.
+    Unknown,
+    /// No server runs from the install.
+    Stopped,
+    /// Mosaic's own run is alive and not yet ready.
+    Starting,
+    /// Alive and ready: its control window, and its game and query ports owned.
+    Running,
+    /// A stop Mosaic asked for is under way.
+    Stopping,
+    /// A server runs that this manager didn't start or can't verify. Never touched without a
+    /// decision (Adopt).
+    Foreign,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ManagerInfo {
+    pub version: String,
+    pub pid: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ServerFacts {
+    pub pid: u32,
+    /// Creation time, ISO 8601 UTC to 100 ns: with the PID, the process's identity. Adopt
+    /// names the server by these two.
+    pub created: String,
+    pub image: String,
+    pub role: census::Role,
+    /// Null for a Foreign process.
+    pub origin: Option<Origin>,
+    pub started_by_stub: bool,
+    pub control_window: bool,
+    /// The ports its log announced (`run_log`); null until it has.
+    pub game_port: Option<u16>,
+    pub query_port: Option<u16>,
+    /// It has used CPU time since it was created; a suspended stub hasn't.
+    pub cpu_used: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ExitFacts {
+    pub class: ExitClass,
+    pub reason: Option<String>,
+    pub pid: u32,
+    pub created: String,
+    /// Only for an exit the manager watched; after a manager restart it's gone.
+    pub exit_code: Option<u32>,
+    /// Crash recovery may apply: only to a run Mosaic spawned.
+    pub recoverable: bool,
+    /// When the manager classified it.
+    pub observed: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct LedgerFacts {
+    pub status: LedgerStatus,
+    /// What's wrong with it, when it isn't fine.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum LedgerStatus {
+    Fine,
+    Missing,
+    Unreadable,
+    Newer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct OrphanFacts {
+    pub id: String,
+    /// The path it was kept for, which no longer exists.
+    pub install: String,
+    pub last_written: Option<String>,
+}
+
+/// Whether each action is allowed now, and if not, why. A GUI greys a control by reading
+/// this, never by working out the rule itself (`CLAUDE.md` §6.4). The manager enforces
+/// every request regardless.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Can {
+    pub adopt: Permission,
+    pub discard_ledger: Permission,
+    pub adopt_ledger: Permission,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Permission {
+    pub allowed: bool,
+    /// The refusal code when it isn't: the same code the request itself would get.
+    pub reason: Option<String>,
+}
+
+impl Permission {
+    pub fn allowed() -> Permission {
+        Permission { allowed: true, reason: None }
+    }
+
+    pub fn denied(reason: &str) -> Permission {
+        Permission { allowed: false, reason: Some(reason.into()) }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct AdoptParams {
+    /// The Foreign server's PID and creation time, as the snapshot showed them.
+    pub pid: u32,
+    pub created: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Adopted {
+    pub pid: u32,
+    pub created: String,
+    /// The log the run was bound to; null when none could be found, so its exit won't be
+    /// verifiable (`log_missing`).
+    pub log: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Discarded {
+    /// Where the unreadable ledger was set aside; null when there was none.
+    pub set_aside: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct AdoptLedgerParams {
+    /// An orphan's id, as the snapshot listed it.
+    pub id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct LedgerAdopted {
+    pub id: String,
+    /// Where the old folder was set aside, kept with its history; null if renaming it failed
+    /// (it's then still listed, and adopting it again repeats nothing harmful).
+    pub retired_as: Option<String>,
+}
+
+impl Snapshot {
+    /// What this manager process reports before it has reconciled with any server: revision 1,
+    /// state Unknown.
+    pub fn opening(install: String) -> Snapshot {
+        Snapshot {
+            revision: 1,
+            install,
+            manager: ManagerInfo { version: MANAGER_VERSION.into(), pid: std::process::id() },
+            state: State::Unknown,
+            reason: Some(crate::reckoning::Unknown::Reconciling.code().into()),
+            since: crate::calendar::Ticks::now().to_string(),
+            server: None,
+            last_exit: None,
+            unclean_world: false,
+            ledger: LedgerFacts { status: LedgerStatus::Fine, detail: None },
+            orphans: Vec::new(),
+            record_failures: Vec::new(),
+            can: Can {
+                adopt: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                discard_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                adopt_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+            },
+        }
+    }
+}
+
+/// Answers one request. Who may ask what is decided here; queries are answered from the
+/// snapshot, and commands go to the overwatch, which holds the state and its guards.
+pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot, orders: &Orders) -> Result<Value, Error> {
+    if role == Role::Observer && !QUERIES.contains(&method) {
+        return Err(Error::new(conduit_code::OBSERVER_CANNOT_COMMAND, "An observer connection can only ask for status")
+            .with("method", method));
+    }
+    match method {
+        "snapshot" => METHODS.snapshot.answer(method, params, |NoParams {}| Ok(snapshot.clone())),
+        "adopt" => {
+            let params = METHODS.adopt.params(method, params)?;
+            METHODS.adopt.result(method, orders.adopt(params).await?)
+        }
+        "discard_ledger" => {
+            let NoParams {} = METHODS.discard_ledger.params(method, params)?;
+            METHODS.discard_ledger.result(method, orders.discard_ledger().await?)
+        }
+        "adopt_ledger" => {
+            let params = METHODS.adopt_ledger.params(method, params)?;
+            METHODS.adopt_ledger.result(method, orders.adopt_ledger(params).await?)
+        }
+        _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This manager has no method {method:?}")).with("method", method)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mosaic_core::conduit::client::SNAPSHOT_EVENT;
+    use serde_json::json;
+
+    fn snapshot() -> Snapshot {
+        // A fixed `since`, so two snapshots built a moment apart are equal.
+        Snapshot { revision: 4, since: "2026-10-25T00:00:00.0000000Z".into(), ..Snapshot::opening(r"C:\Conan".into()) }
+    }
+
+    fn method_names() -> Vec<String> {
+        let Value::Object(table) = serde_json::to_value(&METHODS).expect("method table") else {
+            panic!("the method table is an object");
+        };
+        table.keys().cloned().collect()
+    }
+
+    /// Asks with orders nobody receives: every command fails with `overwatch_unavailable`.
+    async fn ask(role: Role, method: &str, params: Value) -> Result<Value, Error> {
+        answer(role, method, params, &snapshot(), &Orders::unheard()).await
+    }
+
+    #[test]
+    fn the_snapshot_has_the_documented_shape() {
+        let wire = serde_json::to_value(snapshot()).expect("json");
+        assert_eq!(wire["revision"], json!(4));
+        assert_eq!(wire["state"], json!("unknown"));
+        assert_eq!(wire["reason"], json!("reconciling"));
+        assert_eq!(wire["can"]["adopt"], json!({"allowed": false, "reason": "reconciling"}));
+        assert_eq!(wire["ledger"], json!({"status": "fine", "detail": null}));
+    }
+
+    #[test]
+    fn a_snapshot_event_has_the_envelope_s_shape_and_the_client_s_name() {
+        let message: Message = ManagerMessage::Event(Event::Snapshot(snapshot()));
+        let wire = serde_json::to_value(&message).expect("json");
+        assert_eq!(wire["type"], json!("event"));
+        assert_eq!(wire["event"], json!(SNAPSHOT_EVENT));
+        assert_eq!(wire["data"], serde_json::to_value(snapshot()).expect("json"));
+    }
+
+    #[tokio::test]
+    async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
+        let names = method_names();
+        assert_eq!(names.len(), 4);
+        for name in &names {
+            let reply = ask(Role::Operator, name, Value::Null).await;
+            assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
+        }
+        for query in QUERIES {
+            assert!(names.iter().any(|name| name == query), "{query} is a query but not a method");
+        }
+    }
+
+    #[tokio::test]
+    async fn anyone_may_ask_for_the_snapshot() {
+        for role in [Role::Operator, Role::Observer] {
+            assert_eq!(ask(role, "snapshot", Value::Null).await, Ok(serde_json::to_value(snapshot()).expect("json")));
+            assert!(ask(role, "snapshot", json!({})).await.is_ok());
+        }
+    }
+
+    #[tokio::test]
+    async fn an_observer_cannot_command() {
+        for method in ["adopt", "discard_ledger", "adopt_ledger", "stop", "no_such_method"] {
+            let error = ask(Role::Observer, method, Value::Null).await.expect_err("refused");
+            assert_eq!(error.code, conduit_code::OBSERVER_CANNOT_COMMAND, "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_methods_bad_params_and_an_absent_overwatch_are_typed_errors() {
+        assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
+        assert_eq!(ask(Role::Operator, "snapshot", json!({"x": 1})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
+        assert_eq!(ask(Role::Operator, "adopt", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
+        let error = ask(Role::Operator, "adopt", json!({"pid": 7, "created": "x"})).await.expect_err("unheard");
+        assert_eq!(error.code, code::OVERWATCH_UNAVAILABLE);
+    }
+}

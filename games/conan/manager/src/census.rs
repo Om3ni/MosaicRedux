@@ -10,7 +10,10 @@ use crate::install::{Install, SERVER, STUB};
 use crate::os::path::final_path;
 use crate::os::process::{self, Listed, Opened, Process};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+/// In TypeScript, `ProcessRole`: the conduit already has a `Role` (operator, observer).
+#[ts(export, export_to = "games/conan/bindings/", rename = "ProcessRole")]
 pub enum Role {
     Server,
     Stub,

@@ -207,3 +207,62 @@ wording, without changing game-client launch ownership.
 
 Additional development controls requested on this date are drafted in
 `conan-dev-workflow.md`; unapproved details there are not implementation authority.
+
+## Amendment — user decision, 2026-10-25 (pipe trust and bounds)
+
+From the slice 2.1 review, decided before any command method is exposed (2.2):
+
+1. **The trust boundary is the Windows user, and the role is declared.** The pipe admits
+   only the current user's processes (`docs/evidence/manager-pipe-security.md` §4–5). Any
+   such process can already close the server or edit its world directly, so a credential
+   would add a step and no boundary, and verifying the client's image would rest on the
+   image name alone (`CLAUDE.md` §2). The `role` in `hello` is therefore taken at its word.
+   **Observer remains a restraint the manager enforces,** not a security claim: it exists so
+   a Hub defect can never command, and the manager refuses commands on an observer
+   connection regardless of what the Hub does. Authentication arrives with the remote
+   adapter (§1), nowhere earlier.
+2. **A handshake deadline.** A connection holds one of the manager's client slots from the
+   moment it connects. One that hasn't completed `hello` within `HANDSHAKE_DEADLINE` (5 s,
+   `switchboard.rs`) is refused with `handshake_timed_out` and closed, so silent connections
+   can't keep real clients out as `manager_busy`. This is the one clock in the manager. It
+   bounds a transport resource (`CLAUDE.md` §7, "bounded") and decides nothing about the
+   server, so `CLAUDE.md` §2 is untouched.
+3. **The core client's event queue is bounded and coalesces snapshots.** Events that arrive
+   while a call awaits its response are kept for `next_event`. A `snapshot` replaces any
+   snapshot already waiting, since each carries the whole status and a revision gap already
+   means "resync" (§2). Every other kind is kept in order up to `MAX_PENDING_EVENTS` (256);
+   beyond it the call fails with `event_backlog`, never a silent drop. The caller is at fault
+   and must reconnect for a fresh snapshot.
+
+## Amendment — user decision, 2026-10-25 (typed payloads)
+
+From the slice 2.2 review. Each decision was put to the user with its alternatives, and the
+recommended option was chosen. It amends §3 ("Types: generated from Rust"): the protocol's
+types are split between the game-neutral envelope in `core/` and each game's manager, as §5
+requires, instead of living only in "the manager's protocol module".
+
+1. **Generic envelope plus a method table.** `mosaic_core::conduit::ManagerMessage<S, E>`
+   carries the game's snapshot `S` and events `E` (`{"event": …, "data": …}`). Each manager
+   declares its methods once in a `Methods` table of `Method<Params, Result>` entries, and
+   its router answers every request through its entry (`Method::answer`), so the router and
+   the generated TypeScript can't disagree. The wire format is unchanged. Payloads the
+   envelope can't know are `unknown` in TypeScript (`Outcome.ok`, `Request.params`). The GUI
+   transport (5.2) is the one place a response is given its method's result type; a
+   `JSON.parse` result has no type anywhere, and the manager validates every request (§2).
+   Omitted or null params mean `{}` to a method that takes none.
+2. **Generated TypeScript lives with its owner:** `core/bindings/` for the envelope and
+   `games/<game>/bindings/` for a game's types. `check-layers` then covers imports into them
+   like any other source, and `check-bindings` fails an export that lands anywhere else.
+   TypeScript names never shadow a language or browser global (`ConduitError`,
+   `ManagerEvent`).
+3. **The core client absorbs the transient "all pipe instances busy".** `client::open_pipe`
+   retries it at most `PIPE_BUSY_ATTEMPTS` (100) times, 10 ms apart, as Tokio's named-pipe
+   documentation prescribes, then reports `pipe_busy`. Like `HANDSHAKE_DEADLINE`, it bounds a
+   transport resource and decides nothing about a server (`CLAUDE.md` §2 untouched). Every
+   consumer gets it once instead of writing its own retry.
+4. **Engineer's decisions under the user's "don't defer" (same review), each with one sound
+   answer:** a message the manager can't frame (over `MAX_MESSAGE_BYTES`, or not encodable)
+   is refused to its client as `internal` before the connection closes, never dropped as if
+   the client had left. A refusal a manager sends before a client's hello arrives is still
+   read and reported, not turned into `transport`
+   (`docs/evidence/manager-pipe-security.md` §9).

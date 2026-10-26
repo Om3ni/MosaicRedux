@@ -1,5 +1,5 @@
 [workspace]
-members = ["games/conan/manager"]
+members = ["core", "games/conan/manager"]
 resolver = "3"
 
 [workspace.package]

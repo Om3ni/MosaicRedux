@@ -3,108 +3,19 @@
 //! inside a temporary install, so the census, identity, vitals, windows and ports are read
 //! from Windows exactly as they will be for a real server.
 
+mod common;
+mod stage;
+
 use std::fs;
-use std::io::{BufRead, BufReader};
 use std::net::{IpAddr, Ipv4Addr};
-use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::process::{Command, Stdio};
 
 use mosaic_conan::census::{self, Role};
 use mosaic_conan::identity::{self, Recheck};
 use mosaic_conan::install::{CONTROL_WINDOW_CLASS, Install};
 use mosaic_conan::os::endpoint::{Endpoint, Protocol};
 use mosaic_conan::{survey, vitals};
-use windows_sys::Win32::Foundation::CloseHandle;
-use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
-
-/// A temporary install with the stand-in running as its stub and server.
-struct Stage {
-    root: PathBuf,
-    stub: Child,
-    server_pid: u32,
-    ports: [u16; 2],
-    others: Vec<Child>,
-}
-
-static NEXT_STAGE: AtomicU32 = AtomicU32::new(0);
-
-impl Stage {
-    fn start() -> Stage {
-        let root = std::env::temp_dir().join(format!(
-            "mosaic-stage-{}-{}",
-            std::process::id(),
-            NEXT_STAGE.fetch_add(1, Ordering::Relaxed)
-        ));
-        let server = root.join(r"ConanSandbox\Binaries\Win64\ConanSandboxServer-Win64-Shipping.exe");
-        fs::create_dir_all(server.parent().expect("server folder")).expect("create the install layout");
-        install_standin(&root.join("ConanSandboxServer.exe"));
-        install_standin(&server);
-        let mut stub = Command::new(root.join("ConanSandboxServer.exe"))
-            .arg("stub")
-            .arg(&server)
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("start the stand-in stub");
-        // The server inherits the stub's stdout and announces itself once it's ready.
-        let mut line = String::new();
-        BufReader::new(stub.stdout.take().expect("stub stdout")).read_line(&mut line).expect("read ready line");
-        let words: Vec<&str> = line.split_whitespace().collect();
-        assert_eq!(words.first(), Some(&"ready"), "unexpected stand-in output: {line:?}");
-        let number = |i: usize| words[i].parse::<u32>().expect("a number");
-        Stage { root, stub, server_pid: number(1), ports: [number(2) as u16, number(3) as u16], others: Vec::new() }
-    }
-
-    fn install(&self) -> Install {
-        Install::open(&self.root).expect("open the staged install")
-    }
-
-    /// Another program running from the install, as the crash reporter would.
-    fn run_other(&mut self) -> u32 {
-        let reporter = self.root.join(r"Engine\Binaries\Win64\CrashReportClient.exe");
-        fs::create_dir_all(reporter.parent().expect("reporter folder")).expect("create reporter folder");
-        install_standin(&reporter);
-        let child = Command::new(&reporter).arg("idle").stdin(Stdio::piped()).spawn().expect("start idle stand-in");
-        let pid = child.id();
-        self.others.push(child);
-        pid
-    }
-
-    fn kill_server(&mut self) {
-        terminate(self.server_pid);
-        self.stub.wait().expect("the stub exits when its server does");
-    }
-}
-
-impl Drop for Stage {
-    fn drop(&mut self) {
-        terminate(self.server_pid);
-        let _ = self.stub.wait();
-        for other in &mut self.others {
-            let _ = other.kill();
-            let _ = other.wait();
-        }
-        if let Err(error) = fs::remove_dir_all(&self.root) {
-            eprintln!("left {} behind: {error}", self.root.display());
-        }
-    }
-}
-
-fn install_standin(at: &Path) {
-    fs::copy(env!("CARGO_BIN_EXE_conan-standin"), at).expect("copy the stand-in");
-}
-
-/// Test-only: ends a stand-in process. The manager itself never holds this right.
-fn terminate(pid: u32) {
-    // SAFETY: plain calls; a PID that's already gone just fails to open.
-    unsafe {
-        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
-        if !handle.is_null() {
-            TerminateProcess(handle, 1);
-            CloseHandle(handle);
-        }
-    }
-}
+use stage::Stage;
 
 #[test]
 fn the_census_finds_the_stub_and_the_server_by_path() {

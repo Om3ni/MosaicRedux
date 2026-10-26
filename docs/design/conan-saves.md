@@ -108,3 +108,22 @@ corrected there.
 4. Native save slots: investigated. They're the client's single-player menu, and a dedicated
    server always uses `game_0.db`. Separate worlds are **Mosaic slots + mount** instead.
 5. Wipe and mount follow **the PZ app's pattern** (this document).
+
+## Amendment — user decision, 2026-10-25 (recovery contract D7)
+
+**Snapshot-and-clear is one step: the live world unit is moved, not copied and deleted.**
+Amends §3 (capture before mount and before wipe) and §4.3–4.4 (mount) and §5.2–5.3 (wipe):
+
+- The before-mount and before-wipe snapshot is made by **moving** `game_0.db` and any `-wal`
+  / `-shm` into the new slot folder, file by file. On one volume a move is atomic per file, so
+  an interruption can leave only "some files moved", never a half-copied world and never a
+  world deleted before its copy existed. The recovery contract (`conan-recovery.md` §4.5)
+  resumes an interrupted move automatically; it's authorized and non-destructive.
+- Inside the slot the fold-and-`quick_check` of §3.3 then runs as before. Because the slot is
+  now **the only copy** of that world, a failed check does **not** remove it (§3.2's half-written
+  rule doesn't apply): the slot is kept, its manifest marks the failure, and the mount or wipe
+  is refused with the reason.
+- The after-stop snapshot (§3.4) and manual captures are unchanged: the world stays in place,
+  so they still copy.
+- "Never wipe an un-backed-up world" (§4.3) is strengthened, not weakened: there is no longer
+  a moment in which the world exists in neither place.

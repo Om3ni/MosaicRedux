@@ -11,6 +11,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from fixture_tree import write_tree
+
 
 GATES = Path(__file__).resolve().parents[1]
 
@@ -165,18 +167,11 @@ def run(name, root):
     )
 
 
-def put(root, relative, content):
-    path = root / relative
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(content, encoding="utf-8")
-
-
 @contextlib.contextmanager
 def planted(root, files):
     """Write files into the fixture tree, then restore the tree exactly."""
     saved = {rel: (root / rel).read_text(encoding="utf-8") if (root / rel).exists() else None for rel in files}
-    for rel, content in files.items():
-        put(root, rel, content)
+    write_tree(root, files)
     try:
         yield
     finally:
@@ -184,7 +179,7 @@ def planted(root, files):
             if content is None:
                 (root / rel).unlink()
             else:
-                put(root, rel, content)
+                write_tree(root, {rel: content})
 
 
 def expect_clean(gate, root, context):
@@ -202,8 +197,7 @@ def expect_failure(gate, root, reason, context):
 def main():
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        for rel, content in CLEAN_TREE.items():
-            put(root, rel, content)
+        write_tree(root, CLEAN_TREE)
         expect_clean("check-layers.py", root, "the clean tree")
         expect_clean("check-helpers.py", root, "the clean tree")
         for files, reason in LAYER_CASES:

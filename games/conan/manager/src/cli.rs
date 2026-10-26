@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::census::Role;
+use crate::daemon;
 use crate::error::{Code, Error, Result};
 use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::os::endpoint::{Endpoint, Protocol};
@@ -15,7 +16,11 @@ use crate::survey::{self, Survey, Surveyed};
 
 pub const USAGE: &str = "\
 Usage: mosaic-conan status --install <folder>
+       mosaic-conan serve --install <folder>
 
+  serve    Run as this install's manager until Ctrl+C. Refused if another
+           manager already holds the install, or if run as administrator.
+           Doesn't touch the server.
   status   Read-only facts about the processes running from a Conan install:
            identity, parent, CPU and I/O, windows, ports, and whether a Mosaic
            manager holds the install. Starts, stops and changes nothing.
@@ -26,35 +31,42 @@ server candidate or a fact about an identified process couldn't be inspected).";
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Status { install: PathBuf },
+    Serve { install: PathBuf },
     Help,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     let mut args = args.into_iter();
-    let usage = |message: String| Error::new(Code::Usage, message);
     match args.next() {
-        None => Err(usage("No command given".into())),
+        None => Err(usage("No command given")),
         Some(word) if word == "--help" || word == "-h" || word == "help" => Ok(Command::Help),
-        Some(word) if word == "status" => {
-            let mut install = None;
-            while let Some(arg) = args.next() {
-                if arg != "--install" {
-                    let shown = arg.to_string_lossy();
-                    return Err(usage(format!("Unknown argument {shown}")).with("argument", shown));
-                }
-                let value = args.next().ok_or_else(|| usage("--install needs a folder".into()))?;
-                if install.replace(PathBuf::from(value)).is_some() {
-                    return Err(usage("--install was given twice".into()));
-                }
-            }
-            let install = install.ok_or_else(|| usage("status needs --install <folder>".into()))?;
-            Ok(Command::Status { install })
-        }
+        Some(word) if word == "status" => Ok(Command::Status { install: install_argument("status", args)? }),
+        Some(word) if word == "serve" => Ok(Command::Serve { install: install_argument("serve", args)? }),
         Some(word) => {
             let shown = word.to_string_lossy();
             Err(usage(format!("Unknown command {shown}")).with("command", shown))
         }
     }
+}
+
+/// The one argument every install command takes: `--install <folder>`, exactly once.
+fn install_argument(command: &str, mut args: impl Iterator<Item = OsString>) -> Result<PathBuf> {
+    let mut install = None;
+    while let Some(arg) = args.next() {
+        if arg != "--install" {
+            let shown = arg.to_string_lossy();
+            return Err(usage(format!("Unknown argument {shown}")).with("argument", shown));
+        }
+        let value = args.next().ok_or_else(|| usage("--install needs a folder"))?;
+        if install.replace(PathBuf::from(value)).is_some() {
+            return Err(usage("--install was given twice"));
+        }
+    }
+    install.ok_or_else(|| usage(format!("{command} needs --install <folder>")))
+}
+
+fn usage(message: impl Into<String>) -> Error {
+    Error::new(Code::Usage, message)
 }
 
 pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
@@ -67,6 +79,14 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             let survey = survey::take(&Install::open(&install)?)?;
             println!("{}", render(&survey).join("\n"));
             Ok(if survey.is_complete() { ExitCode::SUCCESS } else { ExitCode::from(3) })
+        }
+        Command::Serve { install } => {
+            let install = Install::open(&install)?;
+            daemon::run(&install, |pipe| {
+                // One line on stdout says the manager is reachable; logging goes to stderr.
+                println!("serving {} on {}", install.root().display(), pipe.to_string_lossy());
+            })?;
+            Ok(ExitCode::SUCCESS)
         }
     });
     outcome.unwrap_or_else(|error| {
@@ -284,6 +304,8 @@ mod tests {
             &["status", "--install"][..],
             &["status", "--install", "a", "--install", "b"][..],
             &["status", "--force"][..],
+            &["serve"][..],
+            &["serve", "--install"][..],
             &["stop"][..],
         ] {
             assert_eq!(parse(args(words)).expect_err("should fail").code(), Code::Usage, "{words:?}");

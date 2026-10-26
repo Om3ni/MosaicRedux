@@ -167,3 +167,11 @@ Selecting an external world means importing/mounting a copy through the Conan sa
 owner; it does not move the server or make Conan open an arbitrary live database path.
 The source stays unchanged. Detailed import contract is drafted in
 `conan-dev-workflow.md`; preserve new-world persistence proofs regardless of source.
+
+## Amendment — user decision, 2026-10-25: upgrades restart the manager unelevated
+
+§4's "the installer … restarts the manager" is amended: the manager never runs elevated
+(`conan-lifecycle.md`, amendment of the same date), so an elevated installer must not be the
+process that restarts it. After the files are replaced, an unelevated process restarts the
+manager, which reattaches. The mechanism is *verify* at 11.2. The upgrade still never
+touches a running server.

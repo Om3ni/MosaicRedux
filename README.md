@@ -5,8 +5,10 @@ come first. Each game has a headless manager and its own GUI; the Hub launches G
 and reads status. The [plan](MOSAIC-PLAN.md) and [engineering rules](CLAUDE.md) are
 the authority for work in this repository.
 
-So far the Conan manager only reads: it reports the processes running from an install.
-It cannot launch, stop, manage or update a server yet.
+So far the Conan manager reports the processes running from an install, and runs as
+that install's manager: reachable over its pipe, it works out the server's true state
+from its own records and what's running, keeps it true, and adopts a server it finds
+running only when told. It cannot launch, stop or update a server yet.
 
 ## Development commands
 
@@ -30,8 +32,49 @@ its ports, and whether a Mosaic manager holds the install. It exits 3 when a
 process named like the server can't be inspected or a fact about an identified
 process can't be read. Other uninspectable processes remain unlocated; exit 0
 is not proof that no process runs from the install.
+
+```powershell
+target\debug\mosaic-conan.exe serve --install <Conan install folder>
+```
+
+`serve` runs as that install's manager until Ctrl+C. It refuses to run as administrator
+(`manager_elevated`): start it from a normal, unelevated prompt. It claims the install
+(a second `serve` for the same install is refused) and listens on
+`\\.\pipe\Mosaic-Conan-Manager-<install path>`, open to the current user on this machine
+only. Its first line on stdout says it's serving.
+
+It keeps its records in `%LOCALAPPDATA%\Mosaic\conan\<install id>\`, never in the game's
+folders: `ledger.json` (the run it manages), `journal.jsonl` (every decision, with its
+reason), `memoir.log` (its own diagnostics, also copied to stderr when it has a
+console) and `install.json` (which install the folder belongs to). The id is the SHA-1
+of the install's path, so moving an install leaves its old folder behind; the manager
+then offers it for adoption.
+
+From its start it reports the server's state: Unknown until it has looked, then
+Stopped, Foreign (a server it didn't start or can't verify), or Running / Starting /
+Stopping for the run it manages, with the last run's exit classified (stopped outside
+Mosaic, unverified, or crashed). It never touches a server. A Foreign server is managed
+only after an explicit `adopt`, which records it and nothing more. Until the CLI
+becomes a pipe client (slice 2.4), `adopt`, `discard_ledger` and `adopt_ledger` are
+methods on the pipe.
+
 The workspace build script (`npm run build`) will build apps when they acquire
 build scripts in their own slices.
+
+The TypeScript under `core/bindings/` (the pipe envelope) and `games/conan/bindings/`
+(the Conan manager's snapshot, events and method table) is generated from the Rust
+types. After changing either, refresh them:
+
+```powershell
+py -3 tools\Gates\check-bindings.py --write
+```
+
+`check-bindings` regenerates to a temporary directory and fails if the checked-in
+files differ, if a file is exported outside an owner's `bindings` folder, or if a
+checked-in file is no longer exported (delete it, then `--write`). The generator uses
+TypeScript `number` for Rust's JSON-encoded `u64` request IDs and revisions;
+JavaScript represents those exactly only through `2^53 - 1`, well beyond the counters'
+expected lifetimes.
 
 Run the gate before closing a slice:
 
@@ -46,9 +89,8 @@ violation for every rule and confirm the gate fails for that reason. The toolcha
 fixtures build throwaway probe projects under `target\gate-fixtures\`.
 
 A gate that doesn't exist yet in the build plan exits with code 77. `gate.bat`
-then lists it as **NOT RUN**, never as passing. `check-bindings` does this until
-the protocol types and their generator arrive in slice 2.2. The checks and future
-requirements are listed in [CLAUDE.md §10](CLAUDE.md#10-gates).
+then lists it as **NOT RUN**, never as passing. The checks and future requirements
+are listed in [CLAUDE.md §10](CLAUDE.md#10-gates).
 
 The read-only tools used for historical Conan observations are documented in
 [tools/Evidence](tools/Evidence/README.md). Their outputs can include server

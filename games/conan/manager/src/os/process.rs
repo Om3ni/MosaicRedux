@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{
-    GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess, PROCESS_NAME_WIN32,
+    GetExitCodeProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
     WaitForSingleObject,
 };
@@ -169,6 +169,17 @@ impl Process {
             write_ops: counters.WriteOperationCount,
             other_ops: counters.OtherOperationCount,
         })
+    }
+
+    /// The exit code of a process that has exited. Only a holder of a handle at exit can read
+    /// it (`conan-recovery.md` §2.6), which is why the overwatch keeps one.
+    pub fn exit_code(&self) -> Result<u32> {
+        let mut code = 0u32;
+        // SAFETY: an open handle with the query right, and a valid out-pointer.
+        if unsafe { GetExitCodeProcess(self.handle.as_raw_handle(), &mut code) } == 0 {
+            return Err(Error::os("GetExitCodeProcess", last_error()).with("pid", self.pid));
+        }
+        Ok(code)
     }
 
     /// Whether the process has exited: its handle is signalled. Looks once; never waits.

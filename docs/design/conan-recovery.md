@@ -1,63 +1,435 @@
-# Conan operation recovery — DRAFT (2026-10-25)
+# Conan operation recovery (LOCKED 2026-10-25)
 
-User requested explicit recovery contracts in response to R3. This draft closes the
-questions on paper for review; it does not approve a persistence format or new policy.
-Evidence: `../evidence/plan-review-2026-10-25.md` R3; locked lifecycle, saves, config
-and automation designs. Owner: `games/conan/manager`; no Hub or GUI recovery policy.
-Recommended lead: Opus, alternative Astra; Fable for unresolved contract analysis.
+What the manager does when it comes back after losing track of an install: a crash, a kill,
+an upgrade, or a reboot. Required by R3 before slice 2.3 and before any operation that changes
+files. The first draft (2026-10-25) stated the principles; this version turns them into one
+record, one reconciliation procedure and a stage table per operation. The user decided every
+D-numbered question on 2026-10-25 (§7): each recommendation was accepted as written, except
+D10, which was declined. The "Recommend" paragraphs stay as the record of why.
 
-## Proposed common contract
+Evidence: `docs/evidence/conan-run-identity.md` (log binding and rotation),
+`conan-boot-process-facts.md` (what appears when during boot), `manager-pipe-security.md`
+(the claim survives a kill), `conan-official-launcher-shutdown.md` (the stop sequence),
+`conan-saves.md`, `plan-review-2026-10-25.md` R3. Serves the locked lifecycle, saves, config,
+mods and automation docs; where it would change one, it says so and asks.
 
-Before a side effect, durably record the authorized intent, `op_id`, install identity,
-operation stage and recovery references in the manager's own data. If that write fails,
-do not perform the side effect. Record completed stages only after observing their
-postconditions. A recorded intent is not evidence that the side effect happened.
-Exact versioned format, atomic replacement and durability mechanism must be specified
-before 2.3; no store implementation is chosen here.
+## 0. The rules this contract keeps
 
-Only one mutating operation owns an install at a time. Startup first reconciles its
-record with process identity, files and operation children. Unreadable/corrupt records
-are reported; they never become an empty successful history. Do not replay a command
-merely because its reply was lost. Reconnects recover the existing operation result.
+- **Process truth, not clocks** (`CLAUDE.md` §2). Recovery reads what exists: processes,
+  windows, ports, files, the run's log. No step waits "N seconds and then assumes".
+- **A record is intent, never evidence.** The ledger says what Mosaic set out to do and how
+  far it had proven itself; the world says what happened. Where they disagree, the world wins
+  and the disagreement is reported.
+- **Never launch a second server, never repeat a destructive write, never fabricate success.**
+  When the facts don't settle it, the state is Unknown or Foreign, the operation is halted,
+  and the user is asked. That costs a human a decision; the alternative costs a world.
+- **A clock may order evidence, never trigger action.** Timestamps bind a run to its log and
+  put journal entries in order. That's all.
 
-Exit verification must identify the current run and its log generation/boundary,
-including truncation/rotation, rather than searching any log for `Log file closed`.
-No current-run proof means unverified. A recorded identity alone cannot make a
-Starting or Stopping process Running. Missing process-query permission is Unknown,
-not absence. Foreign identities remain untouched.
+## 1. The ledger: the manager's one durable record
 
-## Operation recovery proposal
+### 1.1 Where
 
-| Interrupted operation | Reconciliation and proposed next action | Required failure proof |
+Under the per-install data directory already decided in `migration-release.md`:
+`%LOCALAPPDATA%\Mosaic\conan\<install id>\`. It holds the ledger, the journal (automation §6),
+the manager's log (TODO, slice 2.1), SteamCMD (R1) and queued edits (config §1). Nothing of
+Mosaic's is ever written inside the game's folders (`CLAUDE.md` §12).
+
+- **D1. `<install id>`** is undefined in the locked docs. **Recommend: the SHA-1 of the
+  install's final path (UTF-16LE), lowercase hex,** with an `install.json` beside the ledger
+  naming the path for humans. It's the same key the mutex and pipe use (`Install::manager_name`),
+  so one path always means one manager, one pipe and one data directory; a path can be too
+  long or hold characters a folder name can't, which the hash sidesteps. `sha1_smol` is already
+  approved for build hashes. *Alternative:* the sanitised path itself; readable in Explorer,
+  but long paths break it. **Moving an install folder orphans its directory:** the manager
+  reports "no ledger for this path; one exists for `<old path>` (last seen …)" and offers to
+  adopt it. It never guesses.
+
+### 1.2 What
+
+One file, `ledger.json`, small, rewritten whole. Its fields, all optional except `format`
+and `install`:
+
+| Field | Holds | Written when |
 |---|---|---|
-| Start before/after spawn | Find the exact server/stub and pending launch record first. Observe existing matching processes; never duplicate a launch. Ambiguous association becomes Foreign/Unknown. A confirmed failed launch is reported. | Crash before spawn, after spawn but before identity recording, suspended child, missing executable, PID reuse. |
-| Stop | Matching live server plus durable stop intent remains Stopping; resume observation. If delivery is not established, revalidate the exact window/process before considering delivery. Once exited, verify this run's log and world copy. | Manager loss before/after `WM_CLOSE`; missing window; old exit marker; log rotation; read failure; RCON off. |
-| Restart / apply-build | Recover the current constituent stage. Proceed only when the previous stage's postconditions are proven and the recorded request authorizes the next stage. No verified stop means no update/start. | Loss at every stage boundary; lost response does not duplicate update or spawn. |
-| Capture | A complete verified slot can be recognized; an incomplete temporary slot cannot be listed as valid. Retain/report failures until safe cleanup is established. | Partial copy, disk full, failed check, failed manifest write, cleanup denied. |
-| Mount / wipe | Validate the saved recovery snapshot and exact target before interpreting staged changes. An incomplete replacement must block Start. Report interrupted state and offer an explicit recovery action. Never assume an empty destination means a completed wipe. | Loss after snapshot, during removal, during replacement and before completion record. |
-| Workshop / game update | Reconcile any still-running SteamCMD child before another operation. Partial install is not launchable as a proven update. Report the stage and offer retry/repair; a world snapshot is not rollback of server binaries or mods. | Lost pipe/manager, child still alive, partial download, update failure, disk full, stale build metadata. |
-| Config / modlist apply | Re-read destination and durable base/value. Recognize already-applied changes; retain conflict behavior if another writer changed it. Do not blindly repeat an old write. | Rename completed but record missing; source read fails; external edit; corrupt pending record. |
-| Countdown / crash recovery | Preserve pending reasons, Abort suppression, handled schedule occurrences and crash count so a manager restart neither re-arms old work nor clears lockout. Reconcile the current server before action. | Restart after Abort, repeated DST hour, loss during crash capture, count-write failure. |
-| Manager upgrade | Reattach the exact server and recover operations through these same rules. Unsupported durable-record version reports incompatibility, never an empty record. | Upgrade with Running/Stopping server; pending file operation; incompatible record. |
+| `format` | the ledger format version (1) | always |
+| `install` | the final path | always |
+| `run` | the server run Mosaic knows: `{pid, created, image, stub_pid, stub_created, log_open_stamp, log_offset, origin}` where `origin` is `spawned` / `adopted` | at spawn (§4.1), at Adopt, cleared when the run's exit is classified |
+| `operation` | the one mutating operation in progress: `{op_id, kind, requested_by, requested_at, stage, stage_facts, authorizes}` (§4) | before its first side effect; at each proven stage; removed when it completes or is abandoned |
+| `stop` | a stop requested by Mosaic for `run`: `{op_id, requested_at, acknowledged}` | before `WM_CLOSE` is posted; `acknowledged` set when the window is seen gone |
+| `countdown` | `{restart_at, reasons[], warned[]}` | automation §1 |
+| `suppressed` | pending changes an Abort told us not to re-arm for: `[{kind, identity}]` where identity is e.g. the found build id or the modlist hash | automation §1 "don't re-arm until something new arrives" |
+| `crashes` | `{consecutive, locked_out, last}` | automation §4.2 |
+| `schedule` | the last handled occurrence per slot | automation §2 (missed slots, repeated hour) |
 
-## Decisions to lock
+The journal (append-only JSON lines, already locked) records every change to the ledger with
+its reason, so the history of a decision is never only in the ledger's current state.
 
-- ❓ **Automatic continuation:** recommend continuing only a previously authorized,
-  non-destructive next step with proven prerequisites; interrupted mount/wipe/update
-  requires an explicit recovery action when its outcome is ambiguous. Alternative:
-  require manual resumption for every interrupted compound operation, simpler but
-  weaker unattended operation. Specify the per-stage choices before implementation.
-- ❓ **Stop request delivery:** recommend recognizing a proven acknowledgement and
-  observing thereafter; for ambiguous delivery, decide whether re-posting to the
-  revalidated control window is allowed. Do not infer delivery from elapsed time.
-- ❓ **Interrupted mount recovery:** recommend explicit restore/retry using the retained
-  snapshot. Automatic rollback is an alternative but is itself a destructive write
-  and needs an approved contract. A snapshot alone does not implement recovery.
-- ❓ **Upgrade during active work:** recommend deferring manager replacement while a
-  file-changing operation/SteamCMD is active, without stopping a server. Alternative:
-  design a durable child/operation handoff; more complexity. The existing lesson that
-  rebuilding a manager can kill its SteamCMD child must be tested, not assumed fixed.
+### 1.3 How it's written
 
-No new timeout-based state transitions, kills, hidden fallback or game-file metadata.
-All tests first use controlled fixtures/helper processes. Real-server proofs require
-the user's per-occurrence authorization and a disposable development world.
+- **Atomic replace:** write `ledger.json.new`, flush it to disk (`FlushFileBuffers`), then
+  `ReplaceFileW` over `ledger.json`. The old content is never truncated in place, so a crash
+  mid-write leaves either the old ledger or the new one, never a torn file. (The config
+  writer uses the same temp-and-rename rule, config §3.)
+- **Write before act:** an operation's intent is written, and the write confirmed, before its
+  first side effect. **If the write fails, the operation doesn't start** and the failure is
+  the result.
+- **Record after proof:** a stage is marked done only after its postcondition was observed
+  (the process exited; the file is in place with the expected size; `quick_check` ok).
+- **D2. Store.** **Recommend this JSON file.** The whole ledger is a few hundred bytes and
+  changes a few times per operation; a database adds a dependency and a second failure mode
+  for nothing. `rusqlite` stays for `integrity_check` on world copies, where it's needed.
+  *Alternative:* a SQLite ledger. Transactions for free, but it hides what's in it from a
+  2 am human with Notepad.
+
+### 1.4 When it can't be read
+
+A missing ledger on a directory that exists, an unparseable one, or one whose `format` is
+newer than this manager knows: **the install's state is Unknown with the reason shown**, every
+mutating `can` flag is denied with code `ledger_unreadable` / `ledger_newer`, and the manager
+still serves status. The only way out is explicit: **Discard ledger** (the file is renamed
+`ledger.json.unreadable-<utc>` first, never deleted) or install a newer manager. An unreadable
+history is never treated as an empty one (`CLAUDE.md` §4, reads never fail open).
+
+## 2. Run identity: binding a server to its log
+
+Verification of a stop or a crash depends on *this run's* log, so the binding is part of the
+contract (evidence: `conan-run-identity.md`).
+
+1. **At spawn or Adopt, record the run:** PID, creation time, final image path (the identity
+   from `CLAUDE.md` §2), the stub's PID and creation time, and the log binding below.
+2. **The log binding is the `Log file open` stamp read from the file**, plus the byte offset
+   where that line ends. Never the file's NTFS creation time (tunneling makes it lie, finding
+   3). The stamp is local time and lands 0–2 s after the process's creation time; the run's
+   log is the file whose open stamp is ≥ the process creation time (local) and earlier than
+   any later run's. *Verify:* more boots, and a boot across a daylight-saving fall-back, where
+   local stamps repeat (the frame counter in the next line disambiguates; *verify*).
+3. **At Adopt, the log may already be mid-run:** record the current stamp and offset anyway.
+   Verification only needs lines after the offset.
+4. **Finding the run's log later:** `ConanSandbox.log` if its open stamp matches the record;
+   otherwise the `ConanSandbox-backup-*.log` whose open stamp matches (someone booted the server
+   while the manager was away). No file with the recorded stamp → the exit **cannot be
+   verified**: Stopped (unverified), reason `log_missing`.
+5. **`Log file closed` counts only after the recorded offset, in the recorded run's file.**
+   Anything else is the stale-marker trap.
+6. **Exit code:** available only while a handle is held at exit. After a manager restart it is
+   unavailable, and classification uses the log and the world files alone (§3, table 2).
+
+## 3. Reconciliation when the manager starts
+
+Runs before anything else, every time the manager starts (first start, restart, upgrade,
+reboot). State is **Unknown** until it finishes, and it finishes only by observing.
+
+**Step 1: read the ledger** (§1.4 if it can't be read).
+
+**Step 2: take the census** of processes running from the install (Phase 1's census, by final
+path), and of `steamcmd.exe` running from this install's data directory.
+
+**Step 3: match the recorded run against the census.**
+
+| Recorded run | Census | Result |
+|---|---|---|
+| none | no server | **Stopped**, then the `-wal` check (saves §7): `-wal`/`-shm` present → "last exit was unclean", integrity on a copy, offer the recovery mount points. |
+| none | a server | **Foreign** (lifecycle §7). Reported with its facts; never touched. Adopt is the user's decision. |
+| matches (PID + creation time + image) | alive | **go to table 2** |
+| recorded, but the PID is gone or belongs to another process | no server | **the run exited while the manager was away:** classify it from its log and files (**table 3**), then Stopped. |
+| recorded, PID reused or mismatched | a different server from this folder | the recorded run exited (table 3) **and** a server the manager didn't start is running: **Foreign**. Never adopted automatically, even though it's "probably" the DSL or the user: `CLAUDE.md` §3. |
+| recorded | the PID exists but can't be inspected | **Unknown**, reason `process_inaccessible` (an elevated or other-account process; user decision 2026-10-25). Nothing is launched. |
+
+**Table 2: a matched, living run.** Identity is not readiness (lifecycle amendment
+2026-10-25). The facts decide:
+
+| Control window | Ports (game + query) | Ledger `stop` | State |
+|---|---|---|---|
+| present | both owned | — | **Running** |
+| present | not both | none | **Starting** (if `origin = spawned`) or **Unknown, alive, not ready** (if adopted and never seen ready). Observed until ports appear or it exits. |
+| absent | any | requested by Mosaic | **Stopping**; the record's `acknowledged` becomes true now (the window is gone), and the stop continues to be observed to its exit (§4.2). |
+| absent | any | none | **D3**, below. |
+| present | — | requested, not acknowledged | the request was recorded but delivery never confirmed: **D4**, below. |
+
+- **D3. Alive, no control window, no Mosaic stop on record.** Either someone else closed
+  it (the DSL, a user, Windows logging off), or it's hung in early boot before the window
+  appears (~3 s after creation, boot evidence). **Recommend: report `Unknown (alive, no
+  control window)` with CPU/IO facts, observe until it exits, then classify the exit (table
+  3); never Stopping, because Mosaic didn't ask, and never Starting, because that implies we
+  spawned it.** If it exits with the clean sequence it's *Stopped outside Mosaic*; otherwise
+  Crashed. *Alternative:* call it Stopping on the strength of the missing window. Simpler to
+  show, but it claims knowledge the manager doesn't have, and a boot hang would be shown as a
+  shutdown.
+- **D4. Stop recorded, window still present.** The manager posted `WM_CLOSE` (or died
+  before it could) and the window never vanished. Posting is cheap and idempotent at the
+  vendor's layer: a second `WM_CLOSE` to a server already exiting is ignored (the window is
+  gone, so there's nothing to post to). **Recommend: re-validate the window belongs to the
+  recorded process, then re-post once, journaled as `stop_reposted`.** The stop was
+  authorized by the user; repeating its delivery fulfils that authorization rather than
+  extending it. *Alternative:* never re-post; report "stop requested, delivery unknown" and
+  wait for the user. Safer in principle, but it leaves a 2 am restart stuck for no reason the
+  user would endorse.
+
+**Table 3: classifying an exit the manager didn't watch** (automation §4.1, minus the exit
+code, which is gone):
+
+| This run's log (§2.4) | World files | Class |
+|---|---|---|
+| `Log file closed` after the recorded offset | no `-wal`/`-shm` | **Stopped outside Mosaic** (or the completion of Mosaic's own recorded stop → **Stopped, verified** once `integrity_check` on a copy passes) |
+| `Log file closed` | `-wal`/`-shm` present | **Stopped (unverified)**, reason `wal_left_behind`: a clean log with a dirty world is a contradiction, reported as such |
+| no `Log file closed` | any | **Crashed** (unverified). Crash recovery (automation §4.2) applies **only if** the run was `spawned` by Mosaic; an adopted run that dies while the manager was away is reported, not restarted: the manager never watched it run and can't know what it was doing. |
+| log not found | any | **Stopped (unverified)**, reason `log_missing` |
+
+The "fresh crash dump under `Saved\Crashes\`" marker in automation §4.1 has never been seen on
+this install (finding 6). The class rests on what Mosaic observes and records itself (§4.10);
+a vendor dump, if one ever appears, is an attachment to that record, not its basis.
+
+**Step 4: resume or abandon the recorded operation** (§4), now that the server's state is known.
+
+**Step 5: publish.** Every outcome above becomes a journal entry with its facts and a
+snapshot revision. "Reconciled: run 7364 matched, Running, no operation pending" is as loud
+as "Reconciled: recorded run exited unwatched; classified Crashed; recovery suppressed:
+adopted run".
+
+## 4. Operations: stages, what's recorded, what resumes
+
+**One mutating operation per install at a time** (the ledger's single `operation` field
+enforces it). Each has an `op_id`, the client that asked, and `authorizes`: the list of
+stages the request covers, so a resumed operation can never do more than was asked. A stage
+is written **before** its side effect as `stage: X, started`, and **after** proof as
+`stage: X, done` with the facts that prove it.
+
+**D5. Automatic continuation after a manager restart.** **Recommend: resume only a stage
+that is (a) authorized by the recorded request, (b) non-destructive from where it stands,
+and (c) whose prerequisites are re-proven from the world, not from the ledger. Every
+destructive stage whose outcome can't be proven from the world halts with an explicit
+recovery action offered.** The per-operation tables below say which is which. *Alternative:*
+halt every interrupted compound operation for a human. Simpler, but it turns a manager
+restart during a 3 am scheduled restart into a server that stays down until morning, which is
+the unattended failure this project exists to remove.
+
+### 4.1 Start
+
+| Stage | Side effect | Proof | If the manager died here |
+|---|---|---|---|
+| `preflight` | none | no process from the folder, ports free, `-wal` check, modlist resolves, memory | re-run; nothing happened |
+| `spawning` | `CreateProcess` (suspended) of the stub | — | **a suspended stub may exist that no record names.** The census shows a stub from the folder with zero CPU and no window: it's reported **Foreign**, with the fact "0 CPU time since creation". The user ends it; Mosaic doesn't guess. Conan's own "Server already running" refusal is a second guard against a double launch. |
+| `spawned` | affinity/priority set, then resume | the record holds the stub's identity before resume | the run exists; proceed to identify |
+| `identifying` | none | the Shipping child appears as the stub's child (census `started_by_stub`) | resume: observe; if the child never appears and the stub exits, Start failed |
+| `starting` | none | ports owned (lifecycle §3) | resume observing (table 2) |
+
+Recovery rule: a Start resumes only in its observation stages. A `spawning` interrupted
+before the identity was recorded is never retried automatically.
+
+### 4.2 Stop
+
+| Stage | Side effect | Proof | If the manager died here |
+|---|---|---|---|
+| `requested` | `WM_CLOSE` posted | — | D4 |
+| `acknowledged` | none | control window gone | observe |
+| `exiting` | none | process handle signalled, exit code read | after a restart there is no handle: wait for the PID to vanish (process fact), exit code unavailable (§2.6) |
+| `verifying` | copy `game_0.db` for `integrity_check` | `Log file closed` after offset in this run's log; no `-wal`/`-shm`; `integrity_check` ok on the copy | re-run the checks; they're read-only and idempotent |
+| `verified` / `unverified` | journal + after-stop snapshot (saves §3.4) if verified | — | the snapshot stage is the capture operation below |
+
+RCON is never on this path (lifecycle §4), so "RCON off" changes nothing here.
+
+### 4.3 Restart and apply-build
+
+Stop (4.2) → [snapshot (4.4) → update (4.6)] → Start (4.1), each stage proven before the next
+begins. The record's `authorizes` says which were asked for. **No verified stop, no next
+stage** (lifecycle §5): an unverified stop halts the restart and reports.
+
+If the manager died between a verified stop and the start: Stopped, verified, with a journal
+entry "restart interrupted after stop; Start not resumed automatically" and the Start
+offered. **D6. Resume the Start automatically?** **Recommend: yes, when the restart was
+scheduled or automation-triggered and the stop verified** (the conditions in D5 hold: the
+user authorized a restart, Start is non-destructive, preflight re-proves the world). **No
+for a manual Restart:** the human who pressed it may have moved on. *Alternative:* never.
+
+### 4.4 Capture (snapshot)
+
+Copy into a staging folder `<slots>\.incoming-<op_id>\`, fold and `quick_check` there, write
+the manifest last, then rename the folder to its slot name. Interrupted anywhere: an
+`.incoming-*` folder exists and **no slot does**. It's listed as "incomplete capture from
+<when>", never as a slot, and removed only by the explicit Delete. The capture that was
+interrupted is re-run from scratch if its operation resumes.
+
+### 4.5 Mount and wipe
+
+The destructive pair. Today's locked sequence (saves §4): snapshot → clear → copy in.
+
+| Stage | Side effect | If the manager died here |
+|---|---|---|
+| `snapshot` | 4.4 | re-run 4.4; nothing destructive has happened |
+| `clearing` | the live world unit is removed | **the world is partly or wholly gone, and its snapshot exists and verifies.** Start is denied (`can.start = mount_interrupted`). |
+| `copying` | slot files written as `game_0.db.incoming-<op_id>` then renamed into place | same denial; a half-copied `.incoming-*` file is recognisable |
+| `done` | manifest noted, run bookkeeping reset | — |
+
+- **D7. Interrupted after `clearing` began. Decided (user, 2026-10-25), in two parts:**
+  1. **Saves §3–4 are amended (dated amendment in `conan-saves.md`): snapshot-and-clear is one
+     step.** The live world unit is **moved** into the before-mount slot, file by file, instead
+     of copied and then deleted. A move on one volume is atomic per file, so no interruption
+     can lose the world: the only partial state is "some files moved", and **completing the
+     move is always safe and is resumed automatically** (authorized, non-destructive, re-proven
+     by the files' presence). The before-mount slot is then the only copy, so a failed
+     `quick_check` on it keeps the slot, marks it failed, and refuses the mount; it is never
+     removed.
+  2. **Interrupted in the copy stage** (the destination is empty, the slot untouched): Start
+     stays denied and **two explicit actions are offered, neither taken automatically:**
+     *Complete the mount* (re-verify the slot from disk, copy it in) or *Restore the snapshot*
+     (mount the before-mount slot). Both are mounts into an empty destination; the choice of
+     world is the user's. The rejected alternative, completing automatically because the user
+     asked a minute ago, rests on exactly the kind of assumption this document refuses.
+- **Wipe** is mount with no copy stage: snapshot → clear. Interrupted during `clearing`: the
+  remaining world files are removed on resume (authorized, and the snapshot verifies), or the
+  snapshot is restored on request. Start is denied until one happens, so a half-wiped world
+  is never booted.
+- The "also delete rolling backups" option runs **after** `clearing` is done and is not
+  resumed: each `game_0_backup_N.db` deletion is journaled, and what remains is reported.
+
+### 4.6 Workshop and game updates (SteamCMD)
+
+| Stage | Side effect | If the manager died here |
+|---|---|---|
+| `snapshot` | 4.4 | re-run |
+| `downloading` | `steamcmd.exe` child | **the child survives the manager** (it's spawned detached, like the server; `CLAUDE.md` §9). Reconciliation finds it by path under the data directory: state **Updating**, observed until it exits. Never a second SteamCMD for this install. |
+| `verifying` | none | `appmanifest_443030.acf` build id / Workshop item manifests match what was asked | re-run |
+| `done` | — | — |
+
+A SteamCMD that exits while the manager was away leaves no exit code; verification reads the
+manifests. A partial download is "not the proven build": reported, with Retry offered, and
+Start allowed only if the install still verifies as *some* complete build (the server refuses
+a broken install itself; *verify*). **A world snapshot is not a rollback of binaries.** The
+upgrade snapshot `game_0_upgrade_tags_*.db` is the server's own and stays a mount source.
+
+### 4.7 Config and modlist apply
+
+Each queued edit carries its base (config §3). Apply = re-read → compare → write atomically.
+Resume = the same procedure: an edit already in the file is dropped (nothing to do), an edit
+whose base still holds is applied, anything else is a conflict and asks. **The procedure is
+idempotent by construction, so it is always safe to resume.** A `.new` file left beside an ini
+is removed and the write repeated. A corrupt queued-edit file follows §1.4: reported, not
+emptied.
+
+### 4.8 Countdown, suppression, crash count, schedule
+
+All four live in the ledger, so a manager restart neither re-arms old work nor forgets a
+lockout.
+
+- **D8. A countdown interrupted.** `restart_at` has passed, or warnings were missed.
+  **Recommend: never fire a restart whose warnings weren't all delivered. If the reasons
+  still stand (re-checked: the update is still pending, the slot is still due within the
+  missed-slot window, automation §2), start a fresh countdown with full warnings, journaled
+  `countdown_restarted`. Otherwise drop it, journaled.** *Alternative:* fire immediately if
+  `restart_at` passed. That restarts a populated server with no warning because a manager
+  blinked.
+- **Suppression** (`suppressed`) survives restarts: the same found build id or modlist hash
+  doesn't re-arm; a new one does.
+- **Crash count and lockout** survive restarts. A manager restart is not a clean cycle
+  (automation §4.2 lists what is: a verified stop, or a human Start).
+- **Schedule:** the last handled occurrence per slot, so a repeated hour fires once and a
+  manager restart doesn't re-fire a slot already handled.
+
+### 4.9 Manager upgrade
+
+The installer asks the running manager to exit (`CLAUDE.md` §14). The manager:
+
+1. refuses while an operation is in a destructive or child-owning stage (`clearing`,
+   `copying`, `downloading`, `spawning`): reply `busy {op_id, stage}`; the installer waits or
+   the user cancels. **No timeout on the installer's side kills the manager**; it's a human
+   decision to abort an install.
+2. otherwise writes the ledger, closes the pipe and exits; servers keep running (§3 of
+   `CLAUDE.md`).
+3. the new manager reconciles (§3) and refuses a ledger `format` it doesn't know (§1.4).
+
+**D9.** **Recommend this deferral.** *Alternative:* a durable handoff of SteamCMD children
+across manager versions. More machinery for a case the deferral avoids entirely.
+
+### 4.10 The crash record Mosaic writes
+
+The server's own crash reporting can't be relied on (no `Saved\Crashes\` after a real unclean
+exit, evidence finding 6), and we don't ship the server, so we can't make it report. But the
+manager is the one process whose job is to be watching when the server dies, and it can
+author the crash evidence itself from facts it holds at that moment. **A crash is recorded by
+Mosaic, from Mosaic's observations; nothing vendor-side is required.**
+
+`crashes\<run creation time, UTC>-<pid>\` under the install's data directory, written at
+exit classification:
+
+| File | Holds | Source |
+|---|---|---|
+| `crash.json` | run identity; exit code (if watched, §2.6) and its meaning (`0xC0000005` access violation …); classification (table 3) and which facts drove it; the last vitals sample before exit (CPU, I/O, control window, ports); uptime from creation; `-wal`/`-shm` present; the server's `Session CrashGUID` from the log; the active operation and countdown, if any | the manager's own observations, the ledger, the run's log |
+| `log-tail.log` | the last N lines of this run's log, after the recorded offset | the run's log (§2) |
+| `vitals.jsonl` | the trailing window of CPU/IO samples the manager kept in memory (bounded) | the manager's sampling |
+
+This is what Discord's "Crashed (with the log tail)" event and the GUI's crash view read.
+The folder is bounded like a slot rotation (keep the newest 20 by default); older records are
+pruned, journaled.
+
+- **D10, declined (user, 2026-10-25): no Windows minidumps.** Having Windows write a minidump
+  for the server (a `LocalDumps` registry sub-key, as FileZilla and NVIDIA do for theirs) was
+  considered and rejected as bloat: it's a machine-wide administrator setting whose output
+  only Funcom could read, and nothing in this contract would use it. Mosaic's own crash record
+  is the whole crash story. Don't re-propose it without a concrete need.
+- **D11. Amend automation §4.1.** Its Crashed row names "a fresh crash dump under
+  `Saved\Crashes\`" as a fact. **Recommend a dated amendment replacing it with Mosaic's own
+  crash record (this section), and listing a vendor or WER dump as an optional attachment.**
+  Without the amendment an implementer would build a check for a folder that has never
+  existed.
+
+## 5. Clients, replies and replay
+
+- Every mutating request returns an `op_id` at once (gui-plumbing §2). Its outcome arrives as
+  `op_done` and is kept in the journal, so a client whose reply was lost asks `op_status
+  {op_id}` and gets the recorded result. **A lost reply never causes a second request to act:**
+  a repeated `stop` while `operation` holds a stop for the same run joins it and returns the
+  same `op_id`.
+- A client that reconnects after a manager restart gets the new snapshot; the revision gap
+  tells it to resync. The reconciliation journal entries are the explanation it shows.
+
+## 6. What must be proven (feeds the build-plan ledger)
+
+Controlled first, with the stand-in and a scratch install; then once on the real development
+install with per-occurrence approval.
+
+1. Ledger write-before-act: kill the manager between the ledger write and the side effect, and
+   between the side effect and the proof; both resume correctly.
+2. Torn ledger: a truncated and a garbage `ledger.json` → Unknown, `ledger_unreadable`, every
+   mutating `can` denied, status still served; Discard renames, never deletes.
+3. Run binding: stale `Log file closed` in an earlier run's file is **not** accepted; a run
+   whose log was rotated away is found by its open stamp; a missing log gives `log_missing`.
+4. Table 2: each row reached with the stand-in (window present/absent, ports owned/not,
+   stop recorded/not).
+5. Table 3: exit while the manager is down, with and without `Log file closed`, with and
+   without `-wal`.
+6. A suspended stub with no record is reported Foreign, with its zero-CPU fact.
+7. Mount interrupted after `clearing`: Start denied; both recovery actions work; nothing
+   automatic happens.
+8. SteamCMD child surviving a manager kill: found, Updating, never duplicated. **This is also
+   the test of the `CLAUDE.md` §9 lesson** (rebuilding the manager killed the download): the
+   child must be spawned detached for this to pass.
+9. Countdown interrupted: no restart fires without full warnings.
+10. Lockout and suppression survive a manager restart.
+10a. A stand-in killed with an exception exit code produces a complete `crash.json` and log
+    tail; the same stand-in dying while the manager is down produces a record with "exit code
+    unavailable" and a classification from the log alone.
+11. Upgrade request during `downloading` is refused with `busy`; after it, the manager exits
+    and the new one reattaches.
+
+## 7. Decisions (user, 2026-10-25)
+
+Each recommendation accepted as written unless the row says otherwise.
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | `<install id>` | SHA-1 of the final path, plus `install.json` |
+| D2 | Ledger store | one `ledger.json`, atomic replace via `ReplaceFileW` |
+| D3 | Alive, no window, no Mosaic stop | `Unknown (alive, no control window)`, observe, classify at exit |
+| D4 | Stop recorded, window still present | re-validate the window, re-post `WM_CLOSE` once, journal it |
+| D5 | Automatic continuation | only authorized, non-destructive, re-proven stages |
+| D6 | Resume Start after an interrupted automated restart | yes for scheduled/automatic; no for manual |
+| D7 | Mount interrupted after clearing | saves amended to move-not-copy (an interrupted move completes itself); an interrupted copy halts with two explicit actions |
+| D8 | Interrupted countdown | never fire without full warnings; restart the countdown if reasons stand |
+| D9 | Upgrade during active work | defer the exit; installer waits, no kill |
+| D10 | Windows minidumps for the server (`LocalDumps`) | **declined by the user, 2026-10-25:** Mosaic's record is the whole story |
+| D11 | Automation §4.1's "crash dump" fact | amend to Mosaic's own crash record (§4.10); a dump is an attachment |
+
+Unchanged from the first draft: no timeout-based transitions, no kills, no hidden fallback,
+no Mosaic metadata in game files. Real-server proofs need your approval each time and a
+development world.
