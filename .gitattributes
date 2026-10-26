@@ -3,5 +3,7 @@
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 *.png binary
-# ts-rs writes LF, and check-bindings compares bytes.
-**/bindings/** text eol=lf
+# ts-rs writes LF, and check-bindings compares bytes. Its output leaves a trailing space after
+# a field followed by a documented one; the files are generated, never edited, so git diff
+# --check leaves their whitespace alone.
+**/bindings/** text eol=lf -whitespace

@@ -80,10 +80,12 @@ pub struct Process {
     can_wait: bool,
 }
 
-/// CPU time and creation time, in 100 ns units. `created` counts from 1601-01-01 UTC.
+/// CPU time, creation and exit time, in 100 ns units. `created` and `exited` count from
+/// 1601-01-01 UTC; `exited` is 0 while the process runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Times {
     pub created: u64,
+    pub exited: u64,
     pub kernel: u64,
     pub user: u64,
 }
@@ -151,7 +153,7 @@ impl Process {
         if ok == 0 {
             return Err(Error::os("GetProcessTimes", last_error()).with("pid", self.pid));
         }
-        Ok(Times { created: ticks(created), kernel: ticks(kernel), user: ticks(user) })
+        Ok(Times { created: ticks(created), exited: ticks(exited), kernel: ticks(kernel), user: ticks(user) })
     }
 
     pub fn io(&self) -> Result<Io> {

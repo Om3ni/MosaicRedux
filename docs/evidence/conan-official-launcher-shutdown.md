@@ -178,3 +178,15 @@ names, run with `py -3 -I`. The binary was not run.
   libcurl strings account for its outbound HTTP.
 - So the GUI and the controller are one process. It has no equivalent of Mosaic's manager
   pipe, client slots, handshake or instance handover, and nothing to learn from it about them.
+
+## Update 2026-10-26: closing the launcher during a shutdown, and the Zombie Check's margin
+
+See `conan-crash-record-smoke-2026-10-25.md`, update of 2026-10-26. Closing the launcher
+(`Are you sure you want to close the Dedicated Server Launcher?`, Yes) coincided with a clean
+exit request to the server that the launcher didn't log as a Stop, and the server died in its
+silent teardown without `Log file closed`; the cause is *verify*. The Zombie Check (finding
+3) logged three healthy shutdowns as zombies the same evening, the longest 4 min 19 s
+against its 5-minute kill.
+
+**Update 2026-10-26, later:** the user force-terminated that server during its teardown; the
+launcher's close did not end it. See the same smoke file's later update.

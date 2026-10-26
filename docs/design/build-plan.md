@@ -483,3 +483,10 @@ observed result. Controlled tests support but do not replace the required live p
 | 10.1, 10.2, 10.3 | Joined/aborted triggers, absent RCON, A2S measurement, DST/sleep/missed slots, minimum uptime, startup/GUI checks, offline/malformed metadata, checks without download side effects. |
 | 10.4, 10.5, 10.6 | Persistent strikes/reset, failed crash snapshot, clean exit, bounded/rotated journal, secret scrubbing, rate-limit/retry/queue bounds, log rotation and no historical replay. |
 | 11.1, 11.2, 11.3, 11.4 | Provision failure, upgrade with server alive and active-operation handling, autostart, commit stamp/dirty-tree refusal, release artifact identity and backup/narrow PZ cutover. Publishing remains separately authorized. |
+
+## Amendment — user decision, 2026-10-25 (slice 2.3 review)
+
+A first version of the crash record (`conan-recovery.md` §4.10; amendment of the same date,
+item 4) is built in 2.3. Proof 10a's two cases are proven there against the stand-in
+(`games/conan/manager/tests/overwatch.rs`). 4.3 and 10.4 keep the rest of §4.10: the vitals
+window and the active operation and countdown.

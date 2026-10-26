@@ -82,3 +82,19 @@ lines, and engine marker lines only; no player data).
 - Timing taken the same evening, read-only: a full `mosaic-conan status` survey of 338
   processes took ~60 ms (debug build) with this server running, so a census each second is
   affordable while the manager has no run to watch.
+
+## Update 2026-10-25, later: the `Session CrashGUID` lines
+
+Read-only, from the seven `ConanSandbox-backup-*.log` files of the DSL test install
+(`grep -a "CrashGUID"`). "Also observed: crash reporting", above, said the server logs a
+per-run `Session CrashGUID`; its form, the same in every file, is three lines at about line
+209, early in boot and before the game port is announced:
+
+```
+LogInit: Session CrashGUID >====================================================
+         Session CrashGUID >   UECC-Windows-<32 hex digits>
+         Session CrashGUID >====================================================
+```
+
+No timestamp prefix. The id differs on every run. The crash record reads it from the line
+whose text after `Session CrashGUID >` starts `UECC-` (`games/conan/manager/src/run_log.rs`).

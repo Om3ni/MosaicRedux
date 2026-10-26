@@ -12,6 +12,7 @@ pub mod cli;
 pub mod daemon;
 pub mod error;
 pub mod identity;
+pub mod inquest;
 pub mod install;
 pub mod journal;
 pub mod ledger;

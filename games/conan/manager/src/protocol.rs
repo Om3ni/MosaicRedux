@@ -7,8 +7,9 @@ use mosaic_core::conduit::{Error, ManagerMessage, Method, NoParams, Role, code a
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::calendar::Ticks;
 use crate::census;
-use crate::ledger::Origin;
+use crate::ledger::{ExitRecord, Origin};
 use crate::overwatch::Orders;
 use crate::reckoning::ExitClass;
 
@@ -57,6 +58,9 @@ pub mod code {
     pub const LEDGER_IN_USE: &str = "ledger_in_use";
     pub const NO_ORPHANS: &str = "no_orphans";
     pub const NO_SUCH_ORPHAN: &str = "no_such_orphan";
+    /// No moved install's folder was found, but some data folders couldn't be checked
+    /// (`orphan_problems`): "none" isn't known.
+    pub const ORPHAN_SCAN_INCOMPLETE: &str = "orphan_scan_incomplete";
     pub const ORPHAN_LEDGER_UNREADABLE: &str = "orphan_ledger_unreadable";
     /// The overwatch, which holds the state, isn't taking orders: a defect or a shutdown.
     pub const OVERWATCH_UNAVAILABLE: &str = "overwatch_unavailable";
@@ -100,8 +104,11 @@ pub struct Snapshot {
     pub ledger: LedgerFacts,
     /// Data folders of moved installs that this one could take over (D1).
     pub orphans: Vec<OrphanFacts>,
-    /// Records the manager couldn't keep (its memoir or journal): an incomplete history,
-    /// said out loud.
+    /// Data folders the look for moved installs couldn't check. While any are listed,
+    /// `orphans` may be incomplete, and an empty list doesn't mean there are none.
+    pub orphan_problems: Vec<String>,
+    /// Records the manager couldn't keep (its memoir or journal), or a ledger change it can't
+    /// yet write: an incomplete history, said out loud.
     pub record_failures: Vec<String>,
     pub can: Can,
 }
@@ -160,12 +167,31 @@ pub struct ExitFacts {
     pub reason: Option<String>,
     pub pid: u32,
     pub created: String,
-    /// Only for an exit the manager watched; after a manager restart it's gone.
+    /// Only for an exit the manager watched (it held the process handle). An exit that
+    /// happened while no manager ran has none.
     pub exit_code: Option<u32>,
     /// Crash recovery may apply: only to a run Mosaic spawned.
     pub recoverable: bool,
     /// When the manager classified it.
     pub observed: String,
+    /// The folder of the crash's record (`crash.json` and the run's last log lines), when
+    /// the exit was a crash and the record could be written.
+    pub crash_record: Option<String>,
+}
+
+impl From<&ExitRecord> for ExitFacts {
+    fn from(record: &ExitRecord) -> ExitFacts {
+        ExitFacts {
+            class: record.class,
+            reason: record.reason.clone(),
+            pid: record.pid,
+            created: Ticks(record.created).to_string(),
+            exit_code: record.exit_code,
+            recoverable: record.recoverable,
+            observed: Ticks(record.observed).to_string(),
+            crash_record: record.crash_record.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -283,6 +309,7 @@ impl Snapshot {
             unclean_world: false,
             ledger: LedgerFacts { status: LedgerStatus::Fine, detail: None },
             orphans: Vec::new(),
+            orphan_problems: Vec::new(),
             record_failures: Vec::new(),
             can: Can {
                 adopt: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),

@@ -27,9 +27,10 @@ use crate::calendar::Ticks;
 use crate::census::{self, Resident, Role};
 use crate::error::{Code, Error, Result};
 use crate::identity::{self, CreationTime, ProcessIdentity, Recheck};
+use crate::inquest::{self, Inquiry, LastSeen};
 use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::journal::Journal;
-use crate::ledger::{self, Ledger, Origin, Read as LedgerRead, RecordedRun};
+use crate::ledger::{self, ExitRecord, Ledger, Origin, Read as LedgerRead, RecordedRun};
 use crate::memoir::Memoir;
 use crate::os::endpoint::{self, Protocol};
 use crate::os::process::Process;
@@ -39,8 +40,8 @@ use crate::protocol::{
     OrphanFacts, Permission, ServerFacts, State, code,
 };
 use crate::quarters::{Orphan, Quarters};
-use crate::reckoning::{self, Change, Exit, Reckoning, Sighting, Unknown, Verdict, World};
-use crate::run_log::{self, Said, Tail};
+use crate::reckoning::{self, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
+use crate::run_log::{self, Heard, Said, Tail};
 
 /// How often the watchkeeper looks when nothing asks it to.
 pub const TICK: Duration = Duration::from_secs(1);
@@ -151,7 +152,6 @@ struct Watched {
     run: RecordedRun,
     process: Process,
     sighting: Sighting,
-    tail: Option<Tail>,
 }
 
 struct Watchkeeper {
@@ -162,14 +162,23 @@ struct Watchkeeper {
     ledger: LedgerRead,
     bulletin: Bulletin,
     watched: Option<Watched>,
+    /// The recorded run's log, as far as it has been read.
+    tail: Option<Tail>,
     /// The latest verdict and the sightings it rests on, which Adopt checks against.
     verdict: Verdict,
     sightings: Vec<Sighting>,
     said: Option<Said>,
     wal: bool,
-    last_exit: Option<ExitFacts>,
     orphans: Vec<Orphan>,
+    /// What the last look for moved installs couldn't check: while any, `orphans` may be short.
+    orphan_problems: Vec<String>,
     journal_failure: Option<String>,
+    /// A crash record that couldn't be written.
+    inquest_failure: Option<String>,
+    /// A change the ledger must record but can't yet; cleared when a write lands.
+    ledger_failure: Option<String>,
+    /// The fact that couldn't be read at the last look, noted once while it lasts.
+    unread: Option<String>,
     /// The state last journaled, so only changes are, and when it began.
     journaled: Option<(State, Option<&'static str>)>,
     since: Ticks,
@@ -185,13 +194,17 @@ impl Watchkeeper {
             ledger,
             bulletin,
             watched: None,
+            tail: None,
             verdict: Verdict::Unknown(Unknown::Reconciling),
             sightings: Vec::new(),
             said: None,
             wal: false,
-            last_exit: None,
             orphans: Vec::new(),
+            orphan_problems: Vec::new(),
             journal_failure: None,
+            inquest_failure: None,
+            ledger_failure: None,
+            unread: None,
             journaled: None,
             since: Ticks::now(),
         };
@@ -218,35 +231,59 @@ impl Watchkeeper {
     // ---- observing -------------------------------------------------------------------
 
     fn observe(&mut self) {
-        let reckoning = match self.look() {
-            Ok(reckoning) => reckoning,
+        let mut reckoning = match self.look() {
+            Ok(reckoning) => {
+                if self.unread.take().is_some() {
+                    self.memoir.note("overwatch: every fact reads again");
+                }
+                reckoning
+            }
             Err(error) => {
-                self.memoir.note(format!("overwatch: a fact couldn't be read: {error}"));
-                Reckoning { verdict: Verdict::Unknown(Unknown::FactsUnreadable), exit: None, change: Change::None }
+                let text = error.to_string();
+                if self.unread.as_deref() != Some(text.as_str()) {
+                    self.memoir.note(format!("overwatch: a fact couldn't be read: {text}"));
+                }
+                self.unread = Some(text);
+                Reckoning::just(Verdict::Unknown(Unknown::FactsUnreadable))
             }
         };
-        self.apply(&reckoning);
+        if let Err(error) = self.apply(&reckoning) {
+            reckoning = self.unwritable(error);
+        }
         self.verdict = reckoning.verdict;
         self.publish();
     }
 
     /// One look at the world. A watched run is sampled alone; otherwise the census is taken.
+    /// A fact that can't be read is an error, never a "no": the record stays as it is, and a
+    /// later look tries again.
     fn look(&mut self) -> Result<Reckoning> {
-        if let Some(mut watched) = self.watched.take() {
+        if let Some(watched) = &mut self.watched {
             if !watched.process.has_exited()? {
                 watched.sighting = sight(&watched.process, watched.sighting.clone())?;
-                self.said = watched.tail.as_mut().and_then(|tail| advance(&self.memoir, tail));
                 self.sightings = vec![watched.sighting.clone()];
+                let run = watched.run.clone();
+                if !self.hear(&run)? {
+                    return Ok(reading_back());
+                }
                 let world = World { sightings: self.sightings.clone(), blind: Vec::new(), said: self.said, wal: false };
-                self.watched = Some(watched);
                 return Ok(reckoning::reckon(&self.ledger, &world));
             }
-            // It exited while watched: the exit code is ours to read (§2.6).
+            // It exited while watched: the exit code is ours to read (§2.6). The handle is
+            // held until the exit is recorded, so a fact that can't be read yet is read on a
+            // later look, and the code is never lost.
             let code = watched.process.exit_code()?;
-            let said = watched.tail.as_mut().and_then(|tail| advance(&self.memoir, tail));
+            let seen = LastSeen::take(&watched.sighting, &watched.process);
+            let run = watched.run.clone();
+            if !self.hear(&run)? {
+                return Ok(reading_back());
+            }
             let stop = matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.stop.is_some());
-            let exit = reckoning::classify_exit(&watched.run, stop, said, Some(self.wal_present()?), Some(code));
-            self.end_run(&watched.run, exit, "run_exited");
+            let exit = reckoning::classify_exit(&run, stop, self.said, Some(wal_present(&self.install)?), Some(code));
+            if let Err(error) = self.end_run(&run, exit, "run_exited", Some(seen)) {
+                return Ok(self.unwritable(error));
+            }
+            self.watched = None;
         }
         let census = census::take(&self.install)?;
         let blind: Vec<u32> = census.suspects().map(|blind| blind.pid).collect();
@@ -260,104 +297,144 @@ impl Watchkeeper {
             LedgerRead::Fine(ledger) => ledger.run.clone(),
             _ => None,
         };
-        let mut tail = recorded.as_ref().and_then(|run| self.find_tail(run));
-        self.said = tail.as_mut().and_then(|tail| advance(&self.memoir, tail));
-        self.wal = self.wal_present()?;
-        let world = World { sightings: self.sightings.clone(), blind, said: self.said, wal: self.wal };
-        let reckoning = reckoning::reckon(&self.ledger, &world);
-        if let Some(run) = recorded
-            && let Some((sighting, resident)) = residents.into_iter().find(|(sighting, _)| reckoning::matches(&run, sighting))
-        {
-            self.memoir.note(format!("overwatch: watching run {} by its handle", run.pid));
-            self.watched = Some(Watched { run, process: resident.handle, sighting, tail });
-        }
-        Ok(reckoning)
-    }
-
-    fn find_tail(&self, run: &RecordedRun) -> Option<Tail> {
-        let stamp = run.log_open_stamp.as_ref()?;
-        match run_log::find_by_stamp(&self.install, stamp) {
-            Ok(Some(path)) => Some(Tail::new(path, run.log_offset.unwrap_or(0))),
-            Ok(None) => None,
-            Err(error) => {
-                self.memoir.note(format!("overwatch: can't look for run {}'s log: {error}", run.pid));
-                None
-            }
-        }
-    }
-
-    /// `game_0.db-wal` or `-shm` beside the world. A check that can't be made is an error,
-    /// never a "no" (`CLAUDE.md` §4).
-    fn wal_present(&self) -> Result<bool> {
-        let world = self.install.world();
-        for suffix in ["-wal", "-shm"] {
-            let mut name = world.as_os_str().to_owned();
-            name.push(suffix);
-            match fs::metadata(PathBuf::from(&name)) {
-                Ok(_) => return Ok(true),
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                Err(error) => {
-                    return Err(Error::new(Code::OsCall, format!("Can't check {}: {error}", PathBuf::from(name).display()))
-                        .with_os_error(&error));
+        match &recorded {
+            Some(run) => {
+                // Held from its first sighting, so its exit code is ours even if its log
+                // can't be read yet.
+                if let Some((sighting, resident)) = residents.into_iter().find(|(sighting, _)| reckoning::matches(run, sighting)) {
+                    self.memoir.note(format!("overwatch: watching run {} by its handle", run.pid));
+                    self.watched = Some(Watched { run: run.clone(), process: resident.handle, sighting });
+                }
+                if !self.hear(run)? {
+                    return Ok(reading_back());
                 }
             }
+            None => self.said = None,
         }
-        Ok(false)
+        self.wal = wal_present(&self.install)?;
+        let world = World { sightings: self.sightings.clone(), blind, said: self.said, wal: self.wal };
+        Ok(reckoning::reckon(&self.ledger, &world))
     }
 
-    fn apply(&mut self, reckoning: &Reckoning) {
+    /// Reads the recorded run's log on, into `said` (None: no file carries its stamp). False
+    /// while a long log is still being read back, when nothing may be concluded from it.
+    fn hear(&mut self, run: &RecordedRun) -> Result<bool> {
+        let Some(stamp) = &run.log_open_stamp else {
+            self.said = None;
+            return Ok(true);
+        };
+        if self.tail.as_ref().is_none_or(|tail| tail.stamp() != stamp) {
+            self.tail = Tail::find(&self.install, stamp, run.log_offset.unwrap_or(0))?;
+        }
+        let Some(tail) = &mut self.tail else {
+            self.said = None;
+            return Ok(true);
+        };
+        match tail.advance(&self.install)? {
+            Heard::Said(said) => self.said = Some(said),
+            Heard::Behind => return Ok(false),
+            Heard::NoLog => {
+                self.said = None;
+                self.tail = None;
+            }
+        }
+        Ok(true)
+    }
+
+    fn apply(&mut self, reckoning: &Reckoning) -> Result<()> {
         match reckoning.change {
             Change::None => {}
             Change::ClearRun => {
                 let run = match &self.ledger {
                     LedgerRead::Fine(Ledger { run: Some(run), .. }) => run.clone(),
-                    _ => return,
+                    _ => return Ok(()),
                 };
                 if let Some(exit) = reckoning.exit {
-                    self.end_run(&run, exit, "run_exited_unwatched");
+                    self.end_run(&run, exit, "run_exited_unwatched", None)?;
                 }
             }
             Change::AcknowledgeStop => {
-                let LedgerRead::Fine(ledger) = &self.ledger else { return };
+                let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
                 let mut next = ledger.clone();
                 if let Some(stop) = &mut next.stop {
                     stop.acknowledged = true;
                     let op_id = stop.op_id.clone();
-                    self.keep(next);
+                    self.keep(next)?;
                     self.record("stop_acknowledged", json!({"op_id": op_id, "fact": "control window gone"}));
                 }
             }
         }
+        Ok(())
     }
 
-    /// Classifies the end of the recorded run and forgets it.
-    fn end_run(&mut self, run: &RecordedRun, exit: Exit, event: &str) {
-        let facts = ExitFacts {
+    /// Classifies the end of the recorded run and forgets it, recording how it ended in the
+    /// same write: a crash's record first, then the ledger, then the journal, so neither the
+    /// journal nor the snapshot ever holds what the ledger doesn't.
+    fn end_run(&mut self, run: &RecordedRun, exit: Exit, event: &str, last_seen: Option<LastSeen>) -> Result<()> {
+        let crash_record = if exit.class == ExitClass::Crashed { self.hold_inquest(run, &exit, last_seen) } else { None };
+        let record = ExitRecord {
             class: exit.class,
             reason: exit.reason.map(str::to_string),
             pid: run.pid,
-            created: Ticks(run.created).to_string(),
+            created: run.created,
             exit_code: exit.exit_code,
             recoverable: exit.recoverable,
-            observed: Ticks::now().to_string(),
+            observed: Ticks::now().0,
+            crash_record,
         };
-        self.memoir.note(format!("overwatch: run {} ended: {:?} ({})", run.pid, exit.class, exit.reason.unwrap_or("clean")));
-        self.record(event, json!(&facts));
-        self.last_exit = Some(facts);
+        let facts = ExitFacts::from(&record);
         if let LedgerRead::Fine(ledger) = &self.ledger {
-            self.keep(Ledger { run: None, stop: None, ..ledger.clone() });
+            self.keep(Ledger { run: None, stop: None, last_exit: Some(Box::new(record)), ..ledger.clone() })?;
+        }
+        let why = exit.reason.map(|reason| format!(" ({reason})")).unwrap_or_default();
+        self.memoir.note(format!("overwatch: run {} ended: {:?}{why}", run.pid, exit.class));
+        self.record(event, json!(&facts));
+        Ok(())
+    }
+
+    /// Writes the crash record (`conan-recovery.md` §4.10). One that can't be written is
+    /// reported, never a reason to leave the exit unclassified: the server is gone either way.
+    fn hold_inquest(&mut self, run: &RecordedRun, exit: &Exit, last_seen: Option<LastSeen>) -> Option<String> {
+        let tail = self.tail.as_ref().filter(|tail| run.log_open_stamp.as_deref() == Some(tail.stamp()));
+        match inquest::record(&self.quarters, Inquiry { run, exit, tail, last_seen }) {
+            Ok(recorded) => {
+                for problem in recorded.problems {
+                    self.memoir.note(format!("overwatch: pruning crash records: {problem}"));
+                }
+                for pruned in recorded.pruned {
+                    self.record("crash_record_pruned", json!({"record": pruned.display().to_string()}));
+                }
+                Some(recorded.path.display().to_string())
+            }
+            Err(error) => {
+                self.memoir.note(format!("overwatch: can't write run {}'s crash record: {error}", run.pid));
+                self.inquest_failure.get_or_insert_with(|| error.to_string());
+                None
+            }
         }
     }
 
-    /// Writes the ledger and adopts it as the current one. A failed write is loud, and the
-    /// change is kept in memory so the same decision isn't remade each tick; the next start
-    /// reckons from the world again, which repeats nothing harmful.
-    fn keep(&mut self, next: Ledger) {
-        if let Err(error) = ledger::write(self.quarters.dir(), &next) {
-            self.memoir.note(format!("overwatch: {error}"));
-            self.journal_failure.get_or_insert_with(|| error.to_string());
-        }
+    /// Writes the ledger, then holds it as the current one: memory never runs ahead of the
+    /// disk (`conan-recovery.md` §1.3). A failed write changes neither and is the caller's.
+    fn keep(&mut self, next: Ledger) -> Result<()> {
+        ledger::write(self.quarters.dir(), &next)?;
         self.ledger = LedgerRead::Fine(next);
+        if self.ledger_failure.take().is_some() {
+            self.memoir.note("overwatch: the ledger is written again");
+        }
+        Ok(())
+    }
+
+    /// A change the world asked of the ledger couldn't be written. Memory still matches the
+    /// disk, so the next look reckons again and retries the write; until one lands, the
+    /// state isn't claimed and the failure is in the snapshot.
+    fn unwritable(&mut self, error: Error) -> Reckoning {
+        let text = error.to_string();
+        if self.ledger_failure.as_deref() != Some(text.as_str()) {
+            self.memoir.note(format!("overwatch: {text}"));
+        }
+        self.ledger_failure = Some(text);
+        Reckoning::just(Verdict::Unknown(Unknown::LedgerUnwritable))
     }
 
     fn record(&mut self, event: &str, facts: serde_json::Value) {
@@ -369,10 +446,11 @@ impl Watchkeeper {
 
     fn refresh_orphans(&mut self) {
         let (orphans, problems) = self.quarters.orphans();
-        for problem in problems {
+        for problem in &problems {
             self.memoir.note(format!("overwatch: looking for moved installs: {problem}"));
         }
         self.orphans = orphans;
+        self.orphan_problems = problems;
     }
 
     fn publish(&mut self) {
@@ -401,9 +479,15 @@ impl Watchkeeper {
             last_written: orphan.last_written.clone(),
         });
         let orphans: Vec<OrphanFacts> = orphans.collect();
-        let failures: Vec<String> = self.memoir.failure().into_iter().chain(self.journal_failure.clone()).collect();
+        let orphan_problems = self.orphan_problems.clone();
+        let failures = self.memoir.failure().into_iter().chain(self.journal_failure.clone());
+        let failures = failures.chain(self.inquest_failure.clone()).chain(self.ledger_failure.clone());
+        let failures: Vec<String> = failures.collect();
         let unclean_world = self.wal && self.verdict == Verdict::Stopped;
-        let last_exit = self.last_exit.clone();
+        let last_exit = match &self.ledger {
+            LedgerRead::Fine(ledger) => ledger.last_exit.as_deref().map(ExitFacts::from),
+            _ => None,
+        };
         self.bulletin.revise(|snapshot| {
             snapshot.state = state;
             snapshot.reason = reason.map(str::to_string);
@@ -413,6 +497,7 @@ impl Watchkeeper {
             snapshot.unclean_world = unclean_world;
             snapshot.ledger = ledger;
             snapshot.orphans = orphans;
+            snapshot.orphan_problems = orphan_problems;
             snapshot.record_failures = failures;
             snapshot.can = can;
         });
@@ -474,9 +559,14 @@ impl Watchkeeper {
             return Err(code::LEDGER_IN_USE);
         }
         if self.orphans.is_empty() {
-            return Err(code::NO_ORPHANS);
+            return Err(self.no_orphan_found());
         }
         Ok(())
+    }
+
+    /// Why no moved install's folder is offered: none exists, or the look was incomplete.
+    fn no_orphan_found(&self) -> &'static str {
+        if self.orphan_problems.is_empty() { code::NO_ORPHANS } else { code::ORPHAN_SCAN_INCOMPLETE }
     }
 
     // ---- commands --------------------------------------------------------------------
@@ -505,7 +595,11 @@ impl Watchkeeper {
             && run.pid == params.pid
             && Ticks(run.created).to_string() == params.created
         {
-            let log = self.find_tail(run).map(|tail| tail.path().display().to_string());
+            let log = match &run.log_open_stamp {
+                Some(stamp) => run_log::find_by_stamp(&self.install, stamp).map_err(|error| error.wire().clone())?,
+                None => None,
+            };
+            let log = log.map(|path| path.display().to_string());
             return Ok(Adopted { pid: run.pid, created: params.created, log });
         }
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
@@ -526,6 +620,7 @@ impl Watchkeeper {
             Err(error) => return Err(error.wire().clone()),
         }
         let stub = self.sightings.iter().find(|stub| stub.role == Role::Stub && sighting.started_by_stub && stub.pid == sighting.parent);
+        let stub = stub.map(|stub| (stub.pid, stub.created));
         let log = run_log::find_by_creation(&self.install, Ticks(sighting.created)).map_err(|error| error.wire().clone())?;
         let offset = match &log {
             Some((path, _)) => Some(fs::metadata(path).map(|meta| meta.len()).map_err(|error| {
@@ -540,23 +635,22 @@ impl Watchkeeper {
             pid: sighting.pid,
             created: sighting.created,
             image: sighting.image.clone(),
-            stub_pid: stub.map(|stub| stub.pid),
-            stub_created: stub.map(|stub| stub.created),
+            stub_pid: stub.map(|(pid, _)| pid),
+            stub_created: stub.map(|(_, created)| created),
             log_open_stamp: log.as_ref().map(|(_, stamp)| stamp.clone()),
             log_offset: offset,
             origin: Origin::Adopted,
         };
         let next = Ledger { run: Some(run), ..current };
         // Write before act: the record is the act here. If it can't be written, nothing changed.
-        ledger::write(self.quarters.dir(), &next).map_err(|error| error.wire().clone())?;
-        self.ledger = LedgerRead::Fine(next);
+        self.keep(next).map_err(|error| error.wire().clone())?;
         let log_path = log.as_ref().map(|(path, _)| path.display().to_string());
         self.memoir.note(format!("overwatch: adopted run {} (log {})", sighting.pid, log_path.as_deref().unwrap_or("not found")));
         self.record("adopted", json!({
             "pid": sighting.pid,
             "created": created,
             "image": sighting.image,
-            "stub_pid": stub.map(|stub| stub.pid),
+            "stub_pid": stub.map(|(pid, _)| pid),
             "log": log_path,
             "log_open_stamp": log.as_ref().map(|(_, stamp)| stamp),
             "log_offset": offset,
@@ -579,7 +673,9 @@ impl Watchkeeper {
     fn adopt_ledger(&mut self, params: AdoptLedgerParams) -> std::result::Result<LedgerAdopted, WireError> {
         self.refresh_orphans();
         self.may_adopt_ledger().map_err(refusal)?;
-        let no_such = || refusal(code::NO_SUCH_ORPHAN).with("id", &params.id);
+        // An id the scan didn't find may be in a folder it couldn't check.
+        let missing = if self.orphan_problems.is_empty() { code::NO_SUCH_ORPHAN } else { code::ORPHAN_SCAN_INCOMPLETE };
+        let no_such = || refusal(missing).with("id", &params.id);
         let orphan = self.orphans.iter().find(|orphan| orphan.id == params.id).cloned().ok_or_else(no_such)?;
         let dir = self.quarters.sibling(&orphan.id).ok_or_else(no_such)?;
         let old = match ledger::read(&dir, &orphan.install) {
@@ -589,9 +685,10 @@ impl Watchkeeper {
             }
         };
         let LedgerRead::Fine(current) = &self.ledger else { return Err(refusal(code::LEDGER_IN_USE)) };
-        let next = Ledger { run: old.run, stop: old.stop, ..current.clone() };
-        ledger::write(self.quarters.dir(), &next).map_err(|error| error.wire().clone())?;
-        self.ledger = LedgerRead::Fine(next);
+        // The moved install's history comes with it; of two recorded exits, the later stands.
+        let last_exit = [current.last_exit.clone(), old.last_exit].into_iter().flatten().max_by_key(|exit| exit.observed);
+        let next = Ledger { run: old.run, stop: old.stop, last_exit, ..current.clone() };
+        self.keep(next).map_err(|error| error.wire().clone())?;
         let retired_as = match self.quarters.retire(&dir) {
             Ok(path) => Some(path.display().to_string()),
             Err(error) => {
@@ -634,14 +731,28 @@ fn first_sighting(resident: &Resident<Process>) -> Sighting {
     }
 }
 
-fn advance(memoir: &Memoir, tail: &mut Tail) -> Option<Said> {
-    match tail.advance() {
-        Ok(said) => Some(said),
-        Err(error) => {
-            memoir.note(format!("overwatch: can't read {}: {error}", tail.path().display()));
-            None
+/// The verdict while a long log is still being read back: the manager hasn't finished looking.
+fn reading_back() -> Reckoning {
+    Reckoning::just(Verdict::Unknown(Unknown::Reconciling))
+}
+
+/// `game_0.db-wal` or `-shm` beside the world. A check that can't be made is an error,
+/// never a "no" (`CLAUDE.md` §4).
+fn wal_present(install: &Install) -> Result<bool> {
+    let world = install.world();
+    for suffix in ["-wal", "-shm"] {
+        let mut name = world.as_os_str().to_owned();
+        name.push(suffix);
+        match fs::metadata(PathBuf::from(&name)) {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                return Err(Error::new(Code::OsCall, format!("Can't check {}: {error}", PathBuf::from(name).display()))
+                    .with_os_error(&error));
+            }
         }
     }
+    Ok(false)
 }
 
 fn ledger_fine(ledger: &LedgerRead) -> std::result::Result<&Ledger, &'static str> {
@@ -673,6 +784,7 @@ fn refusal(reason: &'static str) -> WireError {
         code::LEDGER_IN_USE => "This install's ledger already names a run",
         code::NO_ORPHANS => "No moved install's data folder was found",
         code::NO_SUCH_ORPHAN => "No moved install's data folder has that id",
+        code::ORPHAN_SCAN_INCOMPLETE => "Some data folders couldn't be checked, so a moved install's may be among them",
         code::ORPHAN_LEDGER_UNREADABLE => "The moved install's ledger can't be read",
         _ => "The manager's ledger can't be read, so it won't change it",
     };

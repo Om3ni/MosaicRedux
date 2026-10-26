@@ -54,7 +54,7 @@ pub enum Verdict {
 /// Why the state can't be said. Each is a reason code the snapshot carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unknown {
-    /// The manager hasn't observed yet.
+    /// The manager hasn't observed yet, or is still reading the run's log back.
     Reconciling,
     LedgerMissing,
     LedgerUnreadable,
@@ -72,8 +72,12 @@ pub enum Unknown {
     /// D4: a stop is recorded but its window is still there. Re-posting belongs to the stop
     /// (slice 3.1); until then the state is not claimed.
     StopDeliveryUnconfirmed,
-    /// A fact the state rests on (the process list, a window, a port) couldn't be read.
+    /// A fact the state rests on (the process list, a window, a port, the run's log)
+    /// couldn't be read.
     FactsUnreadable,
+    /// The world changed what the ledger must say, and the ledger can't be written. The
+    /// manager doesn't claim a state its own record doesn't hold (§1.3, record after proof).
+    LedgerUnwritable,
 }
 
 impl Unknown {
@@ -90,12 +94,13 @@ impl Unknown {
             Unknown::LogMissing => "log_missing",
             Unknown::StopDeliveryUnconfirmed => "stop_delivery_unconfirmed",
             Unknown::FactsUnreadable => "facts_unreadable",
+            Unknown::LedgerUnwritable => "ledger_unwritable",
         }
     }
 }
 
 /// How a run's exit is classified (table 3, and automation §4.1 when the exit was watched).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum ExitClass {
@@ -118,6 +123,12 @@ pub struct Exit {
     pub exit_code: Option<u32>,
     /// Crash recovery may apply: only to a run Mosaic spawned (table 3).
     pub recoverable: bool,
+    /// The facts the class was drawn from, for the record (`conan-recovery.md` §4.10).
+    pub stop_requested: bool,
+    /// `Log file closed` after the binding; None when the run's log wasn't found.
+    pub log_closed: Option<bool>,
+    /// `-wal`/`-shm` beside the world; None when another server holds it open.
+    pub world_files_left: Option<bool>,
 }
 
 /// What the reckoning asks of the ledger.
@@ -139,7 +150,8 @@ pub struct Reckoning {
 }
 
 impl Reckoning {
-    fn just(verdict: Verdict) -> Reckoning {
+    /// A verdict that asks nothing of the ledger.
+    pub fn just(verdict: Verdict) -> Reckoning {
         Reckoning { verdict, exit: None, change: Change::None }
     }
 }
@@ -223,21 +235,32 @@ fn owns(seen: &Sighting, port: Option<u16>) -> bool {
     port.is_some_and(|port| seen.udp_ports.contains(&port))
 }
 
-/// Table 3 (an exit nobody watched: `exit_code` None), or automation §4.1 (a watched exit).
-/// `wal` is None when it can't be known (another server has the world open). A clean log
-/// alone is then not the full clean sequence, and the stop stays unverified.
+/// Table 3 (an exit nobody watched: `exit_code` None), or automation §4.1 with its D11
+/// amendment (a watched exit): a non-zero exit code is a crash, whatever the log and the
+/// world say. `wal` is None when it can't be known (another server has the world open). A
+/// clean log alone is then not the full clean sequence, and the stop stays unverified.
 pub fn classify_exit(run: &RecordedRun, stop_requested: bool, said: Option<Said>, wal: Option<bool>, exit_code: Option<u32>) -> Exit {
-    let exit = |class, reason| Exit { class, reason, exit_code, recoverable: run.origin == Origin::Spawned };
+    let exit = |class, reason| Exit {
+        class,
+        reason,
+        exit_code,
+        recoverable: run.origin == Origin::Spawned,
+        stop_requested,
+        log_closed: said.map(|said| said.closed),
+        world_files_left: wal,
+    };
+    if exit_code.is_some_and(|code| code != 0) {
+        return exit(ExitClass::Crashed, Some("exit_code_nonzero"));
+    }
     let Some(said) = said else {
         return exit(ExitClass::StoppedUnverified, Some("log_missing"));
     };
-    match (said.closed, wal, exit_code) {
-        (false, ..) => exit(ExitClass::Crashed, None),
-        (true, None, _) => exit(ExitClass::StoppedUnverified, Some("world_in_use")),
-        (true, Some(true), _) => exit(ExitClass::StoppedUnverified, Some("wal_left_behind")),
-        (true, Some(false), Some(code)) if code != 0 => exit(ExitClass::StoppedUnverified, Some("exit_code_nonzero")),
-        (true, Some(false), _) if stop_requested => exit(ExitClass::StoppedByMosaic, Some("integrity_not_checked")),
-        (true, Some(false), _) => exit(ExitClass::StoppedOutsideMosaic, None),
+    match (said.closed, wal) {
+        (false, _) => exit(ExitClass::Crashed, None),
+        (true, None) => exit(ExitClass::StoppedUnverified, Some("world_in_use")),
+        (true, Some(true)) => exit(ExitClass::StoppedUnverified, Some("wal_left_behind")),
+        (true, Some(false)) if stop_requested => exit(ExitClass::StoppedByMosaic, Some("integrity_not_checked")),
+        (true, Some(false)) => exit(ExitClass::StoppedOutsideMosaic, None),
     }
 }
 
@@ -370,8 +393,14 @@ mod tests {
         assert_eq!(class(&adopted, false, Some(READY), clean, None), (ExitClass::Crashed, None));
         assert_eq!(class(&adopted, false, None, clean, None), (ExitClass::StoppedUnverified, Some("log_missing")));
         assert_eq!(class(&adopted, true, Some(CLOSED), clean, None), (ExitClass::StoppedByMosaic, Some("integrity_not_checked")));
-        assert_eq!(class(&adopted, false, Some(CLOSED), clean, Some(1)), (ExitClass::StoppedUnverified, Some("exit_code_nonzero")));
+        // Watched: a non-zero code is a crash even after a clean log, a dirty world or no log.
+        let crashed = (ExitClass::Crashed, Some("exit_code_nonzero"));
+        assert_eq!(class(&adopted, false, Some(CLOSED), clean, Some(1)), crashed);
+        assert_eq!(class(&adopted, true, Some(CLOSED), clean, Some(0xC000_0005)), crashed);
+        assert_eq!(class(&adopted, false, Some(CLOSED), dirty, Some(1)), crashed);
+        assert_eq!(class(&adopted, false, None, clean, Some(1)), crashed);
         assert_eq!(class(&adopted, false, Some(CLOSED), clean, Some(0)), (ExitClass::StoppedOutsideMosaic, None));
+        assert_eq!(class(&adopted, false, Some(READY), clean, Some(0)), (ExitClass::Crashed, None), "code 0, but no close");
         // Only a run Mosaic spawned may be recovered after a crash.
         assert!(!classify_exit(&adopted, false, Some(READY), clean, None).recoverable);
         assert!(classify_exit(&spawned, false, Some(READY), clean, None).recoverable);

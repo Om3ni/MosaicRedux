@@ -266,3 +266,11 @@ requires, instead of living only in "the manager's protocol module".
    the client had left. A refusal a manager sends before a client's hello arrives is still
    read and reported, not turned into `transport`
    (`docs/evidence/manager-pipe-security.md` §9).
+
+## Amendment — user decision, 2026-10-25 (exit classes)
+
+The snapshot's `state` carries the lifecycle states as amended the same day
+(`conan-lifecycle.md`, "how a run ended is not a state"): Crashed and Stopped outside Mosaic
+are exit classes in `last_exit`, not states. `reason` accompanies Unknown, Stalled and the
+unverified classes. **A GUI shows `last_exit` beside Stopped whenever it's present**, and
+never presents Stopped alone when the last run crashed.

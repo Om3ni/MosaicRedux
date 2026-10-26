@@ -236,3 +236,31 @@ Recommended by the engineer, approved by the user.
     ever used, must not run "with highest privileges".
   - A **Windows service** (§6, "later") runs as a service account, not this user; it needs
     its own access-list and elevation decision when it's scoped.
+
+## Amendment — user decision, 2026-10-25: how a run ended is not a state
+
+From the slice 2.3 review (question 2). Recommended by the engineer, approved by the user.
+
+- **The state says what is running now; `last_exit` says how the last run ended.** Crashed
+  and Stopped outside Mosaic leave the state table (§2) and become **exit classes**. With no
+  server process the state is Stopped, and the snapshot's `last_exit` carries the class
+  (`crashed`, `stopped_outside_mosaic`, `stopped_by_mosaic`, `stopped_unverified`), its
+  reason, the exit code when the manager watched the exit (§2.6 of `conan-recovery.md`), and
+  whether crash recovery may apply. Every state stays a present-tense process fact.
+- **Why:** a state held after the process is gone is no longer defined by a process fact
+  (§2); every guard and `can` flag would have to handle several "not running" states; and
+  the unverified classes (`wal_left_behind`, `log_missing`, `world_in_use`), which the state
+  table never listed, fit without new states.
+- **What changes in this doc:** §2's Crashed and Stopped outside Mosaic rows are read as exit
+  classes, with the same defining facts (as amended by `conan-automation.md` D11: no crash
+  dump). §3 step 4's "Starting → Crashed" reads: Starting → Stopped, with `last_exit`
+  classed `crashed`. Amendment 7 (2026-10-18) stands: only a crashed exit is ever
+  auto-restarted, and recovery reads the class, not the state.
+- **Requirements:**
+  - **A GUI or the Hub never shows Stopped without `last_exit` beside it** when there is
+    one, so a crash is never hidden behind a plain Stopped (`gui-plumbing.md`, amendment of
+    the same date).
+  - **`last_exit` survives a manager restart or upgrade.** The class is the manager's record,
+    not its memory: a crash at 1 am followed by an upgrade at 1:30 must still show the crash.
+    The ledger records it in the same write that forgets the run (`conan-recovery.md`,
+    amendment of the same date, item 3); the snapshot reads it from there.

@@ -7,8 +7,9 @@
 mod common;
 mod stage;
 
-use std::fs;
-use std::path::PathBuf;
+use std::fs::{self, OpenOptions};
+use std::os::windows::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{Manager, data_root, remove_install, scratch_folder, scratch_install};
@@ -17,6 +18,7 @@ use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::{Error, Role, code as conduit_code};
 use serde_json::{Value, json};
 use stage::Stage;
+use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
 
 /// How long a test waits for the manager to see a change. Its own tick is one second.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -39,6 +41,22 @@ async fn settle(client: &mut Client, mut snapshot: Value, wanted: impl Fn(&Value
 
 fn state_is(state: &'static str) -> impl Fn(&Value) -> bool {
     move |snapshot| snapshot["state"] == json!(state)
+}
+
+fn reason_is(reason: &'static str) -> impl Fn(&Value) -> bool {
+    move |snapshot| snapshot["reason"] == json!(reason)
+}
+
+/// The run the ledger on disk names, or null.
+fn ledger_run(install: &Path) -> Value {
+    let ledger: Value = serde_json::from_slice(&fs::read(quarters(install).join("ledger.json")).expect("ledger")).expect("json");
+    ledger["run"].clone()
+}
+
+/// Holds a log so that nothing else can read it, as an editor or a scanner might. The
+/// stand-in, which opened it to write, still can.
+fn shut_out_readers(log: &Path) -> fs::File {
+    OpenOptions::new().read(true).share_mode(FILE_SHARE_WRITE).open(log).expect("hold the log")
 }
 
 async fn adopt(client: &mut Client, snapshot: &Value) -> Result<Value, Error> {
@@ -143,6 +161,81 @@ async fn a_watched_exit_is_classified_with_its_exit_code() {
     }
 }
 
+/// The crash record a snapshot's `last_exit` names, read back.
+fn crash_record(stage: &Stage, last_exit: &Value) -> Value {
+    let folder = PathBuf::from(last_exit["crash_record"].as_str().expect("a crash record"));
+    assert!(folder.starts_with(quarters(&stage.root).join("crashes")), "{}", folder.display());
+    assert!(folder.join("log-tail.log").exists(), "the run's last lines");
+    serde_json::from_slice(&fs::read(folder.join("crash.json")).expect("crash.json")).expect("json")
+}
+
+const ACCESS_VIOLATION: u32 = 0xC000_0005;
+
+#[tokio::test]
+async fn a_watched_crash_is_recorded_with_its_code_its_totals_and_its_crash_id() {
+    let mut stage = Stage::start();
+    let (manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    stage.crash_server(ACCESS_VIOLATION);
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(stopped["last_exit"]["exit_code"], json!(ACCESS_VIOLATION));
+    let record = crash_record(&stage, &stopped["last_exit"]);
+    assert_eq!(record["run"]["pid"], json!(stage.server_pid));
+    assert_eq!(record["exit"]["watched"], json!(true));
+    assert_eq!(record["exit"]["exit_code_hex"], json!("0xC0000005"));
+    assert_eq!(record["exit"]["meaning"], json!("access violation (STATUS_ACCESS_VIOLATION)"));
+    assert!(record["exit"]["uptime_seconds"].as_f64().is_some_and(|uptime| uptime > 0.0), "{}", record["exit"]);
+    assert_eq!(record["classification"]["reason"], json!("exit_code_nonzero"));
+    assert_eq!(record["classification"]["log_closed"], json!(false));
+    assert_eq!(record["last_seen"]["control_window"], json!(true), "what the look before the crash saw");
+    assert!(record["last_seen"]["cpu"]["user_seconds"].is_number(), "{}", record["last_seen"]);
+    assert!(record["last_seen"]["io"]["write_bytes"].is_number(), "{}", record["last_seen"]);
+    assert!(record["crash_guid"].as_str().is_some_and(|guid| guid.starts_with("UECC-Windows-")), "{}", record["crash_guid"]);
+    drop(manager);
+}
+
+#[tokio::test]
+async fn a_crash_while_no_manager_ran_is_recorded_from_the_log_alone() {
+    let mut stage = Stage::start();
+    let (mut manager, client) = adopted(&stage).await;
+    drop(client);
+    manager.kill();
+    stage.crash_server(ACCESS_VIOLATION);
+    let manager = Manager::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&manager).await;
+    let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(stopped["last_exit"]["class"], json!("crashed"));
+    let record = crash_record(&stage, &stopped["last_exit"]);
+    assert_eq!(record["exit"]["watched"], json!(false));
+    assert_eq!(record["exit"]["exit_code"], Value::Null, "nobody held its handle, so the code is gone");
+    assert_eq!(record["last_seen"], Value::Null);
+    assert_eq!(record["classification"]["log_closed"], json!(false), "classified from its log");
+    assert!(record["crash_guid"].as_str().is_some_and(|guid| guid.starts_with("UECC-Windows-")));
+    drop(manager);
+}
+
+#[tokio::test]
+async fn the_last_exit_survives_a_manager_restart() {
+    let mut stage = Stage::start();
+    let (mut manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    stage.kill_server();
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let crashed = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(crashed["last_exit"]["class"], json!("crashed"));
+    drop(client);
+    manager.kill();
+    let manager = Manager::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&manager).await;
+    let after = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(after["last_exit"], crashed["last_exit"], "a crash at 1 am still shows after an upgrade at 1:30");
+    assert_eq!(after["last_exit"]["exit_code"], json!(1), "the watched code is recorded, not remembered");
+    drop(manager);
+}
+
 /// (stand-in variations, killed rather than closed, expected class, expected reason)
 type UnwatchedExit = (&'static [(&'static str, &'static str)], bool, &'static str, Value);
 
@@ -207,6 +300,74 @@ async fn a_missing_log_leaves_the_exit_unverified() {
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_unverified"));
     assert_eq!(stopped["last_exit"]["reason"], json!("log_missing"));
+    drop(manager);
+}
+
+#[tokio::test]
+async fn a_log_that_cannot_be_read_keeps_the_run_until_it_can() {
+    let mut stage = Stage::start();
+    let (mut manager, client) = adopted(&stage).await;
+    drop(client);
+    manager.kill();
+    stage.close_server();
+    let held = shut_out_readers(&stage.log());
+    let manager = Manager::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&manager).await;
+    let blocked = settle(&mut client, snapshot, reason_is("facts_unreadable")).await;
+    assert_eq!(blocked["state"], json!("unknown"));
+    assert!(ledger_run(&stage.root).is_object(), "the run is kept, never cleared as log_missing");
+    drop(held);
+    let stopped = settle(&mut client, blocked, state_is("stopped")).await;
+    assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"), "{}", stopped["last_exit"]);
+    assert_eq!(ledger_run(&stage.root), Value::Null);
+    drop(manager);
+}
+
+#[tokio::test]
+async fn a_watched_run_whose_log_cannot_be_read_keeps_its_exit_code() {
+    let mut stage = Stage::start();
+    let (manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    let held = shut_out_readers(&stage.log());
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, reason_is("facts_unreadable")).await;
+    stage.close_server();
+    // Gone, but its log still can't be read: a few looks later the exit still waits.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    assert_eq!((&snapshot["state"], &snapshot["reason"]), (&json!("unknown"), &json!("facts_unreadable")));
+    assert!(ledger_run(&stage.root).is_object());
+    drop(held);
+    let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"), "{}", stopped["last_exit"]);
+    assert_eq!(stopped["last_exit"]["exit_code"], json!(0), "the handle was held, so the code was kept");
+    assert!(journal_events(&stage.root).iter().any(|event| event == "run_exited"));
+    drop(manager);
+}
+
+#[tokio::test]
+async fn an_exit_that_cannot_be_recorded_is_not_claimed_until_it_is() {
+    let mut stage = Stage::start();
+    let (manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    // A folder where the staged ledger must go makes the atomic write fail.
+    let blocker = quarters(&stage.root).join("ledger.json.new");
+    fs::create_dir(&blocker).expect("block the ledger write");
+    stage.close_server();
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let blocked = settle(&mut client, snapshot, reason_is("ledger_unwritable")).await;
+    assert_eq!(blocked["state"], json!("unknown"));
+    assert_eq!(blocked["last_exit"], Value::Null, "no exit is shown before it's recorded");
+    assert_eq!(blocked["record_failures"].as_array().map(Vec::len), Some(1), "{}", blocked["record_failures"]);
+    assert!(ledger_run(&stage.root).is_object());
+    assert!(!journal_events(&stage.root).iter().any(|event| event.starts_with("run_exited")), "nor journaled");
+    fs::remove_dir(&blocker).expect("unblock");
+    let stopped = settle(&mut client, blocked, state_is("stopped")).await;
+    assert_eq!(stopped["last_exit"]["exit_code"], json!(0), "the watched exit, retried with its code");
+    assert_eq!(stopped["record_failures"], json!([]), "the failure clears once the write lands");
+    assert_eq!(ledger_run(&stage.root), Value::Null);
     drop(manager);
 }
 
@@ -319,5 +480,32 @@ async fn a_moved_install_offers_its_old_records_and_adopting_them_keeps_the_old_
     drop(second);
     drop(first);
     remove_install(&after);
+    common::remove_scratch(&data);
+}
+
+#[tokio::test]
+async fn a_look_for_moved_installs_that_could_not_finish_is_never_shown_as_none() {
+    let data = scratch_folder("orphan-scan-data");
+    let install = scratch_install("orphan-scan");
+    let conan = data.join("Mosaic").join("conan");
+    fs::create_dir_all(&conan).expect("the data folder");
+    // A junction to nowhere: listed by the folder, but it can't be checked.
+    let id = "0123456789abcdef0123456789abcdef01234567";
+    let dangling = conan.join(id);
+    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&dangling).arg(data.join("gone")).output().expect("mklink");
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let manager = Manager::start_with_data(install.clone(), &data);
+    let (mut client, snapshot) = connect(&manager).await;
+    let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(stopped["orphans"], json!([]));
+    let problems = stopped["orphan_problems"].as_array().expect("problems");
+    assert!(problems.iter().any(|problem| problem.as_str().is_some_and(|problem| problem.contains(id))), "{problems:?}");
+    assert_eq!(stopped["can"]["adopt_ledger"]["reason"], json!("orphan_scan_incomplete"), "an incomplete look is never \"none\"");
+    let refused = client.call("adopt_ledger", json!({"id": id})).await.expect_err("refused");
+    assert_eq!(refused.code, "orphan_scan_incomplete");
+    drop(client);
+    drop(manager);
+    fs::remove_dir(&dangling).expect("remove the junction");
+    remove_install(&install);
     common::remove_scratch(&data);
 }

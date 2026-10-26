@@ -4,9 +4,9 @@
 //! atomically (`os::file::replace`). An unreadable ledger is never treated as an empty one
 //! (`CLAUDE.md` §4).
 //!
-//! Slice 2.3 keeps `run` and reads `stop`. The other fields of §1.2 (`operation`,
-//! `countdown`, …) arrive with the slices that write them; a field this manager doesn't know
-//! makes the ledger unreadable, never silently dropped.
+//! Slice 2.3 keeps `run` and `last_exit`, and reads `stop`. The other fields of §1.2
+//! (`operation`, `countdown`, …) arrive with the slices that write them; a field this manager
+//! doesn't know makes the ledger unreadable, never silently dropped.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -18,9 +18,13 @@ use serde_json::Value;
 use crate::calendar::Ticks;
 use crate::error::{Code, Error, Result};
 use crate::os::file;
+use crate::reckoning::ExitClass;
 
-/// The format this manager writes and the newest it reads.
-pub const FORMAT: u32 = 1;
+/// The format this manager writes and the newest it reads. Format 2 added `last_exit`; a
+/// format-1 ledger reads as one with no exit recorded, and is written back as format 2.
+pub const FORMAT: u32 = 2;
+/// Every format this manager reads: its own, and format 1, which had no `last_exit`.
+const READS: [u32; 2] = [1, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +37,33 @@ pub struct Ledger {
     pub run: Option<RecordedRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<StopRecord>,
+    /// How the last run this install's manager knew of ended (`conan-lifecycle.md`,
+    /// amendment of 2026-10-25: how a run ended is not a state). Written in the same write
+    /// that forgets the run, so it survives a manager restart or upgrade.
+    /// Boxed so a fine ledger is no larger to pass around than a failed read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_exit: Option<Box<ExitRecord>>,
+}
+
+/// A classified exit, as recorded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExitRecord {
+    pub class: ExitClass,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    pub pid: u32,
+    /// The run's creation time, as FILETIME ticks.
+    pub created: u64,
+    /// Only for an exit the manager watched (it held the process handle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<u32>,
+    pub recoverable: bool,
+    /// When the manager classified it, as FILETIME ticks.
+    pub observed: u64,
+    /// A crash's record folder (`inquest`), when one was written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crash_record: Option<String>,
 }
 
 /// The server run Mosaic knows (§2.1): its identity, its stub's, and its log binding.
@@ -91,7 +122,7 @@ pub enum Read {
 
 impl Ledger {
     pub fn new(install: String) -> Ledger {
-        Ledger { format: FORMAT, install, run: None, stop: None }
+        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None }
     }
 }
 
@@ -107,11 +138,13 @@ pub fn read(dir: &Path, install: &str) -> Read {
     };
     match value.get("format").and_then(Value::as_u64) {
         Some(format) if format > u64::from(FORMAT) => return Read::Newer(format as u32),
-        Some(_) => {}
+        Some(format) if READS.iter().any(|&known| u64::from(known) == format) => {}
+        Some(format) => return Read::Unreadable(format!("{FILE} is format {format}, which no manager writes")),
         None => return Read::Unreadable(format!("{FILE} has no format number")),
     }
     match serde_json::from_value::<Ledger>(value) {
-        Ok(ledger) if ledger.install == install => Read::Fine(ledger),
+        // An older format is a subset of this one, so it's held (and written back) as this one.
+        Ok(ledger) if ledger.install == install => Read::Fine(Ledger { format: FORMAT, ..ledger }),
         Ok(ledger) => Read::Unreadable(format!("{FILE} belongs to {}, not {install}", ledger.install)),
         Err(error) => Read::Unreadable(format!("{FILE} doesn't match format {FORMAT}: {error}")),
     }
@@ -194,13 +227,39 @@ mod tests {
             "\u{0}garbage".to_string(),
             r#"{"install":"C:\\Conan"}"#.to_string(),
             r#"{"format":1,"install":"C:\\Conan","operation":{"op_id":"x"}}"#.to_string(),
+            r#"{"format":0,"install":"C:\\Conan"}"#.to_string(),
             r#"{"format":1,"install":"D:\\Other"}"#.to_string(),
         ] {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":2,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(2));
+        fs::write(quarters.path(FILE), r#"{"format":3,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(3));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_1_ledger_reads_as_one_with_no_exit_and_is_written_back_as_format_2() {
+        let (root, quarters) = quarters("format-1");
+        let run = serde_json::to_value(run()).expect("run");
+        fs::write(quarters.path(FILE), serde_json::json!({"format": 1, "install": INSTALL, "run": run}).to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-1 ledger reads") };
+        assert_eq!((ledger.format, ledger.last_exit.as_ref(), ledger.run.as_ref()), (FORMAT, None, Some(&self::run())));
+        let exit = ExitRecord {
+            class: ExitClass::Crashed,
+            reason: Some("exit_code_nonzero".into()),
+            pid: 7364,
+            created: 134_000_000_000_000_000,
+            exit_code: Some(1),
+            recoverable: false,
+            observed: 134_000_000_100_000_000,
+            crash_record: None,
+        };
+        let next = Ledger { run: None, last_exit: Some(Box::new(exit)), ..ledger };
+        write(quarters.dir(), &next).expect("write");
+        let written: Value = serde_json::from_slice(&fs::read(quarters.path(FILE)).expect("read")).expect("json");
+        assert_eq!(written["format"], 2);
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
         fs::remove_dir_all(root).expect("clean up");
     }
 

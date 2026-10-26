@@ -85,6 +85,12 @@ impl Stage {
         self.stub.wait().expect("the stub exits when its server does");
     }
 
+    /// Ends the server as a crash with Windows status `code` would.
+    pub fn crash_server(&mut self, code: u32) {
+        terminate_with(self.server_pid, code);
+        self.stub.wait().expect("the stub exits when its server does");
+    }
+
     /// Closes the server as Funcom's launcher does, with WM_CLOSE to its control window, and
     /// waits for the clean exit.
     pub fn close_server(&mut self) {
@@ -145,11 +151,16 @@ fn install_standin(at: &Path) {
 
 /// Test-only: ends a stand-in process. The manager itself never holds this right.
 pub fn terminate(pid: u32) {
+    terminate_with(pid, 1);
+}
+
+/// Ends a stand-in process with `code` as its exit code, as a crash with that status would.
+fn terminate_with(pid: u32, code: u32) {
     // SAFETY: plain calls; a PID that's already gone just fails to open.
     unsafe {
         let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
         if !handle.is_null() {
-            TerminateProcess(handle, 1);
+            TerminateProcess(handle, code);
             CloseHandle(handle);
         }
     }

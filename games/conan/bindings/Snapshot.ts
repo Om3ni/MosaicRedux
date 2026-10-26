@@ -43,7 +43,12 @@ unclean_world: boolean, ledger: LedgerFacts,
  */
 orphans: Array<OrphanFacts>, 
 /**
- * Records the manager couldn't keep (its memoir or journal): an incomplete history,
- * said out loud.
+ * Data folders the look for moved installs couldn't check. While any are listed,
+ * `orphans` may be incomplete, and an empty list doesn't mean there are none.
+ */
+orphan_problems: Array<string>, 
+/**
+ * Records the manager couldn't keep (its memoir or journal), or a ledger change it can't
+ * yet write: an incomplete history, said out loud.
  */
 record_failures: Array<string>, can: Can, };

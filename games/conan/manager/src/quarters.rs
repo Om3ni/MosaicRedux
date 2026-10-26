@@ -92,8 +92,9 @@ impl Quarters {
         read_install_record(&self.path(INSTALL_FILE))
     }
 
-    /// Sibling quarters whose install folder no longer exists. A sibling that can't be read
-    /// is skipped and named in the returned list of problems, never guessed at.
+    /// Sibling quarters whose install folder no longer exists. A sibling (or an entry) that
+    /// can't be read is skipped and named in the returned list of problems, never guessed at
+    /// and never dropped unsaid.
     pub fn orphans(&self) -> (Vec<Orphan>, Vec<String>) {
         let (mut orphans, mut problems) = (Vec::new(), Vec::new());
         let Some(root) = self.dir.parent() else {
@@ -106,19 +107,39 @@ impl Quarters {
                 return (orphans, problems);
             }
         };
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    problems.push(format!("can't read an entry of {}: {error}", root.display()));
+                    continue;
+                }
+            };
             let dir = entry.path();
             let id = entry.file_name().to_string_lossy().into_owned();
-            if dir == self.dir || id.contains(RETIRED_MARK) || !dir.is_dir() {
+            if dir == self.dir || id.contains(RETIRED_MARK) {
                 continue;
+            }
+            match fs::metadata(&dir) {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => continue,
+                Err(error) => {
+                    problems.push(format!("can't check {}: {error}", dir.display()));
+                    continue;
+                }
             }
             match read_install_record(&dir.join(INSTALL_FILE)) {
                 Ok(Some(record)) => match fs::metadata(&record.install) {
                     Err(error) if error.kind() == ErrorKind::NotFound => {
-                        let last_written = fs::metadata(dir.join("ledger.json"))
-                            .and_then(|meta| meta.modified())
-                            .ok()
-                            .map(|time| Ticks::from(time).to_string());
+                        let ledger = dir.join("ledger.json");
+                        let last_written = match fs::metadata(&ledger).and_then(|meta| meta.modified()) {
+                            Ok(time) => Some(Ticks::from(time).to_string()),
+                            Err(error) if error.kind() == ErrorKind::NotFound => None,
+                            Err(error) => {
+                                problems.push(format!("can't check {}: {error}", ledger.display()));
+                                None
+                            }
+                        };
                         orphans.push(Orphan { id, install: record.install, last_written });
                     }
                     Ok(_) => {}
@@ -160,12 +181,14 @@ fn read_install_record(path: &Path) -> Result<Option<InstallRecord>> {
     }
 }
 
-fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
+/// A data-folder record, encoded for humans as well as the manager.
+pub(crate) fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(value)
         .map_err(|error| Error::new(Code::DataFolder, format!("Can't encode a record: {error}")))
 }
 
-fn unusable(path: &Path, doing: &str, error: &std::io::Error) -> Error {
+/// A data-folder path that couldn't be used, as a typed error.
+pub(crate) fn unusable(path: &Path, doing: &str, error: &std::io::Error) -> Error {
     Error::new(Code::DataFolder, format!("Can't {doing} {}: {error}", path.display()))
         .with("path", path.display())
         .with_os_error(error)
@@ -222,6 +245,26 @@ mod tests {
         let retired = here.retire(&found).expect("retire");
         assert!(retired.exists() && !found.exists());
         assert!(here.orphans().0.is_empty(), "a retired folder is never offered again");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn an_entry_that_cannot_be_checked_is_a_problem_never_a_silent_skip() {
+        let root = scratch("unreadable");
+        let here = Quarters::at(&root, &Install::at_final_path(std::env::temp_dir())).expect("here");
+        // A junction to nowhere: listed by the folder, but its metadata can't be read.
+        let dangling = root.join("0123456789abcdef0123456789abcdef01234567");
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&dangling)
+            .arg(root.join("gone"))
+            .output()
+            .expect("mklink");
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let (orphans, problems) = here.orphans();
+        assert!(orphans.is_empty());
+        assert!(problems.iter().any(|problem| problem.contains(&dangling.display().to_string())), "{problems:?}");
+        fs::remove_dir(&dangling).expect("remove the junction");
         fs::remove_dir_all(root).expect("clean up");
     }
 }

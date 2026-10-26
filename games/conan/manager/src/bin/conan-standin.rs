@@ -77,6 +77,11 @@ impl Log {
         let mut log = Log { file };
         let stamp = Ticks::now().local()?.log_stamp();
         log.raw(&format!("\u{feff}Log file open, {stamp}"))?;
+        // Unreal's per-run crash id, as the real server writes it early in boot.
+        let banner = "Session CrashGUID >====================================================";
+        log.raw(&format!("LogInit: {banner}"))?;
+        log.raw(&format!("         Session CrashGUID >   {}", crash_guid()))?;
+        log.raw(&format!("         {banner}"))?;
         Ok(log)
     }
 
@@ -92,6 +97,11 @@ impl Log {
         self.file.write_all(b"\r\n")?;
         self.file.flush()
     }
+}
+
+/// `UECC-Windows-` and 32 hex digits, unique to this run.
+fn crash_guid() -> String {
+    format!("UECC-Windows-{:016X}{:016X}", u64::from(std::process::id()), Ticks::now().0)
 }
 
 /// `2026.10.25-20.09.11`, the server's backup-name form of a UTC time.

@@ -3,7 +3,8 @@ import type { ExitClass } from "./ExitClass";
 
 export type ExitFacts = { class: ExitClass, reason: string | null, pid: number, created: string, 
 /**
- * Only for an exit the manager watched; after a manager restart it's gone.
+ * Only for an exit the manager watched (it held the process handle). An exit that
+ * happened while no manager ran has none.
  */
 exit_code: number | null, 
 /**
@@ -13,4 +14,9 @@ recoverable: boolean,
 /**
  * When the manager classified it.
  */
-observed: string, };
+observed: string, 
+/**
+ * The folder of the crash's record (`crash.json` and the run's last log lines), when
+ * the exit was a crash and the record could be written.
+ */
+crash_record: string | null, };

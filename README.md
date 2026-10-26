@@ -5,8 +5,7 @@ come first. Each game has a headless manager and its own GUI; the Hub launches G
 and reads status. The [plan](MOSAIC-PLAN.md) and [engineering rules](CLAUDE.md) are
 the authority for work in this repository.
 
-So far the Conan manager reports the processes running from an install, and runs as
-that install's manager: reachable over its pipe, it works out the server's true state
+So far the Conan manager runs for an install: reachable over its pipe, it works out the server's true state
 from its own records and what's running, keeps it true, and adopts a server it finds
 running only when told. It cannot launch, stop or update a server yet.
 
@@ -23,17 +22,6 @@ npm install
 links the local npm workspaces and installs the pinned validation tools.
 
 ```powershell
-target\debug\mosaic-conan.exe status --install <Conan install folder>
-```
-
-`status` prints read-only facts about every process running from that install:
-identity (PID, path, creation time), parent, CPU and I/O, the server's control window,
-its ports, and whether a Mosaic manager holds the install. It exits 3 when a
-process named like the server can't be inspected or a fact about an identified
-process can't be read. Other uninspectable processes remain unlocated; exit 0
-is not proof that no process runs from the install.
-
-```powershell
 target\debug\mosaic-conan.exe serve --install <Conan install folder>
 ```
 
@@ -43,10 +31,31 @@ target\debug\mosaic-conan.exe serve --install <Conan install folder>
 `\\.\pipe\Mosaic-Conan-Manager-<install path>`, open to the current user on this machine
 only. Its first line on stdout says it's serving.
 
+In another prompt, use the CLI to ask the running manager for its current snapshot:
+
+```powershell
+target\debug\mosaic-conan.exe status --install <Conan install folder>
+```
+
+`status` prints the manager's snapshot as JSON, including state, reason, server PID and
+creation time, last exit, record problems and action permissions. If no manager is
+running, it reports `manager_not_running`; it does not inspect the server on its own.
+To manage a Foreign server, copy its exact `server.pid` and `server.created` values
+from `status`:
+
+```powershell
+target\debug\mosaic-conan.exe adopt --install <Conan install folder> --pid <server.pid> --created <server.created>
+```
+
+`adopt` asks the manager to record that server and prints the manager's reply as JSON.
+The manager refuses a changed identity. Neither command starts or stops a server.
+
 It keeps its records in `%LOCALAPPDATA%\Mosaic\conan\<install id>\`, never in the game's
-folders: `ledger.json` (the run it manages), `journal.jsonl` (every decision, with its
+folders: `ledger.json` (the run it manages, and how the last one ended), `journal.jsonl` (every decision, with its
 reason), `memoir.log` (its own diagnostics, also copied to stderr when it has a
-console) and `install.json` (which install the folder belongs to). The id is the SHA-1
+console), `install.json` (which install the folder belongs to) and
+`crashes\` (a record of each crash: its exit code, what it means, the facts behind the
+verdict and the run's last log lines; the newest 20 are kept). The id is the SHA-1
 of the install's path, so moving an install leaves its old folder behind; the manager
 then offers it for adoption.
 
@@ -54,9 +63,8 @@ From its start it reports the server's state: Unknown until it has looked, then
 Stopped, Foreign (a server it didn't start or can't verify), or Running / Starting /
 Stopping for the run it manages, with the last run's exit classified (stopped outside
 Mosaic, unverified, or crashed). It never touches a server. A Foreign server is managed
-only after an explicit `adopt`, which records it and nothing more. Until the CLI
-becomes a pipe client (slice 2.4), `adopt`, `discard_ledger` and `adopt_ledger` are
-methods on the pipe.
+only after an explicit `adopt`, which records it and nothing more. `discard_ledger`
+and `adopt_ledger` are methods on the pipe; they have no CLI subcommand yet.
 
 The workspace build script (`npm run build`) will build apps when they acquire
 build scripts in their own slices.

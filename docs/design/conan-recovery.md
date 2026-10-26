@@ -433,3 +433,41 @@ Each recommendation accepted as written unless the row says otherwise.
 Unchanged from the first draft: no timeout-based transitions, no kills, no hidden fallback,
 no Mosaic metadata in game files. Real-server proofs need your approval each time and a
 development world.
+
+## Amendment (user, 2026-10-25, slice 2.3 review)
+
+1. **Table 3 gains a row: the world is in use.** When the recorded run's exit is classified
+   while another server from the install is running, that server has the world open, so
+   whether the old run left `-wal`/`-shm` behind can't be known. A clean log alone is not the
+   full clean sequence:
+
+   | This run's log (§2.4) | World files | Class |
+   |---|---|---|
+   | `Log file closed` after the recorded offset | unknowable: another server from the install runs | **Stopped (unverified)**, reason `world_in_use` |
+
+   Observed in the stand-in proofs: a new boot after the old run's clean close holds the
+   world open (`games/conan/manager/tests/overwatch.rs`, the rotated-log proof).
+2. **Where two behaviours are built.**
+   - **D4's re-post** of `WM_CLOSE` is part of the stop, build-plan slice 3.1. Until then a
+     recorded stop whose window is still present is reported as Unknown, reason
+     `stop_delivery_unconfirmed`, and nothing is posted.
+   - **The integrity check behind `unclean_world`** (a copy of the world, `PRAGMA
+     integrity_check`) is part of the preflight, build-plan slice 4.1. Until then the
+     snapshot reports the leftover `-wal`/`-shm` and claims nothing about the world.
+3. **The ledger gains `last_exit`** (§1.2), from the lifecycle amendment of the same date
+   (how a run ended is not a state): `{class, reason, pid, created, exit_code, recoverable,
+   observed}`, written in the same atomic write that clears `run`, so the class survives a
+   manager restart or upgrade and never disagrees with the record. The ledger's `format`
+   becomes **2**; a format-1 ledger reads as one with no exit recorded and is written back as
+   format 2.
+4. **A first crash record lands in slice 2.3** (user decision, from the 2.3 review): §4.10's
+   `crashes\<run created, UTC>-<pid>\` with `crash.json` and `log-tail.log` (the run's last
+   200 lines after its recorded offset), written at a Crashed classification, watched or not,
+   before the ledger forgets the run; the newest 20 are kept, and each pruning is journaled.
+   `crash.json` holds the run's identity, the exit code with its Windows name where it has
+   one, the exit time and uptime when watched, the classification and the facts it was drawn
+   from, the last look's window and ports with the CPU and I/O totals read through the handle
+   at exit, and the server's `Session CrashGUID`. The snapshot's `last_exit.crash_record`
+   names the folder. **Still to come:** `vitals.jsonl` (needs the sampling history) and the
+   active operation and countdown (need the operations), with 4.3/10.4 as planned. A record
+   that can't be written is reported in `record_failures`; it never holds the exit back.
