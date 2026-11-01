@@ -292,7 +292,7 @@ fn number_after(line: &str, marker: &str) -> Option<u16> {
 }
 
 fn unreadable(path: &Path, error: &std::io::Error) -> Error {
-    Error::new(Code::OsCall, format!("Can't read {}: {error}", path.display())).with("path", path.display()).with_os_error(error)
+    Error::file(Code::OsCall, "read", path, error)
 }
 
 #[cfg(test)]
@@ -318,11 +318,17 @@ mod tests {
     }
 
     fn ticks_at_local(stamp: &str) -> Ticks {
-        // Find the UTC moment whose local wall clock reads `stamp`, by stepping from now.
+        // Find the UTC moment whose local wall clock reads `stamp`. The first step is a
+        // guess using today's offset; correcting at the target date handles a DST change
+        // between now and the fixture's 10/25/26 stamp.
         let target = LocalTime::parse_log_stamp(stamp).expect("stamp").seconds();
         let now = Ticks::now();
         let local_now = now.local().expect("local").seconds();
-        Ticks((now.0 as i64 + (target - local_now) * 10_000_000) as u64)
+        let guess = Ticks((now.0 as i64 + (target - local_now) * 10_000_000) as u64);
+        let local_guess = guess.local().expect("local at target date").seconds();
+        let corrected = Ticks((guess.0 as i64 + (target - local_guess) * 10_000_000) as u64);
+        assert_eq!(corrected.local().expect("corrected local time").seconds(), target);
+        corrected
     }
 
     #[test]

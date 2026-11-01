@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::calendar::Ticks;
 use crate::census;
-use crate::ledger::{ExitRecord, Origin};
+use crate::ledger::{ExitRecord, Origin, StopRecord};
 use crate::overwatch::Orders;
 use crate::reckoning::ExitClass;
 
@@ -35,6 +35,15 @@ pub struct Methods {
     /// Take over the records of this install's old data folder, left behind when the
     /// install was moved (D1).
     pub adopt_ledger: Method<AdoptLedgerParams, LedgerAdopted>,
+    /// Stop the managed server the vendor's way, `WM_CLOSE` to its control window
+    /// (lifecycle §4). Answers at once with the stop's `op_id`; its progress arrives as
+    /// `op_progress`, and its outcome as `op_done` (and in `last_exit` when a run ended). A
+    /// stop already under way is joined, not repeated.
+    pub stop: Method<NoParams, StopRequested>,
+    /// Terminate the managed server named by its PID and creation time: only when it's
+    /// Stalled, or has no control window to stop it through. Always ends unverified
+    /// (lifecycle amendment of 2026-10-26, item 4).
+    pub force_stop: Method<ForceStopParams, StopRequested>,
 }
 
 pub const METHODS: Methods = Methods {
@@ -42,6 +51,8 @@ pub const METHODS: Methods = Methods {
     adopt: Method::NEW,
     discard_ledger: Method::NEW,
     adopt_ledger: Method::NEW,
+    stop: Method::NEW,
+    force_stop: Method::NEW,
 };
 
 /// The codes this manager's methods and `can` flags add to the conduit's.
@@ -64,6 +75,23 @@ pub mod code {
     pub const ORPHAN_LEDGER_UNREADABLE: &str = "orphan_ledger_unreadable";
     /// The overwatch, which holds the state, isn't taking orders: a defect or a shutdown.
     pub const OVERWATCH_UNAVAILABLE: &str = "overwatch_unavailable";
+    /// No server runs from the install.
+    pub const NOT_RUNNING: &str = "not_running";
+    /// The server running isn't one this manager manages: Adopt it first.
+    pub const NOT_MANAGED: &str = "not_managed";
+    /// A stop is already under way (a repeated `stop` joins it instead).
+    pub const STOPPING: &str = "stopping";
+    /// The server has no control window to stop it through; force is the remaining decision.
+    pub const NO_CONTROL_WINDOW: &str = "no_control_window";
+    /// Force is only for a server that's Stalled or has no control window.
+    pub const NOT_STALLED: &str = "not_stalled";
+    /// The server named for the force isn't the one running now.
+    pub const FORCE_TARGET_CHANGED: &str = "force_target_changed";
+    /// A force intent exists, but the OS result was not durably confirmed.
+    pub const FORCE_OUTCOME_UNCONFIRMED: &str = "force_outcome_unconfirmed";
+    /// A recorded stop reached nothing: its automatic re-post failed, or was spent with the
+    /// control window still standing. The stop is withdrawn; asking again posts anew.
+    pub const STOP_NOT_DELIVERED: &str = "stop_not_delivered";
 }
 
 /// What the manager sends without being asked. TypeScript calls it `ManagerEvent` so it never
@@ -73,7 +101,51 @@ pub mod code {
 #[ts(export, export_to = "games/conan/bindings/", rename = "ManagerEvent")]
 pub enum Event {
     /// The whole status, after any change (`mosaic_core::conduit::client::SNAPSHOT_EVENT`).
-    Snapshot(Snapshot),
+    /// Boxed: it's several times the size of any other event.
+    Snapshot(Box<Snapshot>),
+    /// A long operation under way (`gui-plumbing.md` §2): sent at every look the overwatch
+    /// takes on its own clock while it lasts, to the clients connected then.
+    OpProgress(OpProgress),
+    /// A long operation has ended (`gui-plumbing.md` §2). Sent once, to the clients connected
+    /// then; a stop that ended a run leaves the same outcome in the snapshot's `last_exit`,
+    /// with its `op_id`.
+    OpDone(OpDone),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct OpProgress {
+    pub op_id: String,
+    pub kind: OpKind,
+    /// What moved at this tick; null until two samples exist or this tick's sample failed.
+    pub activity: Option<Activity>,
+    /// The control window has gone: the server took the stop.
+    pub acknowledged: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct OpDone {
+    pub op_id: String,
+    pub kind: OpKind,
+    pub outcome: StopOutcome,
+}
+
+/// `{"ok": …}` with how the run ended, or `{"err": …}` with why the stop reached nothing: the
+/// shape of a response's result (`mosaic_core::conduit::Outcome`).
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum StopOutcome {
+    Ok(ExitFacts),
+    Err(Error),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum OpKind {
+    Stop,
 }
 
 /// Every message this manager sends.
@@ -90,12 +162,18 @@ pub struct Snapshot {
     pub install: String,
     pub manager: ManagerInfo,
     pub state: State,
-    /// Why the state is Unknown; null otherwise.
+    /// Why the state is Unknown, or what a Stalled server was doing (`running`, `stopping`,
+    /// `starting`, or an Unknown reason); null otherwise.
     pub reason: Option<String>,
     /// When the state (or its reason) last changed, ISO 8601 UTC: for display only.
     pub since: String,
     /// The process the state is about: the managed run, or the Foreign process.
     pub server: Option<ServerFacts>,
+    /// The stop Mosaic asked for that's under way; null when none is.
+    pub stop: Option<StopFacts>,
+    /// What moved in the managed run's CPU time and I/O at the latest tick; null until
+    /// two samples exist or that tick's sample failed.
+    pub activity: Option<Activity>,
     /// How the last run this manager knew of ended.
     pub last_exit: Option<ExitFacts>,
     /// `game_0.db-wal` or `-shm` with no server running: the last exit was unclean
@@ -128,6 +206,9 @@ pub enum State {
     Running,
     /// A stop Mosaic asked for is under way.
     Stopping,
+    /// The managed run is alive and its CPU time and I/O stand still; `reason` says what it
+    /// was doing. Reported, never acted on: it makes force available.
+    Stalled,
     /// A server runs that this manager didn't start or can't verify. Never touched without a
     /// decision (Adopt).
     Foreign,
@@ -162,6 +243,36 @@ pub struct ServerFacts {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
+pub struct StopFacts {
+    pub op_id: String,
+    /// When it was asked for, ISO 8601 UTC.
+    pub requested_at: String,
+    /// The control window has gone: the server took the stop.
+    pub acknowledged: bool,
+    /// When Windows accepted a force request; null while its outcome is unconfirmed.
+    pub forced: Option<String>,
+}
+
+impl From<&StopRecord> for StopFacts {
+    fn from(record: &StopRecord) -> StopFacts {
+        StopFacts {
+            op_id: record.op_id.clone(),
+            requested_at: record.requested_at.clone(),
+            acknowledged: record.acknowledged,
+            forced: record.forced.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Activity {
+    pub cpu: bool,
+    pub io: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
 pub struct ExitFacts {
     pub class: ExitClass,
     pub reason: Option<String>,
@@ -174,6 +285,8 @@ pub struct ExitFacts {
     pub recoverable: bool,
     /// When the manager classified it.
     pub observed: String,
+    /// The stop the run ended under, when Mosaic had asked for one.
+    pub op_id: Option<String>,
     /// The folder of the crash's record (`crash.json` and the run's last log lines), when
     /// the exit was a crash and the record could be written.
     pub crash_record: Option<String>,
@@ -189,6 +302,7 @@ impl From<&ExitRecord> for ExitFacts {
             exit_code: record.exit_code,
             recoverable: record.recoverable,
             observed: Ticks(record.observed).to_string(),
+            op_id: record.op_id.clone(),
             crash_record: record.crash_record.clone(),
         }
     }
@@ -230,6 +344,8 @@ pub struct Can {
     pub adopt: Permission,
     pub discard_ledger: Permission,
     pub adopt_ledger: Permission,
+    pub stop: Permission,
+    pub force_stop: Permission,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -271,6 +387,25 @@ pub struct Adopted {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
+pub struct StopRequested {
+    /// The stop's id: its outcome arrives as `op_done` with this id, and stays in
+    /// `last_exit.op_id`.
+    pub op_id: String,
+    /// A stop was already under way and this request joined it; nothing was sent twice.
+    pub joined: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ForceStopParams {
+    /// The managed server's PID and creation time, as the snapshot showed them.
+    pub pid: u32,
+    pub created: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
 pub struct Discarded {
     /// Where the unreadable ledger was set aside; null when there was none.
     pub set_aside: Option<String>,
@@ -305,6 +440,8 @@ impl Snapshot {
             reason: Some(crate::reckoning::Unknown::Reconciling.code().into()),
             since: crate::calendar::Ticks::now().to_string(),
             server: None,
+            stop: None,
+            activity: None,
             last_exit: None,
             unclean_world: false,
             ledger: LedgerFacts { status: LedgerStatus::Fine, detail: None },
@@ -315,6 +452,8 @@ impl Snapshot {
                 adopt: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 discard_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 adopt_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                force_stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -340,6 +479,14 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "adopt_ledger" => {
             let params = METHODS.adopt_ledger.params(method, params)?;
             METHODS.adopt_ledger.result(method, orders.adopt_ledger(params).await?)
+        }
+        "stop" => {
+            let NoParams {} = METHODS.stop.params(method, params)?;
+            METHODS.stop.result(method, orders.stop().await?)
+        }
+        "force_stop" => {
+            let params = METHODS.force_stop.params(method, params)?;
+            METHODS.force_stop.result(method, orders.force_stop(params).await?)
         }
         _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This manager has no method {method:?}")).with("method", method)),
     }
@@ -380,7 +527,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_event_has_the_envelope_s_shape_and_the_client_s_name() {
-        let message: Message = ManagerMessage::Event(Event::Snapshot(snapshot()));
+        let message: Message = ManagerMessage::Event(Event::Snapshot(Box::new(snapshot())));
         let wire = serde_json::to_value(&message).expect("json");
         assert_eq!(wire["type"], json!("event"));
         assert_eq!(wire["event"], json!(SNAPSHOT_EVENT));
@@ -390,7 +537,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 4);
+        assert_eq!(names.len(), 6);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
@@ -410,7 +557,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_observer_cannot_command() {
-        for method in ["adopt", "discard_ledger", "adopt_ledger", "stop", "no_such_method"] {
+        for method in ["adopt", "discard_ledger", "adopt_ledger", "stop", "force_stop", "no_such_method"] {
             let error = ask(Role::Observer, method, Value::Null).await.expect_err("refused");
             assert_eq!(error.code, conduit_code::OBSERVER_CANNOT_COMMAND, "{method}");
         }
@@ -418,7 +565,10 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_methods_bad_params_and_an_absent_overwatch_are_typed_errors() {
-        assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
+        assert_eq!(ask(Role::Operator, "restart", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
+        assert_eq!(ask(Role::Operator, "stop", json!({"now": true})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
+        assert_eq!(ask(Role::Operator, "force_stop", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
+        assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unheard").code, code::OVERWATCH_UNAVAILABLE);
         assert_eq!(ask(Role::Operator, "snapshot", json!({"x": 1})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "adopt", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         let error = ask(Role::Operator, "adopt", json!({"pid": 7, "created": "x"})).await.expect_err("unheard");

@@ -1,6 +1,7 @@
 //! Processes, read only: the system-wide list, and a handle opened with the limited query
 //! right plus SYNCHRONIZE (to see an exit). No right asked for here can terminate a
-//! process, write to it, or read its memory.
+//! process, write to it, or read its memory; the one module that ends a process is
+//! `terminate`, which reads its target's identity through this type.
 
 use std::ffi::OsString;
 use std::mem::size_of;
@@ -120,6 +121,16 @@ pub fn open(pid: u32) -> Result<Opened> {
 }
 
 impl Process {
+    /// Wraps a handle `terminate` opened with the limited query right and SYNCHRONIZE (and
+    /// its own terminate right), so its identity is read the same way as everywhere else.
+    pub(super) fn from_handle(pid: u32, handle: OwnedHandle) -> Process {
+        Process { pid, handle, can_wait: true }
+    }
+
+    pub(super) fn handle(&self) -> &OwnedHandle {
+        &self.handle
+    }
+
     pub fn pid(&self) -> u32 {
         self.pid
     }

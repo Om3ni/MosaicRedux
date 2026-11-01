@@ -1,7 +1,7 @@
 //! The manager as a long-running process (`mosaic-conan serve`): claim the install, open its
 //! quarters, start the overwatch and the switchboard, and serve until Ctrl+C or the console
-//! closes. It never starts, stops or changes a server, and its exit leaves every server
-//! running (`CLAUDE.md` §3).
+//! closes. A server is stopped only when a client asks (the overwatch's Stop and Force), and
+//! the manager's own exit leaves every server running (`CLAUDE.md` §3).
 
 use std::ffi::OsStr;
 

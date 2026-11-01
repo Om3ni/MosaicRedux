@@ -62,3 +62,10 @@ approved smoke test passed:
 
 The scratch manager records and redirected manager logs remain under the test's
 temporary folder; the user's normal `%LOCALAPPDATA%\Mosaic` records were not used.
+
+## Updated 2026-10-26, later: that server's end
+
+The server this smoke test left running (Shipping PID 31360) later ended **uncleanly**, by
+something other than Mosaic: its `ConanSandbox.log` stops at a status report at 05:47:54 UTC
+with no `Log file closed`, and `game_0.db-wal`/`-shm` were left beside the world. The cause is
+not known. Found before the live stop test (`conan-live-stop-2026-10-26.md`).

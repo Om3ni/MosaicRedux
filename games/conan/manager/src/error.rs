@@ -68,6 +68,13 @@ impl Error {
             .with("os_error", os_error)
     }
 
+    /// A file operation that failed: what was being done, to which path, and the OS's reason.
+    pub fn file(code: Code, doing: &str, path: &std::path::Path, error: &std::io::Error) -> Self {
+        Error::new(code, format!("Can't {doing} {}: {error}", path.display()))
+            .with("path", path.display())
+            .with_os_error(error)
+    }
+
     pub fn with(mut self, key: &str, value: impl fmt::Display) -> Self {
         self.wire = self.wire.with(key, value);
         self

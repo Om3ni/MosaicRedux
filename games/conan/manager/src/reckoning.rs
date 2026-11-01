@@ -4,6 +4,7 @@
 //! without a server. The ledger is intent, never evidence: where it and the world disagree,
 //! the world wins and the disagreement is the result.
 
+use crate::assay::Assay;
 use crate::census::Role;
 use crate::ledger::{Origin, Read as LedgerRead, RecordedRun, StopRecord};
 use crate::run_log::Said;
@@ -34,9 +35,16 @@ pub struct World {
     /// What the recorded run's log said after its binding; None when it has no binding or
     /// the bound file can't be found.
     pub said: Option<Said>,
-    /// `game_0.db-wal` or `-shm` exists. It marks an unclean exit only while no server runs:
-    /// a running server holds them open (`docs/evidence/conan-run-identity.md` finding 7).
-    pub wal: bool,
+    /// `game_0.db-wal` or `-shm` exists. None while the world may be open
+    /// (`Census::world_occupied`): a running server holds them open
+    /// (`docs/evidence/conan-run-identity.md` finding 7), so they say nothing about a run
+    /// that has ended.
+    pub wal: Option<bool>,
+    /// The recorded run's counters have stood still for `pulse::FLAT_LOOKS` looks.
+    pub stalled: bool,
+    /// This manager process posted the recorded stop, even if its confirmation couldn't
+    /// yet be written to the ledger.
+    pub stop_posted_here: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,6 +57,32 @@ pub enum Verdict {
     Starting,
     Running,
     Stopping,
+    /// The recorded run is alive and its counters stand still; what it was doing is inside
+    /// (`conan-lifecycle.md`, amendment of 2026-10-26, item 3). Reported, never acted on.
+    Stalled(Box<Verdict>),
+}
+
+impl Verdict {
+    /// What a run was doing, as a Stalled state's reason gives it.
+    pub fn activity(&self) -> &'static str {
+        match self {
+            Verdict::Unknown(why) => why.code(),
+            Verdict::Stopped => "stopped",
+            Verdict::Foreign(_) => "foreign",
+            Verdict::Starting => "starting",
+            Verdict::Running => "running",
+            Verdict::Stopping => "stopping",
+            Verdict::Stalled(was) => was.activity(),
+        }
+    }
+
+    /// The verdict a Stalled one stands for, or this one.
+    pub fn beneath(&self) -> &Verdict {
+        match self {
+            Verdict::Stalled(was) => was.beneath(),
+            other => other,
+        }
+    }
 }
 
 /// Why the state can't be said. Each is a reason code the snapshot carries.
@@ -69,15 +103,16 @@ pub enum Unknown {
     AliveNotReady,
     /// An adopted run whose log can't be found, so readiness can't be read.
     LogMissing,
-    /// D4: a stop is recorded but its window is still there. Re-posting belongs to the stop
-    /// (slice 3.1); until then the state is not claimed.
-    StopDeliveryUnconfirmed,
     /// A fact the state rests on (the process list, a window, a port, the run's log)
     /// couldn't be read.
     FactsUnreadable,
     /// The world changed what the ledger must say, and the ledger can't be written. The
     /// manager doesn't claim a state its own record doesn't hold (§1.3, record after proof).
     LedgerUnwritable,
+    /// A stop intent remains, but this manager cannot prove `WM_CLOSE` was posted.
+    StopDeliveryUnconfirmed,
+    /// A force intent remains, but this manager cannot prove Windows accepted it.
+    ForceOutcomeUnconfirmed,
 }
 
 impl Unknown {
@@ -92,9 +127,10 @@ impl Unknown {
             Unknown::AliveNoControlWindow => "alive_no_control_window",
             Unknown::AliveNotReady => "alive_not_ready",
             Unknown::LogMissing => "log_missing",
-            Unknown::StopDeliveryUnconfirmed => "stop_delivery_unconfirmed",
             Unknown::FactsUnreadable => "facts_unreadable",
             Unknown::LedgerUnwritable => "ledger_unwritable",
+            Unknown::StopDeliveryUnconfirmed => "stop_delivery_unconfirmed",
+            Unknown::ForceOutcomeUnconfirmed => "force_outcome_unconfirmed",
         }
     }
 }
@@ -106,12 +142,15 @@ impl Unknown {
 pub enum ExitClass {
     /// The full clean sequence, and Mosaic didn't ask: someone closed it on purpose.
     StoppedOutsideMosaic,
-    /// Mosaic's own recorded stop completed cleanly. Verified only once `integrity_check` on
-    /// a copy passes, which the stop (slice 3.1) runs; until then, unverified.
+    /// Mosaic's own recorded stop completed with the whole clean sequence, `integrity_check`
+    /// on a copy included: the stop is verified. `classify_exit` proposes it and `verify`
+    /// keeps it only when the assay passes.
     StoppedByMosaic,
-    /// It stopped, but a fact contradicts or is missing (`reason` says which).
+    /// It stopped, but a fact contradicts or is missing (`reason` says which). A stop Mosaic
+    /// requested that died on the way out is here too, never Crashed (lifecycle amendment of
+    /// 2026-10-26, item 1).
     StoppedUnverified,
-    /// It exited without the clean sequence.
+    /// It exited without the clean sequence, and nobody asked it to stop.
     Crashed,
 }
 
@@ -121,15 +160,29 @@ pub struct Exit {
     pub reason: Option<&'static str>,
     /// Watched exits only (§2.6): after a manager restart the code is gone.
     pub exit_code: Option<u32>,
-    /// Crash recovery may apply: only to a run Mosaic spawned (table 3).
+    /// Crash recovery may apply: only to a Crashed run Mosaic spawned (table 3; lifecycle
+    /// amendment of 2026-10-26, item 2).
     pub recoverable: bool,
     /// The facts the class was drawn from, for the record (`conan-recovery.md` §4.10).
     pub stop_requested: bool,
+    pub forced: bool,
     /// `Log file closed` after the binding; None when the run's log wasn't found.
     pub log_closed: Option<bool>,
-    /// `-wal`/`-shm` beside the world; None when another server holds it open.
+    /// `-wal`/`-shm` beside the world; None when the world may be open.
     pub world_files_left: Option<bool>,
 }
+
+impl Exit {
+    /// The run died rather than finished: a crash, or a requested stop it didn't live
+    /// through. Mosaic writes a crash record for these (`conan-recovery.md` §4.10 and its
+    /// amendment of 2026-10-26, item 1). A force isn't one: the user ended it.
+    pub fn died(&self) -> bool {
+        self.class == ExitClass::Crashed || matches!(self.reason, Some(EXIT_UNCLEAN | EXIT_CODE_NONZERO))
+    }
+}
+
+const EXIT_UNCLEAN: &str = "exit_unclean";
+const EXIT_CODE_NONZERO: &str = "exit_code_nonzero";
 
 /// What the reckoning asks of the ledger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -139,6 +192,9 @@ pub enum Change {
     ClearRun,
     /// A recorded stop's window has gone: the stop was delivered.
     AcknowledgeStop,
+    /// A stop was prepared but its post was never confirmed; with the window still there,
+    /// withdraw it. Recovery never posts a stop by itself (2026-10-29 amendment).
+    WithdrawStop,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,18 +225,18 @@ pub fn reckon(ledger: &LedgerRead, world: &World) -> Reckoning {
     };
     let matched = world.sightings.iter().find(|seen| matches(run, seen));
     if let Some(seen) = matched {
-        return living(run, ledger.stop.as_ref(), seen, world.said);
+        let mut reckoning = living(run, ledger.stop.as_ref(), seen, world);
+        if world.stalled {
+            reckoning.verdict = Verdict::Stalled(Box::new(reckoning.verdict));
+        }
+        return reckoning;
     }
     if world.blind.contains(&run.pid) {
         return Reckoning::just(Verdict::Unknown(Unknown::ProcessInaccessible));
     }
     // The recorded run exited while nobody watched: classify it from its log and files,
-    // then reckon the world without it (a different server is Foreign, never adopted). While
-    // another server runs it has the world open, so whether this run left a -wal can't be
-    // known.
-    let another_runs = world.sightings.iter().any(|seen| seen.role == Role::Server);
-    let wal = (!another_runs).then_some(world.wal);
-    let exit = classify_exit(run, ledger.stop.is_some(), world.said, wal, None);
+    // then reckon the world without it (a different server is Foreign, never adopted).
+    let exit = classify_exit(run, ledger.stop.as_ref(), world.said, world.wal, None);
     Reckoning { verdict: unrecorded(world), exit: Some(exit), change: Change::ClearRun }
 }
 
@@ -210,16 +266,25 @@ fn unrecorded(world: &World) -> Verdict {
 }
 
 /// Table 2: a matched, living run. Identity is not readiness.
-fn living(run: &RecordedRun, stop: Option<&StopRecord>, seen: &Sighting, said: Option<Said>) -> Reckoning {
+fn living(run: &RecordedRun, stop: Option<&StopRecord>, seen: &Sighting, world: &World) -> Reckoning {
     match (stop, seen.control_window) {
-        (Some(_), true) => Reckoning::just(Verdict::Unknown(Unknown::StopDeliveryUnconfirmed)),
-        (Some(stop), false) => Reckoning {
+        // An unconfirmed force may have been refused or accepted before the manager died.
+        // Do not withdraw its evidence, repeat the call, or claim the run is stopping.
+        (Some(stop), _) if stop.force_pending => Reckoning::just(Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed)),
+        // A confirmed post remains under way across manager restarts. A prepared request
+        // without confirmation is never posted by recovery; if the window still stands it
+        // is withdrawn, and if the window went away its delivery remains unknown.
+        (Some(stop), true) if world.stop_posted_here || stop.posted => Reckoning::just(Verdict::Stopping),
+        (Some(_), true) => Reckoning { change: Change::WithdrawStop, ..living(run, None, seen, world) },
+        (Some(stop), false) if world.stop_posted_here || stop.posted => Reckoning {
             verdict: Verdict::Stopping,
             exit: None,
             change: if stop.acknowledged { Change::None } else { Change::AcknowledgeStop },
         },
+        (Some(_), false) => Reckoning::just(Verdict::Unknown(Unknown::StopDeliveryUnconfirmed)),
         (None, false) => Reckoning::just(Verdict::Unknown(Unknown::AliveNoControlWindow)),
         (None, true) => {
+            let said = world.said;
             let ready = said.is_some_and(|said| owns(seen, said.game_port) && owns(seen, said.query_port));
             Reckoning::just(match (ready, run.origin, said) {
                 (true, ..) => Verdict::Running,
@@ -236,31 +301,61 @@ fn owns(seen: &Sighting, port: Option<u16>) -> bool {
 }
 
 /// Table 3 (an exit nobody watched: `exit_code` None), or automation §4.1 with its D11
-/// amendment (a watched exit): a non-zero exit code is a crash, whatever the log and the
-/// world say. `wal` is None when it can't be known (another server has the world open). A
-/// clean log alone is then not the full clean sequence, and the stop stays unverified.
-pub fn classify_exit(run: &RecordedRun, stop_requested: bool, said: Option<Said>, wal: Option<bool>, exit_code: Option<u32>) -> Exit {
+/// amendment (a watched exit), with the recorded stop deciding first (`conan-recovery.md`,
+/// amendment of 2026-10-26, item 1):
+/// - a confirmed force ends unverified, `forced`; pending force is unconfirmed
+/// - a recorded stop is never Crashed: non-zero code or no `Log file closed` is unverified
+/// - with no stop, a non-zero exit code is a crash, whatever the log and the world say.
+///
+/// `wal` is None when it can't be known (the world may be open, `Census::world_occupied`). A
+/// clean log alone is then not the full clean sequence, and the stop stays unverified. A
+/// clean stop comes back `StoppedByMosaic` only as a proposal: `verify` keeps it when the
+/// assay passes.
+pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<Said>, wal: Option<bool>, exit_code: Option<u32>) -> Exit {
+    let forced = stop.is_some_and(|stop| stop.forced.is_some());
     let exit = |class, reason| Exit {
         class,
         reason,
         exit_code,
-        recoverable: run.origin == Origin::Spawned,
-        stop_requested,
+        recoverable: class == ExitClass::Crashed && run.origin == Origin::Spawned,
+        stop_requested: stop.is_some(),
+        forced,
         log_closed: said.map(|said| said.closed),
         world_files_left: wal,
     };
+    let died = if stop.is_some() { ExitClass::StoppedUnverified } else { ExitClass::Crashed };
+    if forced {
+        return exit(ExitClass::StoppedUnverified, Some("forced"));
+    }
+    if stop.is_some_and(|stop| stop.force_pending) {
+        return exit(ExitClass::StoppedUnverified, Some("force_outcome_unconfirmed"));
+    }
+    if stop.is_some_and(|stop| !stop.posted) {
+        return exit(ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed"));
+    }
     if exit_code.is_some_and(|code| code != 0) {
-        return exit(ExitClass::Crashed, Some("exit_code_nonzero"));
+        return exit(died, Some(EXIT_CODE_NONZERO));
     }
     let Some(said) = said else {
         return exit(ExitClass::StoppedUnverified, Some("log_missing"));
     };
     match (said.closed, wal) {
-        (false, _) => exit(ExitClass::Crashed, None),
+        (false, _) if stop.is_some() => exit(died, Some(EXIT_UNCLEAN)),
+        (false, _) => exit(died, None),
         (true, None) => exit(ExitClass::StoppedUnverified, Some("world_in_use")),
         (true, Some(true)) => exit(ExitClass::StoppedUnverified, Some("wal_left_behind")),
-        (true, Some(false)) if stop_requested => exit(ExitClass::StoppedByMosaic, Some("integrity_not_checked")),
+        (true, Some(false)) if stop.is_some() => exit(ExitClass::StoppedByMosaic, None),
         (true, Some(false)) => exit(ExitClass::StoppedOutsideMosaic, None),
+    }
+}
+
+/// The last check of a clean stop: `integrity_check` on a copy of the world (lifecycle
+/// §4.5). A `StoppedByMosaic` proposal stands only on a sound assay; anything else leaves the
+/// stop unverified with the assay's reason. Other classes pass through untouched.
+pub fn verify(exit: Exit, assay: &Assay) -> Exit {
+    match (exit.class, assay.refusal()) {
+        (ExitClass::StoppedByMosaic, Some(reason)) => Exit { class: ExitClass::StoppedUnverified, reason: Some(reason), ..exit },
+        _ => exit,
     }
 }
 
@@ -307,14 +402,19 @@ mod tests {
     }
 
     fn stop(acknowledged: bool) -> StopRecord {
-        StopRecord { op_id: "op-1".into(), requested_at: "2026-10-25T00:00:00Z".into(), acknowledged }
+        StopRecord { acknowledged, posted: true, ..StopRecord::new("op-1".into(), "2026-10-25T00:00:00Z".into()) }
+    }
+
+    fn forced() -> StopRecord {
+        StopRecord { forced: Some("2026-10-25T00:01:00Z".into()), ..stop(false) }
     }
 
     const READY: Said = Said { game_port: Some(7777), query_port: Some(27015), closed: false };
     const CLOSED: Said = Said { game_port: Some(7777), query_port: Some(27015), closed: true };
 
     fn world(sightings: Vec<Sighting>, said: Option<Said>) -> World {
-        World { sightings, said, ..World::default() }
+        // No -wal/-shm beside the world, as a look with no server running finds it.
+        World { sightings, said, wal: Some(false), ..World::default() }
     }
 
     #[test]
@@ -374,36 +474,148 @@ mod tests {
         assert_eq!((stopping.verdict, stopping.change), (Verdict::Stopping, Change::AcknowledgeStop));
         let acknowledged = reckon(&ledger(Some(recorded(7, Origin::Adopted)), Some(stop(true))), &world(vec![windowless], Some(READY)));
         assert_eq!((acknowledged.verdict, acknowledged.change), (Verdict::Stopping, Change::None));
-        let undelivered = reckon(&ledger(Some(recorded(7, Origin::Adopted)), Some(stop(false))), &world(vec![server(7)], Some(READY)));
-        assert_eq!(undelivered.verdict, Verdict::Unknown(Unknown::StopDeliveryUnconfirmed));
     }
 
     #[test]
-    fn table_3_and_watched_exits() {
+    fn a_prepared_stop_is_withdrawn_while_a_confirmed_post_remains_under_way() {
+        let run = Some(recorded(7, Origin::Adopted));
+        let present = world(vec![server(7)], Some(READY));
+        let prepared = StopRecord::new("op-1".into(), "2026-10-25T00:00:00Z".into());
+        let lost = reckon(&ledger(run.clone(), Some(prepared.clone())), &present);
+        assert_eq!((lost.verdict, lost.change), (Verdict::Running, Change::WithdrawStop));
+        let still = World { stalled: true, ..present.clone() };
+        let hung = reckon(&ledger(run.clone(), Some(prepared.clone())), &still);
+        assert_eq!((hung.verdict, hung.change), (Verdict::Stalled(Box::new(Verdict::Running)), Change::WithdrawStop));
+        // A successful post is durable, so another manager still watches it.
+        let under_way = reckon(&ledger(run.clone(), Some(stop(false))), &present);
+        assert_eq!((under_way.verdict, under_way.change), (Verdict::Stopping, Change::None));
+        // This manager also knows a post succeeded while its confirmation write is retried.
+        let ours = World { stop_posted_here: true, ..present };
+        let posted = reckon(&ledger(run.clone(), Some(prepared.clone())), &ours);
+        assert_eq!((posted.verdict, posted.change), (Verdict::Stopping, Change::None));
+
+        let mut windowless = server(7);
+        windowless.control_window = false;
+        let uncertain = reckon(&ledger(run.clone(), Some(prepared.clone())), &world(vec![windowless], Some(READY)));
+        assert_eq!(uncertain.verdict, Verdict::Unknown(Unknown::StopDeliveryUnconfirmed));
+        let exited = classify_exit(run.as_ref().expect("run"), Some(&prepared), Some(CLOSED), Some(false), None);
+        assert_eq!((exited.class, exited.reason), (ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed")));
+    }
+
+    #[test]
+    fn pending_force_is_never_repeated_withdrawn_or_attributed_as_confirmed() {
+        let run = recorded(7, Origin::Spawned);
+        let pending = StopRecord {
+            force_pending: true,
+            ..StopRecord::new("force-1".into(), "2026-10-25T00:00:00Z".into())
+        };
+        for control_window in [true, false] {
+            let mut seen = server(7);
+            seen.control_window = control_window;
+            let living = reckon(&ledger(Some(run.clone()), Some(pending.clone())), &world(vec![seen], Some(READY)));
+            assert_eq!(living.verdict, Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed));
+            assert_eq!(living.change, Change::None);
+        }
+        let exit = classify_exit(&run, Some(&pending), Some(CLOSED), Some(false), Some(1));
+        assert_eq!((exit.class, exit.reason, exit.forced, exit.recoverable),
+            (ExitClass::StoppedUnverified, Some("force_outcome_unconfirmed"), false, false));
+    }
+
+    #[test]
+    fn stalled_reports_what_the_run_was_doing_and_asks_nothing_more() {
+        let run = Some(recorded(7, Origin::Adopted));
+        let still = World { stalled: true, ..world(vec![server(7)], Some(READY)) };
+        let running = reckon(&ledger(run.clone(), None), &still);
+        assert_eq!(running.verdict, Verdict::Stalled(Box::new(Verdict::Running)));
+        assert_eq!((running.verdict.activity(), running.verdict.beneath()), ("running", &Verdict::Running));
+        let mut windowless = server(7);
+        windowless.control_window = false;
+        let stopping = reckon(&ledger(run.clone(), Some(stop(false))), &World { sightings: vec![windowless.clone()], ..still.clone() });
+        assert_eq!(stopping.verdict, Verdict::Stalled(Box::new(Verdict::Stopping)));
+        assert_eq!(stopping.change, Change::AcknowledgeStop, "the window's going is still recorded");
+        let hung = reckon(&ledger(run, None), &World { sightings: vec![windowless], ..still });
+        assert_eq!(hung.verdict.activity(), "alive_no_control_window");
+        // A run that has exited isn't Stalled, whatever the last readings said.
+        let gone = reckon(&ledger(Some(recorded(7, Origin::Adopted)), None), &World { stalled: true, ..world(vec![], Some(CLOSED)) });
+        assert_eq!(gone.verdict, Verdict::Stopped);
+    }
+
+    #[test]
+    fn table_3_and_watched_exits_without_a_recorded_stop() {
         let adopted = recorded(7, Origin::Adopted);
-        let spawned = recorded(7, Origin::Spawned);
-        let class = |run: &RecordedRun, stop, said, wal, code| {
-            let exit = classify_exit(run, stop, said, wal, code);
+        let class = |said, wal, code| {
+            let exit = classify_exit(&adopted, None, said, wal, code);
             (exit.class, exit.reason)
         };
         let (clean, dirty) = (Some(false), Some(true));
-        assert_eq!(class(&adopted, false, Some(CLOSED), clean, None), (ExitClass::StoppedOutsideMosaic, None));
-        assert_eq!(class(&adopted, false, Some(CLOSED), dirty, None), (ExitClass::StoppedUnverified, Some("wal_left_behind")));
-        assert_eq!(class(&adopted, false, Some(CLOSED), None, None), (ExitClass::StoppedUnverified, Some("world_in_use")));
-        assert_eq!(class(&adopted, false, Some(READY), clean, None), (ExitClass::Crashed, None));
-        assert_eq!(class(&adopted, false, None, clean, None), (ExitClass::StoppedUnverified, Some("log_missing")));
-        assert_eq!(class(&adopted, true, Some(CLOSED), clean, None), (ExitClass::StoppedByMosaic, Some("integrity_not_checked")));
+        assert_eq!(class(Some(CLOSED), clean, None), (ExitClass::StoppedOutsideMosaic, None));
+        assert_eq!(class(Some(CLOSED), dirty, None), (ExitClass::StoppedUnverified, Some("wal_left_behind")));
+        assert_eq!(class(Some(CLOSED), None, None), (ExitClass::StoppedUnverified, Some("world_in_use")));
+        assert_eq!(class(Some(READY), clean, None), (ExitClass::Crashed, None));
+        assert_eq!(class(None, clean, None), (ExitClass::StoppedUnverified, Some("log_missing")));
         // Watched: a non-zero code is a crash even after a clean log, a dirty world or no log.
         let crashed = (ExitClass::Crashed, Some("exit_code_nonzero"));
-        assert_eq!(class(&adopted, false, Some(CLOSED), clean, Some(1)), crashed);
-        assert_eq!(class(&adopted, true, Some(CLOSED), clean, Some(0xC000_0005)), crashed);
-        assert_eq!(class(&adopted, false, Some(CLOSED), dirty, Some(1)), crashed);
-        assert_eq!(class(&adopted, false, None, clean, Some(1)), crashed);
-        assert_eq!(class(&adopted, false, Some(CLOSED), clean, Some(0)), (ExitClass::StoppedOutsideMosaic, None));
-        assert_eq!(class(&adopted, false, Some(READY), clean, Some(0)), (ExitClass::Crashed, None), "code 0, but no close");
-        // Only a run Mosaic spawned may be recovered after a crash.
-        assert!(!classify_exit(&adopted, false, Some(READY), clean, None).recoverable);
-        assert!(classify_exit(&spawned, false, Some(READY), clean, None).recoverable);
+        assert_eq!(class(Some(CLOSED), clean, Some(1)), crashed);
+        assert_eq!(class(Some(CLOSED), dirty, Some(1)), crashed);
+        assert_eq!(class(None, clean, Some(1)), crashed);
+        assert_eq!(class(Some(CLOSED), clean, Some(0)), (ExitClass::StoppedOutsideMosaic, None));
+        assert_eq!(class(Some(READY), clean, Some(0)), (ExitClass::Crashed, None), "code 0, but no close");
+    }
+
+    #[test]
+    fn a_recorded_stop_is_never_crashed_and_a_force_is_always_unverified() {
+        let adopted = recorded(7, Origin::Adopted);
+        let class = |stop: &StopRecord, said, wal, code| {
+            let exit = classify_exit(&adopted, Some(stop), said, wal, code);
+            (exit.class, exit.reason, exit.died())
+        };
+        let (clean, dirty) = (Some(false), Some(true));
+        let asked = stop(true);
+        // The clean sequence: proposed verified, pending the assay.
+        assert_eq!(class(&asked, Some(CLOSED), clean, None), (ExitClass::StoppedByMosaic, None, false));
+        assert_eq!(class(&asked, Some(CLOSED), clean, Some(0)), (ExitClass::StoppedByMosaic, None, false));
+        // It died on the way out: unverified, and a crash record is due.
+        let unverified = ExitClass::StoppedUnverified;
+        assert_eq!(class(&asked, Some(READY), clean, None), (unverified, Some("exit_unclean"), true));
+        assert_eq!(class(&asked, Some(CLOSED), clean, Some(0xC000_0005)), (unverified, Some("exit_code_nonzero"), true));
+        assert_eq!(class(&asked, None, clean, Some(1)), (unverified, Some("exit_code_nonzero"), true));
+        // The rest of table 3 is as without a stop.
+        assert_eq!(class(&asked, Some(CLOSED), dirty, None), (unverified, Some("wal_left_behind"), false));
+        assert_eq!(class(&asked, Some(CLOSED), None, None), (unverified, Some("world_in_use"), false));
+        assert_eq!(class(&asked, None, clean, None), (unverified, Some("log_missing"), false));
+        // A force ends unverified whatever the log, the world or the code say, and no crash
+        // record is due: the user ended it.
+        for (said, wal, code) in [(Some(CLOSED), clean, Some(0)), (Some(READY), dirty, Some(1)), (None, None, None)] {
+            assert_eq!(class(&forced(), said, wal, code), (unverified, Some("forced"), false));
+        }
+    }
+
+    #[test]
+    fn only_a_crashed_run_mosaic_spawned_may_be_recovered() {
+        let (adopted, spawned) = (recorded(7, Origin::Adopted), recorded(7, Origin::Spawned));
+        let clean = Some(false);
+        assert!(!classify_exit(&adopted, None, Some(READY), clean, None).recoverable);
+        assert!(classify_exit(&spawned, None, Some(READY), clean, None).recoverable);
+        assert!(!classify_exit(&spawned, None, Some(CLOSED), clean, None).recoverable, "a clean stop outside Mosaic");
+        assert!(!classify_exit(&spawned, Some(&stop(true)), Some(READY), clean, None).recoverable, "died during a stop");
+        assert!(!classify_exit(&spawned, Some(&forced()), Some(READY), clean, None).recoverable);
+    }
+
+    #[test]
+    fn verify_keeps_a_clean_stop_only_on_a_sound_assay() {
+        let proposed = classify_exit(&recorded(7, Origin::Adopted), Some(&stop(true)), Some(CLOSED), Some(false), Some(0));
+        assert_eq!(verify(proposed, &Assay::Sound), proposed);
+        for (assay, reason) in [
+            (Assay::Failed(vec!["*** in database main ***".into()]), "integrity_failed"),
+            (Assay::Unreadable("disk".into()), "integrity_unreadable"),
+            (Assay::WorldInUse, "world_in_use"),
+        ] {
+            let verified = verify(proposed, &assay);
+            assert_eq!((verified.class, verified.reason), (ExitClass::StoppedUnverified, Some(reason)));
+        }
+        // Nothing else is touched by the assay.
+        let outside = classify_exit(&recorded(7, Origin::Adopted), None, Some(CLOSED), Some(false), None);
+        assert_eq!(verify(outside, &Assay::WorldInUse), outside);
     }
 
     #[test]
@@ -411,7 +623,7 @@ mod tests {
         let adopted = ledger(Some(recorded(7, Origin::Adopted)), None);
         let mut newer = server(9);
         newer.created += 50;
-        let busy = World { sightings: vec![newer.clone()], said: Some(CLOSED), wal: true, ..World::default() };
+        let busy = World { sightings: vec![newer.clone()], said: Some(CLOSED), wal: None, ..World::default() };
         let reckoned = reckon(&adopted, &busy);
         assert_eq!(reckoned.verdict, Verdict::Foreign(newer));
         let exit = reckoned.exit.map(|exit| (exit.class, exit.reason));

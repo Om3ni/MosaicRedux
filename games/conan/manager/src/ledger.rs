@@ -1,10 +1,10 @@
 //! The ledger: the manager's one durable record for an install (`conan-recovery.md` §1).
 //! What Mosaic set out to do and how far it had proven itself; never evidence of what
 //! happened, which only the world shows. One small `ledger.json`, rewritten whole and
-//! atomically (`os::file::replace`). An unreadable ledger is never treated as an empty one
+//! by whole-file replacement (`os::file::replace`). An unreadable ledger is never treated as an empty one
 //! (`CLAUDE.md` §4).
 //!
-//! Slice 2.3 keeps `run` and `last_exit`, and reads `stop`. The other fields of §1.2
+//! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`. The other fields of §1.2
 //! (`operation`, `countdown`, …) arrive with the slices that write them; a field this manager
 //! doesn't know makes the ledger unreadable, never silently dropped.
 
@@ -20,11 +20,13 @@ use crate::error::{Code, Error, Result};
 use crate::os::file;
 use crate::reckoning::ExitClass;
 
-/// The format this manager writes and the newest it reads. Format 2 added `last_exit`; a
-/// format-1 ledger reads as one with no exit recorded, and is written back as format 2.
-pub const FORMAT: u32 = 2;
-/// Every format this manager reads: its own, and format 1, which had no `last_exit`.
-const READS: [u32; 2] = [1, FORMAT];
+/// The format this manager writes and the newest it reads. Format 2 added `last_exit`;
+/// format 3 added `stop.reposted`, `stop.forced` and `last_exit.op_id` (`conan-recovery.md`,
+/// amendment of 2026-10-26, item 5). Format 4 records confirmed WM_CLOSE delivery.
+/// Format 5 separates force intent from confirmed termination.
+pub const FORMAT: u32 = 5;
+/// Every format this manager reads: its own, and the four before it.
+const READS: [u32; 5] = [1, 2, 3, 4, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +63,9 @@ pub struct ExitRecord {
     pub recoverable: bool,
     /// When the manager classified it, as FILETIME ticks.
     pub observed: u64,
+    /// The stop the run ended under, when Mosaic had asked for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub op_id: Option<String>,
     /// A crash's record folder (`inquest`), when one was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crash_record: Option<String>,
@@ -99,13 +104,35 @@ pub enum Origin {
     Adopted,
 }
 
-/// A stop Mosaic requested for `run` (§1.2). Written by the stop (slice 3.1); read here.
+/// A stop Mosaic requested for `run` (§1.2), written before `WM_CLOSE` is posted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StopRecord {
     pub op_id: String,
     pub requested_at: String,
+    /// The control window was seen gone: the stop was delivered.
     pub acknowledged: bool,
+    /// Legacy format-3 evidence of a re-post. Read so an old ledger is never discarded;
+    /// recovery no longer posts on its own (2026-10-29 amendment).
+    #[serde(default)]
+    pub reposted: bool,
+    /// `WM_CLOSE` returned Posted. False for a prepared request or an older ledger whose
+    /// delivery cannot be proven; recovery never infers success from its mere presence.
+    #[serde(default)]
+    pub posted: bool,
+    /// Durable intent, written before calling TerminateProcess. This does not prove that
+    /// Windows accepted the request and is never replayed during recovery.
+    #[serde(default)]
+    pub force_pending: bool,
+    /// Windows accepted TerminateProcess for the exact process. Written only afterward.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced: Option<String>,
+}
+
+impl StopRecord {
+    pub fn new(op_id: String, requested_at: String) -> StopRecord {
+        StopRecord { op_id, requested_at, acknowledged: false, reposted: false, posted: false, force_pending: false, forced: None }
+    }
 }
 
 /// What reading the ledger found.
@@ -144,7 +171,15 @@ pub fn read(dir: &Path, install: &str) -> Read {
     }
     match serde_json::from_value::<Ledger>(value) {
         // An older format is a subset of this one, so it's held (and written back) as this one.
-        Ok(ledger) if ledger.install == install => Read::Fine(Ledger { format: FORMAT, ..ledger }),
+        Ok(mut ledger) if ledger.install == install => {
+            if ledger.format < 5 && let Some(stop) = &mut ledger.stop {
+                // Older writers stored `forced` before the OS call. A failed call plus a
+                // failed rollback could leave it set, so it cannot count as confirmation.
+                stop.force_pending = stop.forced.take().is_some();
+            }
+            ledger.format = FORMAT;
+            Read::Fine(ledger)
+        }
         Ok(ledger) => Read::Unreadable(format!("{FILE} belongs to {}, not {install}", ledger.install)),
         Err(error) => Read::Unreadable(format!("{FILE} doesn't match format {FORMAT}: {error}")),
     }
@@ -219,6 +254,16 @@ mod tests {
     }
 
     #[test]
+    fn a_staged_ledger_does_not_make_a_missing_target_readable() {
+        let (root, quarters) = quarters("stranded-stage");
+        let staged = quarters.path("ledger.json.new");
+        fs::write(&staged, serde_json::to_vec(&Ledger::new(INSTALL.into())).expect("json")).expect("stage");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Missing, "a failed replace must not silently promote unconfirmed intent");
+        assert!(staged.exists(), "leave the bytes for inspection");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
     fn a_torn_garbage_unknown_or_foreign_ledger_is_unreadable_never_empty() {
         let (root, quarters) = quarters("torn");
         let written = serde_json::to_string(&Ledger { run: Some(run()), ..Ledger::new(INSTALL.into()) }).expect("json");
@@ -233,13 +278,13 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":3,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(3));
+        fs::write(quarters.path(FILE), r#"{"format":6,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(6));
         fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]
-    fn a_format_1_ledger_reads_as_one_with_no_exit_and_is_written_back_as_format_2() {
+    fn a_format_1_ledger_reads_as_one_with_no_exit_and_is_written_back_as_format_5() {
         let (root, quarters) = quarters("format-1");
         let run = serde_json::to_value(run()).expect("run");
         fs::write(quarters.path(FILE), serde_json::json!({"format": 1, "install": INSTALL, "run": run}).to_string()).expect("plant");
@@ -253,13 +298,64 @@ mod tests {
             exit_code: Some(1),
             recoverable: false,
             observed: 134_000_000_100_000_000,
+            op_id: None,
             crash_record: None,
         };
         let next = Ledger { run: None, last_exit: Some(Box::new(exit)), ..ledger };
         write(quarters.dir(), &next).expect("write");
         let written: Value = serde_json::from_slice(&fs::read(quarters.path(FILE)).expect("read")).expect("json");
-        assert_eq!(written["format"], 2);
+        assert_eq!(written["format"], 5);
         assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_2_stop_reads_as_never_posted_or_forced() {
+        let (root, quarters) = quarters("format-2");
+        let run = serde_json::to_value(run()).expect("run");
+        let stop = serde_json::json!({"op_id": "stop-1", "requested_at": "2026-10-25T00:00:00.0000000Z", "acknowledged": true});
+        let planted = serde_json::json!({"format": 2, "install": INSTALL, "run": run, "stop": stop});
+        fs::write(quarters.path(FILE), planted.to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-2 ledger reads") };
+        let expected = StopRecord { acknowledged: true, ..StopRecord::new("stop-1".into(), "2026-10-25T00:00:00.0000000Z".into()) };
+        assert_eq!((ledger.format, ledger.stop), (FORMAT, Some(expected)));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_3_stop_has_no_confirmed_post_on_recovery() {
+        let (root, quarters) = quarters("format-3-stop");
+        let mut legacy = serde_json::to_value(Ledger {
+            stop: Some(StopRecord { reposted: true, ..StopRecord::new("stop-1".into(), "2026-10-26T00:00:00Z".into()) }),
+            ..Ledger::new(INSTALL.into())
+        })
+        .expect("legacy ledger");
+        legacy["format"] = serde_json::json!(3);
+        legacy["stop"].as_object_mut().expect("stop").remove("posted");
+        fs::write(quarters.path(FILE), legacy.to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("format 3 reads") };
+        assert_eq!(ledger.format, FORMAT);
+        assert!(!ledger.stop.expect("stop").posted, "a legacy re-post proves no successful delivery");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn older_force_records_are_pending_because_the_old_writer_recorded_before_the_os_call() {
+        let (root, quarters) = quarters("legacy-force");
+        for format in [3, 4] {
+            let mut legacy = serde_json::to_value(Ledger {
+                stop: Some(StopRecord { forced: Some("2026-10-26T00:01:00Z".into()), ..StopRecord::new("force-1".into(), "2026-10-26T00:00:00Z".into()) }),
+                ..Ledger::new(INSTALL.into())
+            })
+            .expect("legacy ledger");
+            legacy["format"] = serde_json::json!(format);
+            legacy["stop"].as_object_mut().expect("stop").remove("force_pending");
+            fs::write(quarters.path(FILE), legacy.to_string()).expect("plant");
+            let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("legacy force reads") };
+            let stop = ledger.stop.expect("stop");
+            assert!(stop.force_pending);
+            assert_eq!(stop.forced, None, "legacy intent is not proof of Windows accepting it");
+        }
         fs::remove_dir_all(root).expect("clean up");
     }
 

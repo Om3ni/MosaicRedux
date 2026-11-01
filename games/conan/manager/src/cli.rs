@@ -16,21 +16,37 @@ use crate::install::Install;
 pub const USAGE: &str = "\
 Usage: mosaic-conan status --install <folder>
        mosaic-conan adopt --install <folder> --pid <number> --created <time>
+       mosaic-conan stop --install <folder>
+       mosaic-conan force-stop --install <folder> --pid <number> --created <time>
        mosaic-conan serve --install <folder>
 
-  serve    Run as this install's manager until Ctrl+C. Refused if another
-           manager already holds the install, or if run as administrator.
-           Doesn't touch the server.
-  status   Print the running manager's current snapshot as JSON. Requires serve.
-  adopt    Ask the manager to adopt the Foreign server identified by the PID and
-           creation time printed in status. Requires serve.
+  serve       Run as this install's manager until Ctrl+C. Refused if another
+              manager already holds the install, or if run as administrator.
+              Doesn't touch the server.
+  status      Print the running manager's current snapshot as JSON. Requires serve.
+  adopt       Ask the manager to adopt the Foreign server identified by the PID and
+              creation time printed in status. Requires serve.
+  stop        Ask the manager to stop the server it manages, the way Funcom's
+              launcher does, and wait for the outcome, however long the server
+              takes to save and exit. Prints how the run ended as JSON. Ctrl+C stops
+              the waiting only; the stop carries on in the manager. Requires serve.
+  force-stop  Ask the manager to end the server it manages without letting it
+              finish, identified by the PID and creation time printed in status.
+              Only for a server that's Stalled or has no control window; the world
+              is never verified after it. Waits and prints as stop does.
 
-Exit codes: 0 success; 1 manager or install error; 2 usage.";
+Exit codes: 0 success (for stop: verified); 1 manager or install error; 2 usage;
+3 the server stopped, but the stop couldn't be verified (stop only).";
+
+/// The exit code of a stop that ended unverified (`USAGE`).
+const UNVERIFIED: u8 = 3;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Status { install: PathBuf },
     Adopt { install: PathBuf, pid: u32, created: String },
+    Stop { install: PathBuf },
+    ForceStop { install: PathBuf, pid: u32, created: String },
     Serve { install: PathBuf },
     Help,
 }
@@ -41,7 +57,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         None => Err(usage("No command given")),
         Some(word) if word == "--help" || word == "-h" || word == "help" => Ok(Command::Help),
         Some(word) if word == "status" => Ok(Command::Status { install: install_argument("status", args)? }),
-        Some(word) if word == "adopt" => adopt_arguments(args),
+        Some(word) if word == "adopt" => {
+            let (install, pid, created) = process_arguments("adopt", args)?;
+            Ok(Command::Adopt { install, pid, created })
+        }
+        Some(word) if word == "stop" => Ok(Command::Stop { install: install_argument("stop", args)? }),
+        Some(word) if word == "force-stop" => {
+            let (install, pid, created) = process_arguments("force-stop", args)?;
+            Ok(Command::ForceStop { install, pid, created })
+        }
         Some(word) if word == "serve" => Ok(Command::Serve { install: install_argument("serve", args)? }),
         Some(word) => {
             let shown = word.to_string_lossy();
@@ -50,7 +74,9 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
     }
 }
 
-fn adopt_arguments(mut args: impl Iterator<Item = OsString>) -> Result<Command> {
+/// `--install <folder> --pid <number> --created <time>`, each exactly once: a server named by
+/// its identity, as `status` printed it.
+fn process_arguments(command: &str, mut args: impl Iterator<Item = OsString>) -> Result<(PathBuf, u32, String)> {
     let mut install = None;
     let mut pid = None;
     let mut created = None;
@@ -72,11 +98,11 @@ fn adopt_arguments(mut args: impl Iterator<Item = OsString>) -> Result<Command> 
             _ => return Err(usage(format!("Unknown or repeated argument {}", arg.to_string_lossy()))),
         }
     }
-    Ok(Command::Adopt {
-        install: install.ok_or_else(|| usage("adopt needs --install <folder>"))?,
-        pid: pid.ok_or_else(|| usage("adopt needs --pid <number>"))?,
-        created: created.ok_or_else(|| usage("adopt needs --created <time>"))?,
-    })
+    Ok((
+        install.ok_or_else(|| usage(format!("{command} needs --install <folder>")))?,
+        pid.ok_or_else(|| usage(format!("{command} needs --pid <number>")))?,
+        created.ok_or_else(|| usage(format!("{command} needs --created <time>")))?,
+    ))
 }
 
 /// The one argument every install command takes: `--install <folder>`, exactly once.
@@ -113,6 +139,17 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         Command::Adopt { install, pid, created } => {
             let adopted = ask(&install, "adopt", json!({"pid": pid, "created": created}))?;
             print_json(&adopted)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Stop { install } => {
+            let outcome = see_through(&install, "stop", Value::Null)?;
+            print_json(&outcome)?;
+            let verified = outcome["class"] == json!("stopped_by_mosaic");
+            Ok(if verified { ExitCode::SUCCESS } else { ExitCode::from(UNVERIFIED) })
+        }
+        Command::ForceStop { install, pid, created } => {
+            let outcome = see_through(&install, "force_stop", json!({"pid": pid, "created": created}))?;
+            print_json(&outcome)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { install } => {
@@ -170,14 +207,71 @@ impl From<ConduitError> for CliError {
 }
 
 fn ask(path: &std::path::Path, method: &str, params: Value) -> std::result::Result<Value, CliError> {
+    converse(path, |mut client| async move { client.call(method, params).await })
+}
+
+/// Asks for a long operation and waits for its `op_done`, however long that takes: the
+/// manager decides when it's over, never a clock here. Returns its outcome.
+fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::result::Result<Value, CliError> {
+    converse(path, |mut client| async move {
+        let started = client.call(method, params).await?;
+        let op_id = started["op_id"].clone();
+        let mut told = None;
+        loop {
+            let (event, data) = client.next_event().await?;
+            if data["op_id"] != op_id {
+                continue;
+            }
+            match event.as_str() {
+                "op_progress" => {
+                    // On stderr, and only when it changes: stdout carries the outcome alone.
+                    let progress = (data["acknowledged"].clone(), data["activity"].clone());
+                    if told.as_ref() != Some(&progress) {
+                        eprintln!("{}", progress_line(&data));
+                        told = Some(progress);
+                    }
+                }
+                "op_done" => return finished(&data["outcome"]),
+                _ => {}
+            }
+        }
+    })
+}
+
+/// An operation's outcome: its result, or the typed error it ended with.
+fn finished(outcome: &Value) -> std::result::Result<Value, ConduitError> {
+    if let Some(error) = outcome.get("err") {
+        return Err(serde_json::from_value(error.clone()).map_err(|error| {
+            ConduitError::new(conduit_code::INTERNAL, format!("The manager's error outcome can't be read: {error}"))
+        })?);
+    }
+    outcome.get("ok").cloned().ok_or_else(|| ConduitError::new(conduit_code::INTERNAL, "The manager's outcome holds neither ok nor err"))
+}
+
+/// `stopping: the server took the stop; CPU moving, I/O still`.
+fn progress_line(progress: &Value) -> String {
+    let taken = if progress["acknowledged"] == json!(true) { "the server took the stop" } else { "waiting for the server to take the stop" };
+    let moving = |moved: &Value| if *moved == json!(true) { "moving" } else { "still" };
+    let activity = &progress["activity"];
+    if activity.is_null() {
+        return format!("stopping: {taken}");
+    }
+    format!("stopping: {taken}; CPU {}, I/O {}", moving(&activity["cpu"]), moving(&activity["io"]))
+}
+
+/// Connects to the install's manager as an operator and runs `talk` on the connection.
+fn converse<F, T>(path: &std::path::Path, talk: impl FnOnce(Client) -> F) -> std::result::Result<T, CliError>
+where
+    F: std::future::Future<Output = std::result::Result<T, ConduitError>>,
+{
     let install = Install::open(path).map_err(CliError::Local)?;
     let pipe = install.manager_pipe_name().map_err(CliError::Local)?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| {
         CliError::Local(Error::new(Code::OsCall, format!("Can't start the CLI's runtime: {error}")))
     })?;
     runtime.block_on(async {
-        let (mut client, _) = Client::connect(&pipe, "mosaic-conan", Role::Operator).await?;
-        client.call(method, params).await
+        let (client, _) = Client::connect(&pipe, "mosaic-conan", Role::Operator).await?;
+        talk(client).await
     }).map_err(CliError::Conduit)
 }
 
@@ -210,6 +304,11 @@ mod tests {
             parse(args(&["adopt", "--install", r"C:\Conan", "--pid", "100", "--created", "2026-10-25T00:00:00.0000000Z"])).expect("parse"),
             Command::Adopt { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
         );
+        assert_eq!(parse(args(&["stop", "--install", r"C:\Conan"])).expect("parse"), Command::Stop { install: PathBuf::from(r"C:\Conan") });
+        assert_eq!(
+            parse(args(&["force-stop", "--install", r"C:\Conan", "--created", "2026-10-25T00:00:00.0000000Z", "--pid", "100"])).expect("parse"),
+            Command::ForceStop { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
+        );
     }
 
     #[test]
@@ -223,6 +322,10 @@ mod tests {
             &["serve"][..],
             &["serve", "--install"][..],
             &["stop"][..],
+            &["stop", "--install", "a", "--now"][..],
+            &["force-stop", "--install", "a"][..],
+            &["force-stop", "--install", "a", "--pid", "1"][..],
+            &["restart", "--install", "a"][..],
             &["adopt", "--install", "a", "--pid", "0", "--created", "now"][..],
             &["adopt", "--install", "a", "--pid", "1"][..],
             &["adopt", "--install", "a", "--pid", "1", "--created", "now", "--pid", "2"][..],

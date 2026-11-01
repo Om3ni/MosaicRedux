@@ -471,3 +471,110 @@ development world.
    names the folder. **Still to come:** `vitals.jsonl` (needs the sampling history) and the
    active operation and countdown (need the operations), with 4.3/10.4 as planned. A record
    that can't be written is reported in `record_failures`; it never holds the exit back.
+
+## Amendment (user, 2026-10-26, Phase 3 opening)
+
+From the decisions recorded in `conan-lifecycle.md` (amendment of the same date), and the
+build choices for slice 3.1 that follow from this contract.
+
+1. **Table 3 depends on the recorded stop.** Its rows stand for a run Mosaic didn't ask to
+   stop. With a stop on record:
+
+   | Recorded | This run's log | Exit code (watched) | Class |
+   |---|---|---|---|
+   | force | any | any | **Stopped (unverified)**, reason `forced`; no crash record |
+   | stop | any | non-zero | **Stopped (unverified)**, reason `exit_code_nonzero`; crash record written |
+   | stop | no `Log file closed` | 0 or not watched | **Stopped (unverified)**, reason `exit_unclean`; crash record written |
+   | stop | `Log file closed`, other rows of table 3 | — | as table 3 (`world_in_use`, `wal_left_behind`, `log_missing`) |
+   | stop | `Log file closed`, no `-wal`/`-shm` | 0 or not watched | **Stopped, verified** once `integrity_check` on a copy passes; otherwise `integrity_failed` (the check ran and said no) or `integrity_unreadable` (the copy or the check couldn't be made) |
+
+   None of these is recoverable.
+2. **How verification copies the world (§4.2 `verifying`).** The copy goes in the install's
+   quarters (`assay\`), never in the game's folders, and is removed after the check. It's
+   refused as `world_in_use` if a server from the install is running, or if the world or its
+   `-wal`/`-shm` change while it's copied.
+3. **D4 as built.** A recorded stop whose control window is still present is re-posted
+   **once**, durably: the stop record carries `reposted`, so a second manager restart doesn't
+   post again. Only a stop this manager process didn't post itself is re-posted. One it did
+   post whose window stays is Stopping, unacknowledged, until it exits or the user forces it.
+   `stop_delivery_unconfirmed` (amendment of 2026-10-25, item 2) is retired.
+4. **`op_status` (§5) is deferred to slice 4.3,** the first compound operation. Until then, a
+   client that missed a stop's result finds it in the snapshot: `stop` carries the in-flight
+   stop's `op_id`, and `last_exit.op_id` the stop the run ended under. `op_done` carries the
+   outcome as it happens. Recorded in `TODO.md`.
+5. **The ledger's `format` becomes 3:** `stop` gains `reposted` and `forced` (when a force was
+   recorded), and `last_exit` gains `op_id`. A format-1 or format-2 ledger reads as a subset
+   and is written back as format 3.
+
+## Amendment (user, 2026-10-26, Phase 3 review)
+
+From the review of slices 3.1–3.2; the user chose items 2 and 3.
+
+1. **When the world counts as open.** One rule, `Census::world_occupied`. A server from the
+   install runs, or a process named like one can't be inspected (a suspect, so "none runs"
+   can't be said). A stub alone doesn't count: it hasn't opened the world, and a server it
+   starts is seen by the next check. While the world counts as open, its `-wal`/`-shm` say
+   nothing about a run that has ended. That applies at a **watched** exit as well as an
+   unwatched one, so table 3's `world_in_use` row covers both. The assay asks the same
+   question **before and after** its copy (item 2 of the Phase 3 opening amendment), so a
+   server that starts while the copy is made refuses it.
+2. **A spent re-post is withdrawn** (amends item 3 of the Phase 3 opening amendment). A
+   recorded stop whose one automatic re-post is spent, whose control window still stands,
+   and which this manager process didn't post itself, reached nothing. That happens when
+   the re-post failed, or a manager died after making it. The stop record is withdrawn, as a
+   failed operator stop's already is. The run is reckoned as it is without it (Running, or
+   Stalled over Running). The journal records `stop_not_delivered` with why. The stop's
+   `op_done` ends with the typed error `stop_not_delivered`. It's never posted again by
+   itself; `can.stop` allows the operator to ask anew, which is a new stop. A withdrawal that
+   can't be written leaves the state Unknown (`ledger_unwritable`) and is tried again at the
+   next look. A stop this process posted or re-posted itself, whose window stays, is still
+   Stopping, as before.
+3. **`op_done.outcome`** is `{"ok": ExitFacts}` or `{"err": ConduitError}`, the shape of a
+   response's result (`gui-plumbing.md` §2: "its result or typed error"). A withdrawn stop
+   leaves no `last_exit`, so until `op_status` (4.3) a client that missed its `op_done` sees
+   only the run's state; the journal holds the record (`TODO.md`).
+4. **`op_progress` is sent** as `gui-plumbing.md` §2 already says: at every look the
+   overwatch takes on its own clock while a stop's run is watched alive,
+   `{op_id, kind, activity, acknowledged}`. The snapshot keeps `activity` as state.
+
+## Amendment (user, 2026-10-29, Phase 3 correctness review)
+
+1. **D4's automatic re-post is retired.** The operator chose to prevent an unexpected later
+   stop when a failed `WM_CLOSE` and a failed ledger rollback leave a prepared stop record.
+   A stop is written as *prepared* before `WM_CLOSE`; only a successful post is then recorded
+   as `posted`. Recovery never posts `WM_CLOSE` for a prepared record. With the control
+   window still present, it withdraws that record, journals `stop_not_delivered`, ends its
+   operation with that typed error and shows the run as it is. A confirmed `posted` stop
+   remains Stopping across a manager restart; its window and exit are still observed.
+   If a prepared record's window has already gone, delivery cannot be attributed to Mosaic:
+   the live state is Unknown (`stop_delivery_unconfirmed`), and an exit is Stopped
+   (unverified) for that reason. A manager that posted `WM_CLOSE` but could not yet write
+   the confirmation retries the write before each observation. If it dies before that
+   write lands, recovery treats the record as prepared. This favors an honest unverified
+   result over a second post. The format-3 `reposted` field is read for compatibility but
+   never causes another post. Format 4 adds `stop.posted`; older records read it as false.
+2. **Progress belongs to its tick.** At the start of each tick look, the previous activity
+   is cleared. If CPU or I/O cannot be sampled at that look, `activity` is null in the
+   snapshot and `op_progress`; the prior reading is never reported as current movement.
+   The prior counters remain available to compare with the next successful sample.
+
+## Amendment (user, 2026-11-01, ledger failure trace)
+
+1. **A reported file replacement failure may have changed the directory.** `ReplaceFileW`
+   errors 1176 and 1177 do not promise that `ledger.json` remains at its old name when no
+   backup path was supplied (evidence: `conan-ledger-replace-force-2026-11-01.md`). §1.3's
+   old-or-new claim is narrowed: the file is never truncated in place, but an interrupted
+   replacement may also leave the target name missing. After *any* failed ledger write, the
+   manager rereads the actual `ledger.json` before another decision. Missing or unreadable
+   means Unknown with mutation
+   denied under §1.4; a stranded `.new` file is not promoted automatically. It never treats a
+   failed write as proof that the proposed ledger landed or that the old one survived.
+2. **Force has intent and proof.** Format 5 adds `stop.force_pending`, written before the
+   exact-process `TerminateProcess` call. `stop.forced` is written only after that call
+   returns success. A later exit with pending force but no confirmed force is Stopped
+   (unverified), reason `force_outcome_unconfirmed`, never recoverable, and is never labeled
+   `forced`. A live run with pending force is Unknown until its record can be resolved; no
+   recovery step repeats a force request. A manager that observed success retries the
+   confirmation before its next look. Format-3/4 `forced` records are read as pending,
+   because the older writer recorded them before the OS call. Their outcome remains
+   conservative. A confirmed force keeps the existing `forced` exit classification.

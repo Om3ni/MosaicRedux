@@ -190,3 +190,9 @@ against its 5-minute kill.
 
 **Update 2026-10-26, later:** the user force-terminated that server during its teardown; the
 launcher's close did not end it. See the same smoke file's later update.
+
+## Update 2026-10-26, later: a Mosaic stop under the launcher's Zombie Check
+
+Mosaic's first live stop (`conan-live-stop-2026-10-26.md`) ran with this launcher open and its
+Zombie Check on at 300 s. The launcher called the healthy shutdown a zombie for 3 min 40 s
+(log silent 3 min 41 s); the stop completed and verified 80 s short of the launcher's kill.

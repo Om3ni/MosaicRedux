@@ -16,6 +16,10 @@ recoverable: boolean,
  */
 observed: string, 
 /**
+ * The stop the run ended under, when Mosaic had asked for one.
+ */
+op_id: string | null, 
+/**
  * The folder of the crash's record (`crash.json` and the run's last log lines), when
  * the exit was a crash and the record could be written.
  */

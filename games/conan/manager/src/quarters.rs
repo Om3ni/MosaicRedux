@@ -189,9 +189,7 @@ pub(crate) fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 
 /// A data-folder path that couldn't be used, as a typed error.
 pub(crate) fn unusable(path: &Path, doing: &str, error: &std::io::Error) -> Error {
-    Error::new(Code::DataFolder, format!("Can't {doing} {}: {error}", path.display()))
-        .with("path", path.display())
-        .with_os_error(error)
+    Error::file(Code::DataFolder, doing, path, error)
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! The switchboard: the manager's end of the conduit. It answers on the install's pipe,
 //! greets each client, routes its requests to `protocol::answer`, and sends every client
-//! each new snapshot. Everything is bounded: a capped number of clients and a capped message
+//! each new snapshot and each announcement (`op_done`). Everything is bounded: a capped number of clients and a capped message
 //! size. A client that stops reading delays only itself, and catches up to the latest
 //! snapshot when it reads again. What it does and refuses goes in the memoir.
 
@@ -17,8 +17,10 @@ use mosaic_core::conduit::{
 use serde_json::Value;
 use tokio::io::{AsyncWrite, BufReader, WriteHalf};
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::sync::{Semaphore, mpsc, watch};
 
+use crate::bulletin::Subscription;
 use crate::error::{Code, Error, Result};
 use crate::memoir::Memoir;
 use crate::os::security::OnlyCurrentUser;
@@ -65,7 +67,7 @@ impl Switchboard {
     /// A client beyond `MAX_CLIENTS` is accepted only to be refused as `manager_busy`.
     pub async fn run(
         mut self,
-        bulletin: watch::Receiver<Snapshot>,
+        bulletin: Subscription,
         orders: Orders,
         shutdown: impl Future<Output = ()>,
     ) -> Result<()> {
@@ -122,15 +124,18 @@ fn create_instance(pipe_name: &OsStr, security: &mut OnlyCurrentUser, first: boo
 }
 
 /// One client, from its hello to its disconnect.
-async fn converse(pipe: NamedPipeServer, mut bulletin: watch::Receiver<Snapshot>, orders: Orders, memoir: Memoir) {
+async fn converse(pipe: NamedPipeServer, subscription: Subscription, orders: Orders, memoir: Memoir) {
     let (read, mut write) = tokio::io::split(pipe);
     let mut reader = BufReader::new(read);
+    // Before the hello, so nothing announced once the client could have asked is missed.
+    let announcements = subscription.announcements();
+    let mut bulletin = subscription.snapshots;
     let Some((client, role)) = greet(&mut reader, &mut write, &mut bulletin, &memoir).await else {
         return;
     };
     memoir.note(format!("switchboard: {client:?} connected as {role:?}"));
     let (replies, queue) = mpsc::channel(REPLY_QUEUE);
-    let delivery = tokio::spawn(deliver(write, queue, bulletin.clone(), memoir.clone()));
+    let delivery = tokio::spawn(deliver(write, queue, bulletin.clone(), announcements, memoir.clone()));
     loop {
         let reply = match read_frame(&mut reader, MAX_MESSAGE_BYTES).await {
             Ok(Frame::Line(line)) => {
@@ -205,12 +210,13 @@ where
     }
 }
 
-/// Writes queued replies and each new snapshot, in order, until the queue closes or the
-/// client goes. A refusal is the last thing written.
+/// Writes queued replies, each new snapshot and each announcement, in order, until the queue
+/// closes or the client goes. A refusal is the last thing written.
 async fn deliver(
     mut write: WriteHalf<NamedPipeServer>,
     mut queue: mpsc::Receiver<Message>,
     mut bulletin: watch::Receiver<Snapshot>,
+    mut announcements: broadcast::Receiver<Event>,
     memoir: Memoir,
 ) {
     loop {
@@ -223,7 +229,17 @@ async fn deliver(
                 if changed.is_err() {
                     return; // The manager is shutting down.
                 }
-                ManagerMessage::Event(Event::Snapshot(bulletin.borrow_and_update().clone()))
+                ManagerMessage::Event(Event::Snapshot(Box::new(bulletin.borrow_and_update().clone())))
+            }
+            announced = announcements.recv() => match announced {
+                Ok(event) => ManagerMessage::Event(event),
+                // The client fell behind and lost the oldest; the snapshot still holds each
+                // outcome (`bulletin`), so it's said and the delivery goes on.
+                Err(RecvError::Lagged(lost)) => {
+                    memoir.note(format!("switchboard: a slow client missed {lost} announcements"));
+                    continue;
+                }
+                Err(RecvError::Closed) => return,
             }
         };
         let ends = matches!(message, ManagerMessage::Refused { .. });

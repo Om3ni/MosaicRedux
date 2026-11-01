@@ -264,3 +264,50 @@ From the slice 2.3 review (question 2). Recommended by the engineer, approved by
     not its memory: a crash at 1 am followed by an upgrade at 1:30 must still show the crash.
     The ledger records it in the same write that forgets the run (`conan-recovery.md`,
     amendment of the same date, item 3); the snapshot reads it from there.
+
+## Amendment — user decisions, 2026-10-26: Stop, Stalled and force (Phase 3 opening)
+
+Recommended by the engineer, approved by the user, before slices 3.1 and 3.2.
+
+1. **A stop Mosaic requested is never Crashed.** §2 defines Crashed as an exit *without a
+   requested stop*. A recorded stop whose run ends without the clean sequence is **Stopped
+   (unverified)**, exit class `stopped_unverified`, reason `exit_unclean` (no `Log file closed`
+   after the run's offset) or `exit_code_nonzero`. Mosaic's crash record (`conan-recovery.md`
+   §4.10) is still written, because the run died; the exit is never recoverable, so crash
+   recovery never restarts a server the user asked to stop. Recovery table 3 is amended to
+   match (same date).
+2. **`recoverable` is true only for a Crashed exit of a run Mosaic spawned.** Slice 2.3 set it
+   for every exit of a spawned run; a clean or unverified stop is not a crash to recover from.
+3. **Stalled is a state** (§2), with the snapshot's `reason` naming what the run was doing:
+   `running`, `starting`, `stopping`, or the Unknown reason it replaced. A watched run is
+   Stalled when its CPU time and all six I/O counters are unchanged across **3 consecutive
+   looks**, and stops being Stalled at the first look with progress. A look here is the
+   overwatch's tick (`overwatch::TICK`, 1 s); a look made at once after a command doesn't
+   count, so looks that count are at least a tick apart. Evidence: no 0.5 s sample in any
+   observed shutdown was fully idle (`docs/evidence/conan-official-launcher-shutdown.md`).
+   *Verify:* a running server idle with no players has never been sampled; the live proof
+   must show it isn't read as Stalled. Stalled only makes force available (§4). It never
+   acts and never ends a stop.
+4. **Force-kill is explicit only in Phase 3** (decision 2 above is unchanged): a
+   `force_stop {pid, created}` request naming the exact process, for a run Mosaic manages,
+   never a Foreign one. It's allowed when the run is Stalled, or when it has no control window
+   and no stop of Mosaic's has been delivered (Unknown, `alive_no_control_window`). "No
+   control window" in §4.1 means at the moment of the request: once a stop is acknowledged
+   the window is gone by design, and that alone doesn't offer force. The force always ends as
+   `stopped_unverified`, reason `forced`, never recoverable, with no crash record. The opt-in
+   automatic policy ("stalled + not answering the query port") waits for Phase 10, which
+   brings the query-port check it needs.
+
+## Amendment — user decision, 2026-10-29: no automatic stop re-post
+
+The 2026-10-25 D4 re-post rule quoted above is superseded by the 2026-10-29 amendment to
+`conan-recovery.md`. Recovery never posts `WM_CLOSE` for a prepared stop. A confirmed post
+continues to be watched across a manager restart; an unconfirmed post is withdrawn if the
+control window still stands, or remains an unverified delivery if the window is gone.
+
+## Amendment — user decision, 2026-11-01: confirmed force attribution
+
+The `forced` reason in the 2026-10-26 amendment applies only after Windows accepted the
+exact-process termination call. A durable force intent whose call cannot be confirmed
+remains `force_outcome_unconfirmed`, Stopped (unverified) if the run exits. The manager never
+repeats a force call during recovery. See `conan-recovery.md`, 2026-11-01 amendment.

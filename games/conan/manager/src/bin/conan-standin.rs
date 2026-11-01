@@ -11,14 +11,30 @@
 //!                                         control-window class, binds two UDP ports on
 //!                                         127.0.0.1 and announces them in the log, prints
 //!                                         "ready <pid> <port> <port>", and runs until the
-//!                                         window gets WM_CLOSE. Then it exits cleanly:
+//!                                         window gets WM_CLOSE. While the window lives it
+//!                                         writes a byte to `Saved\standin-heartbeat` every
+//!                                         250 ms, so it's never still the way a stalled
+//!                                         server is: a real one's game loop never idles to
+//!                                         zero. Then it exits cleanly:
 //!                                         `LogExit: Exiting.`, `Log file closed`, the `-wal`
 //!                                         and `-shm` removed, exit code 0.
 //!   conan-standin idle                    runs until its stdin closes
 //!
 //! Variations, by environment variable (inherited from the stub):
-//!   STANDIN_KEEP_WAL=1      leave `-wal`/`-shm` behind at the clean exit
-//!   STANDIN_NO_QUERY_PORT=1 never announce the query port, so it never looks ready
+//!   STANDIN_KEEP_WAL=1         leave `-wal`/`-shm` behind at the clean exit
+//!   STANDIN_NO_QUERY_PORT=1    never announce the query port, so it never looks ready
+//!   STANDIN_NO_WINDOW=1        never open the control window; idle, using no CPU, until
+//!                              ended from outside
+//!   STANDIN_IGNORE_CLOSE=1     keep the window when WM_CLOSE arrives, as a hung server would
+//!   STANDIN_TEARDOWN_MS=<n>    after the window goes, spend n ms at one busy core with no
+//!                              I/O and no log line before the clean exit: the long silent
+//!                              teardown (`docs/evidence/conan-official-launcher-shutdown.md`)
+//!   STANDIN_HANG_ON_CLOSE=1    after the window goes, stop doing anything at all: no CPU,
+//!                              no I/O, never exits
+//!   STANDIN_DIE_ON_CLOSE=<n>   after the window goes, exit at once with code n: no
+//!                              `Log file closed`, `-wal`/`-shm` left behind
+//!   STANDIN_TWO_WINDOWS=1      open two control windows, so a manager can't choose one to
+//!                              post its stop to: every post fails
 //!
 //! Formats: `docs/evidence/conan-run-identity.md` (2026-10-25, later).
 
@@ -31,7 +47,10 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::ptr;
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
+use mosaic_conan::assay;
 use mosaic_conan::calendar::Ticks;
 use mosaic_conan::install::CONTROL_WINDOW_CLASS;
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -39,7 +58,7 @@ use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
-    PostQuitMessage, RegisterClassW, WM_DESTROY, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    PostQuitMessage, RegisterClassW, SetTimer, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 fn main() -> Result<ExitCode, Box<dyn Error>> {
@@ -120,13 +139,18 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
     if !world.exists() {
         File::create(&world)?;
     }
-    let companions = [suffixed(&world, "-wal"), suffixed(&world, "-shm")];
+    let companions = assay::companions(&world);
     for companion in &companions {
         File::create(companion)?;
     }
 
     let game = UdpSocket::bind("127.0.0.1:0")?;
     let query = UdpSocket::bind("127.0.0.1:0")?;
+    let (game_port, query_port) = (game.local_addr()?.port(), query.local_addr()?.port());
+    if variation("STANDIN_NO_WINDOW") {
+        announce(&mut log, game_port, query_port)?;
+        idle_forever();
+    }
     let class: Vec<u16> = CONTROL_WINDOW_CLASS.encode_utf16().chain(Some(0)).collect();
     let title: Vec<u16> = "Conan Exiles".encode_utf16().chain(Some(0)).collect();
     // SAFETY: null asks for this program's own module.
@@ -141,42 +165,54 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
     if unsafe { RegisterClassW(&window_class) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    // SAFETY: registered class, null-terminated strings, no parent or menu. Never shown.
-    let window = unsafe {
-        CreateWindowExW(
-            0,
-            class.as_ptr(),
-            title.as_ptr(),
-            WS_OVERLAPPEDWINDOW,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            CW_USEDEFAULT,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            instance,
-            ptr::null(),
-        )
+    let create = || {
+        // SAFETY: registered class, null-terminated strings, no parent or menu. Never shown.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                class.as_ptr(),
+                title.as_ptr(),
+                WS_OVERLAPPEDWINDOW,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                instance,
+                ptr::null(),
+            )
+        };
+        if window.is_null() { Err(io::Error::last_os_error()) } else { Ok(window) }
     };
-    if window.is_null() {
+    let window = create()?;
+    if variation("STANDIN_TWO_WINDOWS") {
+        create()?;
+    }
+    HEARTBEAT.get_or_init(|| saved.join("standin-heartbeat"));
+    // SAFETY: the window was just created on this thread; no timer callback, so WM_TIMER is
+    // dispatched to `procedure`.
+    if unsafe { SetTimer(window, 1, HEARTBEAT_MS, None) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    let (game_port, query_port) = (game.local_addr()?.port(), query.local_addr()?.port());
-    log.line(&format!(
-        "LogNet: Name:GameNetDriver Def:GameNetDriver IpNetDriver_2147480880 IpNetDriver listening on port {game_port}"
-    ))?;
-    if std::env::var_os("STANDIN_NO_QUERY_PORT").is_none() {
-        log.line(&format!(
-            "LogServerStats: Startup report. StartupTime=0 Name=StandIn Map=ConanSandbox QueryPort={query_port} Type=2 Region=1 MaxPlayers=1"
-        ))?;
-    }
-    println!("ready {} {game_port} {query_port}", std::process::id());
-    io::stdout().flush()?;
+    announce(&mut log, game_port, query_port)?;
     let mut message = MSG::default();
     // SAFETY: a valid MSG out-pointer; GetMessageW returns -1 on error and 0 on WM_QUIT.
     while unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } > 0 {
         // SAFETY: dispatches the message just retrieved.
         unsafe { DispatchMessageW(&message) };
+    }
+    if variation("STANDIN_HANG_ON_CLOSE") {
+        idle_forever();
+    }
+    if let Some(code) = number("STANDIN_DIE_ON_CLOSE") {
+        std::process::exit(code as i32);
+    }
+    if let Some(ms) = number("STANDIN_TEARDOWN_MS") {
+        let until = Instant::now() + Duration::from_millis(u64::from(ms));
+        while Instant::now() < until {
+            std::hint::spin_loop();
+        }
     }
     // The clean exit sequence.
     log.line("LogExit: Exiting.")?;
@@ -190,13 +226,57 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn suffixed(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
+/// Writes the ports to the log, as the real server does, and tells the stage it's ready.
+fn announce(log: &mut Log, game_port: u16, query_port: u16) -> Result<(), Box<dyn Error>> {
+    log.line(&format!(
+        "LogNet: Name:GameNetDriver Def:GameNetDriver IpNetDriver_2147480880 IpNetDriver listening on port {game_port}"
+    ))?;
+    if !variation("STANDIN_NO_QUERY_PORT") {
+        log.line(&format!(
+            "LogServerStats: Startup report. StartupTime=0 Name=StandIn Map=ConanSandbox QueryPort={query_port} Type=2 Region=1 MaxPlayers=1"
+        ))?;
+    }
+    println!("ready {} {game_port} {query_port}", std::process::id());
+    io::stdout().flush()?;
+    Ok(())
+}
+
+/// Does nothing, using no CPU and no I/O, until something ends the process.
+fn idle_forever() -> ! {
+    loop {
+        std::thread::park();
+    }
+}
+
+fn variation(name: &str) -> bool {
+    std::env::var_os(name).is_some()
+}
+
+fn number(name: &str) -> Option<u32> {
+    std::env::var(name).ok()?.parse().ok()
+}
+
+/// Where the heartbeat goes, set once the window exists.
+static HEARTBEAT: OnceLock<PathBuf> = OnceLock::new();
+const HEARTBEAT_MS: u32 = 250;
+
+/// One byte of I/O: progress a manager can see. A failed write only skips a beat.
+fn beat() {
+    if let Some(path) = HEARTBEAT.get()
+        && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+    {
+        let _ = file.write_all(b".");
+    }
 }
 
 unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if message == WM_CLOSE && variation("STANDIN_IGNORE_CLOSE") {
+        return 0;
+    }
+    if message == WM_TIMER {
+        beat();
+        return 0;
+    }
     if message == WM_DESTROY {
         // SAFETY: called on the window's own thread.
         unsafe { PostQuitMessage(0) };

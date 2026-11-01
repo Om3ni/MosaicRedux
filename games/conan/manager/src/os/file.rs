@@ -1,5 +1,7 @@
-//! Replacing a file whole, so a crash mid-write leaves the old content or the new one, never
-//! a torn file (`conan-recovery.md` §1.3). The new content is written beside it as
+//! Replacing a file whole without truncating the old content in place
+//! (`conan-recovery.md` §1.3). A reported `ReplaceFileW` error can move or remove the
+//! target name; its caller must reread the actual file before another decision.
+//! The new content is written beside it as
 //! `<name>.new` and flushed to disk, then swapped in with `ReplaceFileW` (or moved into place
 //! with write-through when there's nothing to replace yet).
 

@@ -1,9 +1,10 @@
 //! The Conan manager. So far: read-only facts about the processes running from one install
 //! (build plan Phase 1); the manager process itself, with its claim on the install, its pipe
-//! and handshake (slice 2.1); and the install's state, reckoned from its records and the
-//! world and kept true, with Adopt (slice 2.3). Nothing here starts, stops or changes a
-//! server.
+//! and handshake (slice 2.1); the install's state, reckoned from its records and the world
+//! and kept true, with Adopt (slice 2.3); Stop, verified by the clean exit sequence (slice
+//! 3.1); and the explicit force (slice 3.2). Nothing here starts or updates a server.
 
+pub mod assay;
 pub mod bulletin;
 pub mod calendar;
 pub mod census;
@@ -20,6 +21,7 @@ pub mod memoir;
 pub mod os;
 pub mod overwatch;
 pub mod protocol;
+pub mod pulse;
 pub mod quarters;
 pub mod reckoning;
 pub mod rolling;

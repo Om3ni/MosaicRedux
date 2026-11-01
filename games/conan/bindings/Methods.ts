@@ -5,8 +5,10 @@ import type { AdoptLedgerParams } from "./AdoptLedgerParams";
 import type { AdoptParams } from "./AdoptParams";
 import type { Adopted } from "./Adopted";
 import type { Discarded } from "./Discarded";
+import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
 import type { Snapshot } from "./Snapshot";
+import type { StopRequested } from "./StopRequested";
 
 /**
  * Every method this manager answers, with its params and result. `answer` routes each
@@ -27,4 +29,17 @@ discard_ledger: Method<NoParams, Discarded>,
  * Take over the records of this install's old data folder, left behind when the
  * install was moved (D1).
  */
-adopt_ledger: Method<AdoptLedgerParams, LedgerAdopted>, };
+adopt_ledger: Method<AdoptLedgerParams, LedgerAdopted>, 
+/**
+ * Stop the managed server the vendor's way, `WM_CLOSE` to its control window
+ * (lifecycle §4). Answers at once with the stop's `op_id`; its progress arrives as
+ * `op_progress`, and its outcome as `op_done` (and in `last_exit` when a run ended). A
+ * stop already under way is joined, not repeated.
+ */
+stop: Method<NoParams, StopRequested>, 
+/**
+ * Terminate the managed server named by its PID and creation time: only when it's
+ * Stalled, or has no control window to stop it through. Always ends unverified
+ * (lifecycle amendment of 2026-10-26, item 4).
+ */
+force_stop: Method<ForceStopParams, StopRequested>, };

@@ -75,6 +75,13 @@ impl<H> Census<H> {
     pub fn has_named_suspects(&self) -> bool {
         self.suspects().next().is_some()
     }
+
+    /// A server from the install runs, or one might (a suspect), so the world may be open:
+    /// whether a run left `-wal`/`-shm` behind, or a copy is the last run's world, can't be
+    /// known (`conan-recovery.md`, amendments of 2026-10-25 item 1 and 2026-10-26 item 2).
+    pub fn world_occupied(&self) -> bool {
+        self.residents.iter().any(|resident| resident.role == Role::Server) || self.has_named_suspects()
+    }
 }
 
 /// Sorts observations into the install's residents and the processes nobody could inspect.
@@ -123,6 +130,11 @@ pub fn take(install: &Install) -> Result<Census<Process>> {
         }
     }
     Ok(classify(install, observed))
+}
+
+/// Takes the census for `Census::world_occupied` alone.
+pub fn world_occupied(install: &Install) -> Result<bool> {
+    Ok(take(install)?.world_occupied())
 }
 
 /// One process. Whatever stops it being inspected makes it blind rather than failing the
@@ -209,5 +221,17 @@ mod tests {
             assert_eq!(census.suspects().map(|b| b.pid).collect::<Vec<_>>(), vec![200]);
         }
         assert!(!classify(&install, vec![blind(4, "System"), blind(8, "Registry")]).has_named_suspects());
+    }
+
+    #[test]
+    fn the_world_is_occupied_by_a_server_or_a_suspect_but_not_by_a_stub_or_another_program() {
+        let install = install();
+        let occupied = |observed| classify(&install, observed).world_occupied();
+        assert!(occupied(vec![located(104, 100, install.server(), 11)]));
+        assert!(occupied(vec![blind(200, SERVER)]), "a suspect might be this install's server");
+        // A stub alone hasn't opened the world: a server it starts is caught by the next look.
+        assert!(!occupied(vec![located(100, 50, install.stub(), 10)]));
+        let reporter = install.root().join(r"Engine\Binaries\Win64\CrashReportClient.exe");
+        assert!(!occupied(vec![located(300, 1, reporter, 10), blind(4, "System")]));
     }
 }

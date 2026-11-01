@@ -10,6 +10,7 @@ use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Mutex, MutexGuard};
 
 use mosaic_conan::install::Install;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
@@ -20,8 +21,13 @@ use windows_sys::core::BOOL;
 use crate::common::{remove_install, scratch_folder};
 
 const SERVER: &str = r"ConanSandbox\Binaries\Win64\ConanSandboxServer-Win64-Shipping.exe";
+/// A test binary runs its cases in parallel, but a briefly uninspectable Conan stand-in
+/// from one case is a named suspect to every other case's census. Keep their lifetimes
+/// separate so a world-in-use assertion describes its own scratch install.
+static STAGE: Mutex<()> = Mutex::new(());
 
 pub struct Stage {
+    _one_at_a_time: MutexGuard<'static, ()>,
     pub root: PathBuf,
     pub stub: Child,
     pub server_pid: u32,
@@ -41,8 +47,10 @@ impl Stage {
 
     /// Boots the stand-in in an install already laid out.
     pub fn boot(root: PathBuf, variations: &[(&str, &str)]) -> Stage {
+        // A failed test must not prevent the remaining tests from reporting their results.
+        let one_at_a_time = STAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         let (stub, server_pid, ports) = launch(&root, variations);
-        Stage { root, stub, server_pid, ports, others: Vec::new() }
+        Stage { _one_at_a_time: one_at_a_time, root, stub, server_pid, ports, others: Vec::new() }
     }
 
     /// Boots it again in the same install, after the last run has ended: the next run
@@ -61,6 +69,15 @@ impl Stage {
         fs::create_dir_all(reporter.parent().expect("reporter folder")).expect("create reporter folder");
         install_standin(&reporter);
         let child = Command::new(&reporter).arg("idle").stdin(Stdio::piped()).spawn().expect("start idle stand-in");
+        let pid = child.id();
+        self.others.push(child);
+        pid
+    }
+
+    /// A second process running the server's program from the install, idle: it opens
+    /// nothing, but a manager can't tell it from a server holding the world.
+    pub fn run_second_server(&mut self) -> u32 {
+        let child = Command::new(self.root.join(SERVER)).arg("idle").stdin(Stdio::piped()).spawn().expect("start a second server");
         let pid = child.id();
         self.others.push(child);
         pid
@@ -104,6 +121,10 @@ impl Stage {
     pub fn log(&self) -> PathBuf {
         self.install().logs().join("ConanSandbox.log")
     }
+
+    pub fn world(&self) -> PathBuf {
+        self.install().world()
+    }
 }
 
 impl Drop for Stage {
@@ -135,13 +156,15 @@ fn launch(root: &Path, variations: &[(&str, &str)]) -> (Child, u32, [u16; 2]) {
     (stub, number(1), [number(2) as u16, number(3) as u16])
 }
 
-/// A scratch install with the stand-in copied in as the stub and the server.
-fn lay_out() -> PathBuf {
+/// A scratch install with the stand-in copied in as the stub and the server, and a `Saved`
+/// folder to plant a world in before `Stage::boot`.
+pub fn lay_out() -> PathBuf {
     let root = scratch_folder("stage");
     let server = root.join(SERVER);
     fs::create_dir_all(server.parent().expect("server folder")).expect("create the install layout");
     install_standin(&root.join("ConanSandboxServer.exe"));
     install_standin(&server);
+    fs::create_dir_all(root.join(r"ConanSandbox\Saved")).expect("create the Saved folder");
     root
 }
 

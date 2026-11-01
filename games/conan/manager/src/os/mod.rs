@@ -1,8 +1,9 @@
 //! Windows mechanisms with no Conan knowledge. Each file wraps one family of calls. All of
-//! them read, except two the manager needs in order to exist: holding its mutex
-//! (`mutex::hold`) and securing its pipe (`security`). Only this game uses them today, so
-//! they live here, written to move to `core/` as a file move when a second game needs them
-//! (`CLAUDE.md` §5).
+//! them read, except two the manager needs in order to exist (holding its mutex,
+//! `mutex::hold`, and securing its pipe, `security`), the stop's one message
+//! (`window::close`, which posts `WM_CLOSE`), and the force (`terminate`). Only this game
+//! uses them today, so they live here, written to move to `core/` as a file move when a
+//! second game needs them (`CLAUDE.md` §5).
 
 pub mod clock;
 pub mod endpoint;
@@ -11,6 +12,7 @@ pub mod mutex;
 pub mod path;
 pub mod process;
 pub mod security;
+pub mod terminate;
 pub mod window;
 
 use std::ffi::OsStr;

@@ -7,7 +7,9 @@ the authority for work in this repository.
 
 So far the Conan manager runs for an install: reachable over its pipe, it works out the server's true state
 from its own records and what's running, keeps it true, and adopts a server it finds
-running only when told. It cannot launch, stop or update a server yet.
+running only when told. It stops a server it manages the way Funcom's launcher does and
+verifies the save, and ends one by force only when told. It cannot launch or update a
+server yet.
 
 ## Development commands
 
@@ -50,20 +52,50 @@ target\debug\mosaic-conan.exe adopt --install <Conan install folder> --pid <serv
 `adopt` asks the manager to record that server and prints the manager's reply as JSON.
 The manager refuses a changed identity. Neither command starts or stops a server.
 
+To stop the server the manager manages:
+
+```powershell
+target\debug\mosaic-conan.exe stop --install <Conan install folder>
+```
+
+`stop` asks the manager to close the server's control window, as Funcom's launcher does,
+and waits, however long the server takes to save and exit; there's no timeout. It prints
+how the run ended as JSON and exits 0 only when the stop was verified: `Log file closed`
+in this run's log, no `game_0.db-wal`/`-shm` left, and `integrity_check` ok on a copy of
+the world made in the manager's data folder. A stop that ended without all of that exits
+3, with the reason in the JSON. While it waits it prints the stop's progress to stderr
+whenever it changes (whether the server has taken the stop, and whether its CPU and I/O are
+moving). A stop the server never received ends with `error[stop_not_delivered]` and exit
+1; nothing is retried by itself, and running `stop` again asks anew. Ctrl+C stops the
+waiting, never the stop. Asking again while a stop is under way joins it.
+
+When a server is Stalled (its CPU time and I/O stand still) or has no control window to
+stop it through, `status` allows a force:
+
+```powershell
+target\debug\mosaic-conan.exe force-stop --install <Conan install folder> --pid <server.pid> --created <server.created>
+```
+
+`force-stop` ends that exact process without letting it finish, so the world is never
+verified afterwards (`stopped_unverified`, reason `forced`). It's never automatic.
+
 It keeps its records in `%LOCALAPPDATA%\Mosaic\conan\<install id>\`, never in the game's
 folders: `ledger.json` (the run it manages, and how the last one ended), `journal.jsonl` (every decision, with its
 reason), `memoir.log` (its own diagnostics, also copied to stderr when it has a
-console), `install.json` (which install the folder belongs to) and
-`crashes\` (a record of each crash: its exit code, what it means, the facts behind the
-verdict and the run's last log lines; the newest 20 are kept). The id is the SHA-1
+console), `install.json` (which install the folder belongs to),
+`crashes\` (a record of each crash, or of a stop the server died during: its exit code,
+what it means, the facts behind the verdict and the run's last log lines; the newest 20
+are kept) and `assay\` (the copy of the world a stop's integrity check runs on, removed
+after the check). The id is the SHA-1
 of the install's path, so moving an install leaves its old folder behind; the manager
 then offers it for adoption.
 
 From its start it reports the server's state: Unknown until it has looked, then
 Stopped, Foreign (a server it didn't start or can't verify), or Running / Starting /
-Stopping for the run it manages, with the last run's exit classified (stopped outside
-Mosaic, unverified, or crashed). It never touches a server. A Foreign server is managed
-only after an explicit `adopt`, which records it and nothing more. `discard_ledger`
+Stopping / Stalled for the run it manages, with the last run's exit classified (stopped
+by Mosaic and verified, stopped outside Mosaic, unverified, or crashed). It touches a
+server only when asked to stop or force it, and never a Foreign one. A Foreign server
+is managed only after an explicit `adopt`, which records it and nothing more. `discard_ledger`
 and `adopt_ledger` are methods on the pipe; they have no CLI subcommand yet.
 
 The workspace build script (`npm run build`) will build apps when they acquire

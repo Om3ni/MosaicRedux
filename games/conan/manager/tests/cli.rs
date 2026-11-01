@@ -89,3 +89,37 @@ async fn cli_status_and_adopt_follow_the_manager_across_a_restart() {
     assert_eq!(running["server"]["origin"], json!("adopted"));
     drop(restarted);
 }
+
+/// Starts a manager on the stage and adopts its server through the CLI, as a person would.
+async fn adopt_through_the_cli(stage: &Stage) -> Manager {
+    let manager = Manager::start_at(stage.root.clone());
+    let (mut client, welcome) = Client::connect(&manager.pipe, "test", Role::Observer).await.expect("connect");
+    await_state(&mut client, welcome.snapshot, "foreign").await;
+    let foreign = snapshot(&stage.root);
+    let (pid, created) = (stage.server_pid.to_string(), foreign["server"]["created"].as_str().expect("created").to_string());
+    assert!(cli(&stage.root, "adopt", &["--pid", &pid, "--created", &created]).status.success());
+    await_state(&mut client, foreign, "running").await;
+    manager
+}
+
+#[tokio::test]
+async fn cli_stop_waits_for_the_outcome_and_its_exit_code_says_whether_it_was_verified() {
+    let stage = Stage::start();
+    let manager = adopt_through_the_cli(&stage).await;
+    let stopped = cli(&stage.root, "stop", &[]);
+    assert_eq!(stopped.status.code(), Some(0), "stop: {}", String::from_utf8_lossy(&stopped.stderr));
+    let outcome: Value = serde_json::from_slice(&stopped.stdout).expect("the stop's outcome");
+    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
+    assert_eq!(snapshot(&stage.root)["state"], json!("stopped"), "the CLI returned only once the manager saw the exit");
+    error(&cli(&stage.root, "stop", &[]), "not_running");
+    drop(manager);
+    drop(stage);
+
+    let unclean = Stage::start_with(&[("STANDIN_KEEP_WAL", "1")]);
+    let manager = adopt_through_the_cli(&unclean).await;
+    let stopped = cli(&unclean.root, "stop", &[]);
+    assert_eq!(stopped.status.code(), Some(3), "stopped, but not verified");
+    let outcome: Value = serde_json::from_slice(&stopped.stdout).expect("the stop's outcome");
+    assert_eq!(outcome["reason"], json!("wal_left_behind"));
+    drop(manager);
+}

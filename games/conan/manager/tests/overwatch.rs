@@ -5,6 +5,7 @@
 //! every manager keeps its records in a scratch `LOCALAPPDATA`.
 
 mod common;
+mod helm;
 mod stage;
 
 use std::fs::{self, OpenOptions};
@@ -12,78 +13,24 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Manager, data_root, remove_install, scratch_folder, scratch_install};
+use common::{Manager, remove_install, scratch_folder, scratch_install};
+use helm::{adopt, adopted, connect, journal_events, ledger, quarters, reason_is, settle, state_is};
 use mosaic_conan::install::Install;
 use mosaic_core::conduit::client::Client;
-use mosaic_core::conduit::{Error, Role, code as conduit_code};
+use mosaic_core::conduit::{Role, code as conduit_code};
 use serde_json::{Value, json};
 use stage::Stage;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE;
 
-/// How long a test waits for the manager to see a change. Its own tick is one second.
-const PATIENCE: Duration = Duration::from_secs(20);
-
-async fn connect(manager: &Manager) -> (Client, Value) {
-    let (client, welcome) = Client::connect(&manager.pipe, "test", Role::Operator).await.expect("connect");
-    (client, welcome.snapshot)
-}
-
-/// Reads snapshots until one satisfies `wanted`, starting from `snapshot`.
-async fn settle(client: &mut Client, mut snapshot: Value, wanted: impl Fn(&Value) -> bool) -> Value {
-    let waited = tokio::time::timeout(PATIENCE, async {
-        while !wanted(&snapshot) {
-            snapshot = client.next_event().await.expect("the next snapshot").1;
-        }
-        snapshot
-    });
-    waited.await.expect("the manager never reached the expected state")
-}
-
-fn state_is(state: &'static str) -> impl Fn(&Value) -> bool {
-    move |snapshot| snapshot["state"] == json!(state)
-}
-
-fn reason_is(reason: &'static str) -> impl Fn(&Value) -> bool {
-    move |snapshot| snapshot["reason"] == json!(reason)
-}
-
 /// The run the ledger on disk names, or null.
 fn ledger_run(install: &Path) -> Value {
-    let ledger: Value = serde_json::from_slice(&fs::read(quarters(install).join("ledger.json")).expect("ledger")).expect("json");
-    ledger["run"].clone()
+    ledger(install)["run"].clone()
 }
 
 /// Holds a log so that nothing else can read it, as an editor or a scanner might. The
 /// stand-in, which opened it to write, still can.
 fn shut_out_readers(log: &Path) -> fs::File {
     OpenOptions::new().read(true).share_mode(FILE_SHARE_WRITE).open(log).expect("hold the log")
-}
-
-async fn adopt(client: &mut Client, snapshot: &Value) -> Result<Value, Error> {
-    let server = &snapshot["server"];
-    client.call("adopt", json!({"pid": server["pid"], "created": server["created"]})).await
-}
-
-/// The install's data folder in a manager's scratch `LOCALAPPDATA`.
-fn quarters(install: &std::path::Path) -> PathBuf {
-    let install = Install::open(install).expect("open install");
-    data_root(install.root()).join("Mosaic").join("conan").join(install.id())
-}
-
-fn journal_events(install: &std::path::Path) -> Vec<String> {
-    let text = fs::read_to_string(quarters(install).join("journal.jsonl")).expect("journal");
-    text.lines()
-        .map(|line| serde_json::from_str::<Value>(line).expect("a JSON line")["event"].as_str().expect("event").to_string())
-        .collect()
-}
-
-/// Starts a manager on the stage, adopts its Foreign server and waits for Running.
-async fn adopted(stage: &Stage) -> (Manager, Client) {
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
-    let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
-    adopt(&mut client, &foreign).await.expect("adopt");
-    (manager, client)
 }
 
 #[tokio::test]
@@ -259,7 +206,8 @@ async fn an_exit_while_the_manager_was_down_is_classified_from_the_log_and_the_w
         let manager = Manager::start_at(stage.root.clone());
         let (mut client, snapshot) = connect(&manager).await;
         let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
-        assert_eq!(stopped["last_exit"]["class"], json!(class), "{variations:?} crash={crash}");
+        let memoir = fs::read_to_string(quarters(&stage.root).join("memoir.log")).expect("manager diagnostics");
+        assert_eq!(stopped["last_exit"]["class"], json!(class), "{variations:?} crash={crash}; exit={}; memoir={memoir}", stopped["last_exit"]);
         assert_eq!(stopped["last_exit"]["reason"], reason);
         assert_eq!(stopped["last_exit"]["exit_code"], Value::Null, "nobody watched it, so the code is gone");
         assert!(journal_events(&stage.root).iter().any(|event| event == "run_exited_unwatched"));
