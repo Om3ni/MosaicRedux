@@ -9,6 +9,7 @@ import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
 import type { Preflight } from "./Preflight";
 import type { Snapshot } from "./Snapshot";
+import type { StartRequested } from "./StartRequested";
 import type { StopRequested } from "./StopRequested";
 
 /**
@@ -31,6 +32,14 @@ discard_ledger: Method<NoParams, Discarded>,
  * install was moved (D1).
  */
 adopt_ledger: Method<AdoptLedgerParams, LedgerAdopted>, 
+/**
+ * Start the server (lifecycle §3, `conan-recovery.md` §4.1): the preflight, then the
+ * stub, created suspended and recorded before it runs, then resumed. Answers at once
+ * with the start's `op_id` and the warnings it goes ahead despite; its stages arrive as
+ * `op_progress`, and its outcome as `op_done`. Refused, with the preflight's first
+ * refusal, when anything would refuse it. A start already under way is joined.
+ */
+start: Method<NoParams, StartRequested>, 
 /**
  * Stop the managed server the vendor's way, `WM_CLOSE` to its control window
  * (lifecycle §4). Answers at once with the stop's `op_id`; its progress arrives as

@@ -196,3 +196,11 @@ launcher's close did not end it. See the same smoke file's later update.
 Mosaic's first live stop (`conan-live-stop-2026-10-26.md`) ran with this launcher open and its
 Zombie Check on at 300 s. The launcher called the healthy shutdown a zombie for 3 min 40 s
 (log silent 3 min 41 s); the stop completed and verified 80 s short of the launcher's kill.
+
+## Updated 2026-11-08: the control window doesn't always vanish at once
+
+The "control window gone, within 0.18 s of the request" row above held for this launcher's
+stop. A server Mosaic started kept its control window for 65 s after `Engine exit requested`,
+until about a second before it exited (`conan-start-2026-11-08.md`, finding 6). The window's
+disappearance is not a reliable early sign that a stop was taken; `Engine exit requested` in
+the run's log was.

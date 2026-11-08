@@ -6,7 +6,7 @@
 
 use crate::assay::Assay;
 use crate::census::Role;
-use crate::ledger::{Origin, Read as LedgerRead, RecordedRun, StopRecord};
+use crate::ledger::{Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, StopRecord};
 use crate::run_log::Said;
 
 /// A process the census found running from the install, with its facts.
@@ -154,6 +154,17 @@ pub enum ExitClass {
     Crashed,
 }
 
+impl ExitClass {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExitClass::StoppedOutsideMosaic => "stopped_outside_mosaic",
+            ExitClass::StoppedByMosaic => "stopped_by_mosaic",
+            ExitClass::StoppedUnverified => "stopped_unverified",
+            ExitClass::Crashed => "crashed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Exit {
     pub class: ExitClass,
@@ -185,7 +196,7 @@ const EXIT_UNCLEAN: &str = "exit_unclean";
 const EXIT_CODE_NONZERO: &str = "exit_code_nonzero";
 
 /// What the reckoning asks of the ledger.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
     None,
     /// The recorded run is gone and classified; forget it and its stop.
@@ -195,6 +206,16 @@ pub enum Change {
     /// A stop was prepared but its post was never confirmed; with the window still there,
     /// withdraw it. Recovery never posts a stop by itself (2026-10-29 amendment).
     WithdrawStop,
+    /// The start's server has appeared as its recorded stub's child: record it as the run
+    /// (`conan-recovery.md` §4.1, `identifying`).
+    Identify(Box<Sighting>),
+    /// The start's stub has gone and no server of its was identified: the start failed.
+    StubGone,
+    /// The start's server is ready: the start is done.
+    CompleteStart,
+    /// A start recorded as `spawning`, with no stub on record: the manager stopped between that
+    /// record and `CreateProcess`'s answer. Abandoned, never retried (§4.1).
+    AbandonStart,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,12 +241,16 @@ pub fn reckon(ledger: &LedgerRead, world: &World) -> Reckoning {
         LedgerRead::Unreadable(_) => return Reckoning::just(Verdict::Unknown(Unknown::LedgerUnreadable)),
         LedgerRead::Newer(_) => return Reckoning::just(Verdict::Unknown(Unknown::LedgerNewer)),
     };
+    let start = ledger.operation.as_deref().filter(|operation| operation.kind == OperationKind::Start);
     let Some(run) = &ledger.run else {
-        return Reckoning::just(unrecorded(world));
+        return match start {
+            Some(start) => awaiting_server(start, world),
+            None => Reckoning::just(unrecorded(world)),
+        };
     };
     let matched = world.sightings.iter().find(|seen| matches(run, seen));
     if let Some(seen) = matched {
-        let mut reckoning = living(run, ledger.stop.as_deref(), seen, world);
+        let mut reckoning = living(run, ledger.stop.as_deref(), start.is_some(), seen, world);
         if world.stalled {
             reckoning.verdict = Verdict::Stalled(Box::new(reckoning.verdict));
         }
@@ -265,8 +290,40 @@ fn unrecorded(world: &World) -> Verdict {
     Verdict::Stopped
 }
 
-/// Table 2: a matched, living run. Identity is not readiness.
-fn living(run: &RecordedRun, stop: Option<&StopRecord>, seen: &Sighting, world: &World) -> Reckoning {
+/// A start under way whose server isn't on record yet (`conan-recovery.md` §4.1): the recorded
+/// stub, and the server it starts, are the start's own, never Foreign.
+fn awaiting_server(start: &Operation, world: &World) -> Reckoning {
+    let Some(stub) = &start.stub else {
+        return Reckoning { verdict: unrecorded(world), exit: None, change: Change::AbandonStart };
+    };
+    let stub_alive = world.sightings.iter().any(|seen| {
+        seen.role == Role::Stub && seen.pid == stub.pid && seen.created == stub.created && seen.image == stub.image
+    });
+    let servers: Vec<&Sighting> = world.sightings.iter().filter(|seen| seen.role == Role::Server).collect();
+    // The stub's own child: its parent is the stub, and it was created after it (the census's
+    // `started_by_stub`, which a parent PID alone can't prove).
+    let ours: Vec<&Sighting> = servers
+        .iter()
+        .copied()
+        .filter(|seen| seen.started_by_stub && seen.parent == stub.pid && seen.created >= stub.created)
+        .collect();
+    match (stub_alive, ours.as_slice()) {
+        (true, [server]) if servers.len() == 1 => {
+            Reckoning { verdict: Verdict::Starting, exit: None, change: Change::Identify(Box::new((*server).clone())) }
+        }
+        (true, []) if servers.is_empty() => Reckoning::just(Verdict::Starting),
+        // Another server from the install beside the start's own, or more than one of its: the
+        // facts don't say which is which.
+        (true, _) => Reckoning::just(Verdict::Unknown(Unknown::SeveralServers)),
+        // The stub has gone and no server of its was identified. A server whose stub has gone
+        // can't be proven the start's own: it's reckoned as found, Foreign.
+        (false, _) => Reckoning { verdict: unrecorded(world), exit: None, change: Change::StubGone },
+    }
+}
+
+/// Table 2: a matched, living run. Identity is not readiness. `starting`: the run's own start
+/// is still under way (§4.1, `starting`).
+fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &Sighting, world: &World) -> Reckoning {
     match (stop, seen.control_window) {
         // An unconfirmed force may have been refused or accepted before the manager died.
         // Do not withdraw its evidence, repeat the call, or claim the run is stopping.
@@ -275,17 +332,23 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, seen: &Sighting, world: 
         // without confirmation is never posted by recovery; if the window still stands it
         // is withdrawn, and if the window went away its delivery remains unknown.
         (Some(stop), true) if world.stop_posted_here || stop.posted => Reckoning::just(Verdict::Stopping),
-        (Some(_), true) => Reckoning { change: Change::WithdrawStop, ..living(run, None, seen, world) },
+        (Some(_), true) => Reckoning { change: Change::WithdrawStop, ..living(run, None, starting, seen, world) },
         (Some(stop), false) if world.stop_posted_here || stop.posted => Reckoning {
             verdict: Verdict::Stopping,
             exit: None,
             change: if stop.acknowledged { Change::None } else { Change::AcknowledgeStop },
         },
         (Some(_), false) => Reckoning::just(Verdict::Unknown(Unknown::StopDeliveryUnconfirmed)),
+        // A run its own start is booting has no window for its first seconds (boot evidence,
+        // finding 4): Starting. D3 is for a run Mosaic hasn't just spawned.
+        (None, false) if starting => Reckoning::just(Verdict::Starting),
         (None, false) => Reckoning::just(Verdict::Unknown(Unknown::AliveNoControlWindow)),
         (None, true) => {
             let said = world.said;
             let ready = said.is_some_and(|said| owns(seen, said.game_port) && owns(seen, said.query_port));
+            if ready && starting {
+                return Reckoning { verdict: Verdict::Running, exit: None, change: Change::CompleteStart };
+            }
             Reckoning::just(match (ready, run.origin, said) {
                 (true, ..) => Verdict::Running,
                 (false, Origin::Spawned, _) => Verdict::Starting,
@@ -362,7 +425,8 @@ pub fn verify(exit: Exit, assay: &Assay) -> Exit {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ledger::Ledger;
+    use crate::ledger::{Ledger, SpawnedStub, StartStage};
+    use crate::standing_orders::Ports;
 
     const IMAGE: &str = r"C:\Conan\ConanSandbox\Binaries\Win64\ConanSandboxServer-Win64-Shipping.exe";
 
@@ -474,6 +538,81 @@ mod tests {
         assert_eq!((stopping.verdict, stopping.change), (Verdict::Stopping, Change::AcknowledgeStop));
         let acknowledged = reckon(&ledger(Some(recorded(7, Origin::Adopted)), Some(stop(true))), &world(vec![windowless], Some(READY)));
         assert_eq!((acknowledged.verdict, acknowledged.change), (Verdict::Stopping, Change::None));
+    }
+
+    fn start(stage: StartStage, stub: Option<u32>) -> Operation {
+        Operation {
+            op_id: "start-1".into(),
+            kind: OperationKind::Start,
+            requested_at: "2026-11-08T00:00:00Z".into(),
+            stage,
+            ports: Ports { game: 7777, query: 27015 },
+            stub: stub.map(|pid| SpawnedStub { pid, created: 1_000 + u64::from(pid), image: r"C:\Conan\ConanSandboxServer.exe".into(), thread: 42 }),
+        }
+    }
+
+    fn starting(run: Option<RecordedRun>, operation: Operation) -> LedgerRead {
+        LedgerRead::Fine(Ledger { run, operation: Some(Box::new(operation)), ..Ledger::new(r"C:\Conan".into()) })
+    }
+
+    /// The stub's child: created after it, with the stub as its parent.
+    fn child_of(stub: u32, pid: u32) -> Sighting {
+        Sighting { parent: stub, ..server(pid) }
+    }
+
+    #[test]
+    fn a_start_s_own_stub_and_server_are_never_foreign() {
+        let record = starting(None, start(StartStage::Identifying, Some(6)));
+        assert_eq!(reckon(&record, &world(vec![stub(6)], None)), Reckoning::just(Verdict::Starting), "its server not yet");
+        let found = reckon(&record, &world(vec![stub(6), child_of(6, 7)], None));
+        assert_eq!((found.verdict, found.change), (Verdict::Starting, Change::Identify(Box::new(child_of(6, 7)))));
+        // A server that isn't the stub's child: the facts don't say which is the start's.
+        let stranger = child_of(99, 8);
+        assert_eq!(reckon(&record, &world(vec![stub(6), stranger], None)).verdict, Verdict::Unknown(Unknown::SeveralServers));
+        let both = world(vec![stub(6), child_of(6, 7), child_of(99, 8)], None);
+        assert_eq!(reckon(&record, &both).verdict, Verdict::Unknown(Unknown::SeveralServers));
+        // The stub has gone and no server of its was identified: the start failed.
+        let gone = reckon(&record, &world(vec![], None));
+        assert_eq!((gone.verdict, gone.change), (Verdict::Stopped, Change::StubGone));
+        // Another process now has the stub's PID: it isn't the stub.
+        let mut reused = stub(6);
+        reused.created += 1;
+        let replaced = reckon(&record, &world(vec![reused.clone()], None));
+        assert_eq!((replaced.verdict, replaced.change), (Verdict::Foreign(reused), Change::StubGone));
+        // The stub's server whose stub has gone can't be proven the start's own.
+        let orphan = reckon(&record, &world(vec![child_of(6, 7)], None));
+        assert_eq!((orphan.verdict, orphan.change), (Verdict::Foreign(child_of(6, 7)), Change::StubGone));
+    }
+
+    #[test]
+    fn a_spawn_interrupted_before_its_stub_was_recorded_is_abandoned_never_retried() {
+        let record = starting(None, start(StartStage::Spawning, None));
+        // Whatever exists is reckoned as found: a suspended stub no record names is Foreign (proof 6).
+        let found = reckon(&record, &world(vec![stub(6)], None));
+        assert_eq!((found.verdict, found.change), (Verdict::Foreign(stub(6)), Change::AbandonStart));
+        assert_eq!(reckon(&record, &World::default()).change, Change::AbandonStart);
+    }
+
+    #[test]
+    fn a_start_s_run_is_starting_without_its_window_and_done_when_ready() {
+        let record = starting(Some(recorded(7, Origin::Spawned)), start(StartStage::Starting, Some(6)));
+        let early = Sighting { control_window: false, udp_ports: vec![], ..server(7) };
+        assert_eq!(reckon(&record, &world(vec![early], None)), Reckoning::just(Verdict::Starting), "no window for its first seconds");
+        let booting = Sighting { udp_ports: vec![7777], ..server(7) };
+        assert_eq!(reckon(&record, &world(vec![booting], Some(READY))), Reckoning::just(Verdict::Starting));
+        let ready = reckon(&record, &world(vec![server(7)], Some(READY)));
+        assert_eq!((ready.verdict, ready.change), (Verdict::Running, Change::CompleteStart));
+        let still = World { stalled: true, ..world(vec![server(7)], Some(READY)) };
+        let stalled = reckon(&record, &still);
+        assert_eq!((stalled.verdict, stalled.change), (Verdict::Stalled(Box::new(Verdict::Running)), Change::CompleteStart));
+        // With no start on record, a windowless run is D3, as before.
+        let windowless = Sighting { control_window: false, ..server(7) };
+        let d3 = reckon(&ledger(Some(recorded(7, Origin::Spawned)), None), &world(vec![windowless], None));
+        assert_eq!(d3.verdict, Verdict::Unknown(Unknown::AliveNoControlWindow));
+        // A start's run that dies is classified as any run is: a spawned crash may be recovered.
+        let died = reckon(&record, &world(vec![], Some(Said { closed: false, ..READY })));
+        assert_eq!((died.verdict, died.change.clone()), (Verdict::Stopped, Change::ClearRun));
+        assert_eq!(died.exit.map(|exit| (exit.class, exit.recoverable)), Some((ExitClass::Crashed, true)));
     }
 
     #[test]

@@ -40,3 +40,9 @@ ports on the command line, not in a config file". The ports are the app's own se
 
 7778 and 14001 are bound beside the query port (`conan-boot-process-facts.md` finding 5).
 Their roles, and whether they move with `-Port`, are unknown.
+
+## Updated 2026-11-08: the switches are honoured
+
+The first Mosaic start booted the DSL install with `-Port=7787 -QueryPort=27025`, and the server
+bound and announced exactly those (`conan-start-2026-11-08.md`, finding 1). The second
+game-side port moved with the game port, to 7788; 14001 didn't move (finding 2).

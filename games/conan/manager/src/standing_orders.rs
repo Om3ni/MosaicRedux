@@ -9,7 +9,7 @@
 use std::fs;
 use std::io::ErrorKind;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Code, Error, Result};
 use crate::quarters::Quarters;
@@ -27,7 +27,7 @@ pub struct StandingOrders {
 }
 
 /// The instance's UDP ports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ports {
     pub game: u16,

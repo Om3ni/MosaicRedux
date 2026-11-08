@@ -12,8 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
+use mosaic_conan::census;
 use mosaic_conan::install::Install;
-use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use mosaic_conan::os::process::{self, Opened};
+use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM};
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+};
 use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
 use windows_sys::core::BOOL;
@@ -137,6 +142,114 @@ impl Drop for Stage {
         }
         remove_install(&self.root);
     }
+}
+
+/// An install laid out with the stand-in and nothing running, for a manager to start it
+/// itself. It holds the stage lock, as a running stage does, and when it's dropped it ends
+/// whatever runs from the install, whoever started it.
+pub struct EmptyStage {
+    _one_at_a_time: MutexGuard<'static, ()>,
+    pub root: PathBuf,
+    others: Vec<Child>,
+}
+
+impl EmptyStage {
+    pub fn new() -> EmptyStage {
+        let one_at_a_time = STAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        EmptyStage { _one_at_a_time: one_at_a_time, root: lay_out(), others: Vec::new() }
+    }
+
+    /// A stub created suspended with a start's arguments, as a manager that stopped between
+    /// recording a start and resuming its stub would leave it: its PID and its first thread.
+    pub fn suspended_stub(&mut self, ports: [u16; 2]) -> (u32, u32) {
+        let child = Command::new(self.root.join("ConanSandboxServer.exe"))
+            .args([format!("-Port={}", ports[0]), format!("-QueryPort={}", ports[1])])
+            .creation_flags(CREATE_SUSPENDED)
+            .spawn()
+            .expect("start a suspended stub");
+        let pid = child.id();
+        self.others.push(child);
+        (pid, first_thread(pid))
+    }
+}
+
+impl Drop for EmptyStage {
+    fn drop(&mut self) {
+        end_all_from(&self.root);
+        for other in &mut self.others {
+            let _ = other.kill();
+            let _ = other.wait();
+        }
+        remove_install(&self.root);
+    }
+}
+
+/// Test-only: ends every process running from the install, whoever started it, and waits
+/// until each has gone, so its files can be removed.
+pub fn end_all_from(root: &Path) {
+    let Ok(install) = Install::open(root) else { return };
+    let Ok(found) = census::take(&install) else { return };
+    for resident in &found.residents {
+        terminate(resident.identity.pid);
+    }
+    for resident in &found.residents {
+        // Test-only cleanup: Windows ends a terminated process asynchronously.
+        for _ in 0..200 {
+            if resident.handle.has_exited().unwrap_or(true) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    }
+}
+
+/// Whether the process is alive now.
+pub fn alive(pid: u32) -> bool {
+    match process::open(pid).expect("open the process") {
+        Opened::Open(process) => !process.has_exited().expect("its exit state"),
+        Opened::Gone | Opened::Denied => false,
+    }
+}
+
+/// A process's creation time, as FILETIME ticks.
+pub fn created_of(pid: u32) -> u64 {
+    match process::open(pid).expect("open the process") {
+        Opened::Open(process) => process.times().expect("its times").created,
+        Opened::Gone | Opened::Denied => panic!("process {pid} can't be read"),
+    }
+}
+
+/// The CPU time a process has used, in 100 ns units: none, for one never resumed.
+pub fn cpu_time(pid: u32) -> u64 {
+    match process::open(pid).expect("open the process") {
+        Opened::Open(process) => {
+            let times = process.times().expect("its times");
+            times.kernel + times.user
+        }
+        Opened::Gone | Opened::Denied => panic!("process {pid} can't be read"),
+    }
+}
+
+/// The id of a process's first thread: for one created suspended, its only one.
+fn first_thread(pid: u32) -> u32 {
+    // SAFETY: no pointer arguments; the snapshot is closed below.
+    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) };
+    assert_ne!(snapshot, INVALID_HANDLE_VALUE, "a thread snapshot");
+    let mut entry = THREADENTRY32 { dwSize: size_of::<THREADENTRY32>() as u32, ..Default::default() };
+    let mut found = None;
+    // SAFETY: a valid snapshot, and an entry whose size is set.
+    let mut more = unsafe { Thread32First(snapshot, &mut entry) } != 0;
+    while more {
+        if entry.th32OwnerProcessID == pid {
+            found = Some(entry.th32ThreadID);
+            break;
+        }
+        // SAFETY: as above.
+        more = unsafe { Thread32Next(snapshot, &mut entry) } != 0;
+    }
+    // SAFETY: the snapshot handle opened above.
+    unsafe { CloseHandle(snapshot) };
+    found.expect("the suspended stub's thread")
 }
 
 /// Starts the stand-in stub, which starts its server; returns once the server is ready.

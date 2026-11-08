@@ -2,8 +2,9 @@
 //! the ledger and the world (`conan-recovery.md` §3); from then on it keeps the state true. It
 //! watches the run it knows (its process handle, control window, ports and log) and re-takes
 //! the census while it knows of none. It carries out the commands that change the record or
-//! the server (Adopt, Discard, Adopt-ledger, Stop, Force) and answers the start preflight. It
-//! publishes every change as a snapshot, and journals every decision with its reason.
+//! the server (Adopt, Discard, Adopt-ledger, Start, Stop, Force) and answers the start
+//! preflight. It publishes every change as a snapshot, and journals every decision with its
+//! reason.
 //!
 //! It runs on its own thread, the watchkeeper, because every observation is a blocking
 //! Windows call. Its one clock is how often it looks (`TICK`). No transition is triggered by
@@ -18,7 +19,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TrySendError, sync
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use mosaic_core::conduit::Error as WireError;
+use mosaic_core::conduit::{Error as WireError, code as conduit_code};
 use serde_json::json;
 use tokio::sync::oneshot;
 
@@ -31,22 +32,29 @@ use crate::identity::{self, CreationTime, ProcessIdentity, Recheck};
 use crate::inquest::{self, Inquiry, LastSeen};
 use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::journal::Journal;
-use crate::ledger::{self, ExitRecord, Footprint, Ledger, Origin, Read as LedgerRead, RecordedRun, StopRecord};
+use crate::ledger::{
+    self, ExitRecord, Footprint, Ledger, Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, SpawnedStub,
+    StartStage, StopRecord,
+};
 use crate::memoir::Memoir;
 use crate::muster;
 use crate::os::endpoint::{self, Protocol};
-use crate::os::process::{Peaks, Process};
+use crate::os::process::{self, Opened, Peaks, Process};
+use crate::os::spawn;
 use crate::os::terminate::{self, Termination};
 use crate::os::window::{self, Closing};
 use crate::protocol::{
     Activity, AdoptLedgerParams, AdoptParams, Adopted, AssayFacts, AssayResult, Can, Discarded, Event, ExitFacts,
-    ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpProgress, OrphanFacts, Permission,
-    Preflight, ServerFacts, State, StopFacts, StopOutcome, StopRequested, code,
+    ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpOutcome, OpProgress, OpResult,
+    OrphanFacts, Permission, Preflight, ServerFacts, StartFacts, StartRequested, Started, State, StopFacts,
+    StopRequested, code,
 };
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
 use crate::reckoning::{self, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
+use crate::reveille;
 use crate::run_log::{self, Heard, Said, Tail};
+use crate::standing_orders::Ports;
 use crate::vitals;
 
 /// How often the watchkeeper looks when nothing asks it to.
@@ -62,6 +70,7 @@ enum Order {
     Adopt(AdoptParams, Reply<Adopted>),
     DiscardLedger(Reply<Discarded>),
     AdoptLedger(AdoptLedgerParams, Reply<LedgerAdopted>),
+    Start(Reply<StartRequested>),
     Stop(Reply<StopRequested>),
     ForceStop(ForceStopParams, Reply<StopRequested>),
     Preflight(Reply<Preflight>),
@@ -94,6 +103,10 @@ impl Orders {
 
     pub async fn adopt_ledger(&self, params: AdoptLedgerParams) -> std::result::Result<LedgerAdopted, WireError> {
         self.ask(|reply| Order::AdoptLedger(params, reply)).await
+    }
+
+    pub async fn start(&self) -> std::result::Result<StartRequested, WireError> {
+        self.ask(Order::Start).await
     }
 
     pub async fn stop(&self) -> std::result::Result<StopRequested, WireError> {
@@ -222,8 +235,11 @@ struct Watchkeeper {
     stop_posted: Option<String>,
     /// TerminateProcess returned success; a failed proof write is retried before looking.
     force_accepted: Option<(String, String)>,
-    /// A finished stop's outcome, announced once the snapshot that holds it is published.
-    done: Option<OpDone>,
+    /// The stub this manager process spawned, held until its server is identified, so its exit
+    /// code is known if it dies first.
+    stub: Option<Process>,
+    /// Finished operations' outcomes, announced once the snapshot that holds them is published.
+    done: Vec<OpDone>,
 }
 
 impl Watchkeeper {
@@ -253,7 +269,8 @@ impl Watchkeeper {
             pulse: Pulse::default(),
             stop_posted: None,
             force_accepted: None,
-            done: None,
+            stub: None,
+            done: Vec::new(),
         };
         keeper.refresh_orphans();
         keeper
@@ -320,7 +337,7 @@ impl Watchkeeper {
         {
             self.bulletin.announce(Event::OpProgress(progress));
         }
-        if let Some(done) = self.done.take() {
+        for done in std::mem::take(&mut self.done) {
             self.bulletin.announce(Event::OpDone(done));
         }
     }
@@ -338,6 +355,10 @@ impl Watchkeeper {
                     let vitals = vitals::sample(&watched.process);
                     let cpu = vitals.cpu?;
                     self.pulse.feel(Reading { cpu: cpu.kernel + cpu.user, io: vitals.io? });
+                }
+                let run = self.bound(run)?;
+                if let Some(watched) = &mut self.watched {
+                    watched.run = run.clone();
                 }
                 if !self.hear(&run)? {
                     return Ok(reading_back());
@@ -393,8 +414,9 @@ impl Watchkeeper {
             LedgerRead::Fine(ledger) => ledger.run.clone(),
             _ => None,
         };
-        match &recorded {
+        match recorded {
             Some(run) => {
+                let run = &self.bound(run)?;
                 if occupied && !self.sightings.iter().any(|seen| reckoning::matches(run, seen)) {
                     let servers: Vec<u32> = self.sightings.iter().filter(|seen| seen.role == Role::Server).map(|seen| seen.pid).collect();
                     self.memoir.note(format!(
@@ -413,7 +435,10 @@ impl Watchkeeper {
                     return Ok(reading_back());
                 }
             }
-            None => self.said = None,
+            None => {
+                self.said = None;
+                self.resume_recorded_stub()?;
+            }
         }
         self.wal = assay::wal_present(&self.install)?;
         if self.wal && !occupied {
@@ -434,6 +459,57 @@ impl Watchkeeper {
             _ => false,
         };
         World { stalled: self.watched.is_some() && self.pulse.stalled(), stop_posted_here: posted_here, ..World::default() }
+    }
+
+    /// A run Mosaic spawned is identified within a look of its creation, often before its log
+    /// has opened: its binding (`conan-recovery.md` §2.1) is made at the first look that finds
+    /// the log, from the log's start. A write that fails is tried again at the next look.
+    fn bound(&mut self, run: RecordedRun) -> Result<RecordedRun> {
+        if run.log_open_stamp.is_some() || run.origin != Origin::Spawned {
+            return Ok(run);
+        }
+        let Some((path, stamp)) = run_log::find_by_creation(&self.install, Ticks(run.created))? else { return Ok(run) };
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(run) };
+        if ledger.run.as_ref() != Some(&run) {
+            return Ok(run);
+        }
+        let next = Ledger { run: Some(RecordedRun { log_open_stamp: Some(stamp.clone()), log_offset: Some(0), ..run.clone() }), ..ledger.clone() };
+        match self.keep(next) {
+            Ok(()) => {
+                self.record("log_bound", json!({"pid": run.pid, "log": path.display().to_string(), "log_open_stamp": stamp}));
+                Ok(RecordedRun { log_open_stamp: Some(stamp), log_offset: Some(0), ..run })
+            }
+            Err(error) => {
+                self.ledger_failure = Some(error.to_string());
+                Ok(run)
+            }
+        }
+    }
+
+    /// A start recorded as `spawned` may not have been resumed before its manager stopped. Its
+    /// stub, proven the recorded one by this look's census, has its first thread resumed; a
+    /// thread that already runs is left as it is, so this is safe to repeat
+    /// (`conan-recovery.md` §4.1 and its amendment of 2026-11-08). Then `identifying` is
+    /// recorded; a write that fails is tried again at the next look.
+    fn resume_recorded_stub(&mut self) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let Some(operation) = ledger.operation.as_deref().filter(|operation| operation.stage == StartStage::Spawned) else {
+            return Ok(());
+        };
+        let Some(stub) = operation.stub.clone() else { return Ok(()) };
+        let (ledger, operation) = (ledger.clone(), operation.clone());
+        // A stub that has gone is the reckoning's to judge: the start failed.
+        if !self.sightings.iter().any(|seen| is_stub(&stub, seen)) {
+            return Ok(());
+        }
+        let found = spawn::resume_recorded(stub.pid, stub.thread)?;
+        self.memoir.note(format!("overwatch: start {}: recorded stub {} resumed on recovery: {found:?}", operation.op_id, stub.pid));
+        self.record("stub_resumed", json!({"op_id": operation.op_id, "pid": stub.pid, "found": format!("{found:?}")}));
+        let next = Ledger { operation: Some(Box::new(Operation { stage: StartStage::Identifying, ..operation })), ..ledger };
+        if let Err(error) = self.keep(next) {
+            self.ledger_failure = Some(error.to_string());
+        }
+        Ok(())
     }
 
     /// Reads the recorded run's log on, into `said` (None: no file carries its stamp). False
@@ -462,7 +538,7 @@ impl Watchkeeper {
     }
 
     fn apply(&mut self, reckoning: &Reckoning) -> Result<()> {
-        match reckoning.change {
+        match &reckoning.change {
             Change::None => {}
             Change::ClearRun => {
                 let run = match &self.ledger {
@@ -484,8 +560,149 @@ impl Watchkeeper {
                 }
             }
             Change::WithdrawStop => self.withdraw_stop()?,
+            Change::Identify(server) => self.identify(server)?,
+            Change::StubGone => self.stub_gone()?,
+            Change::CompleteStart => self.complete_start()?,
+            Change::AbandonStart => self.abandon_start()?,
         }
         Ok(())
+    }
+
+    /// The start's server, found as its stub's child, becomes the recorded run
+    /// (`conan-recovery.md` §4.1, `identifying` → `starting`), bound to its log when the log
+    /// has opened, and is watched by its own handle from now on, as any run is.
+    fn identify(&mut self, server: &Sighting) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let ledger = ledger.clone();
+        let Some(operation) = ledger.operation.clone() else { return Ok(()) };
+        let Some(stub) = operation.stub.clone() else { return Ok(()) };
+        let log = run_log::find_by_creation(&self.install, Ticks(server.created))?;
+        let run = RecordedRun {
+            pid: server.pid,
+            created: server.created,
+            image: server.image.clone(),
+            stub_pid: Some(stub.pid),
+            stub_created: Some(stub.created),
+            log_open_stamp: log.as_ref().map(|(_, stamp)| stamp.clone()),
+            // The run's whole log is its own: it opened the file.
+            log_offset: log.as_ref().map(|_| 0),
+            origin: Origin::Spawned,
+        };
+        let op_id = operation.op_id.clone();
+        let starting = Operation { stage: StartStage::Starting, ..*operation };
+        self.keep(Ledger { run: Some(run.clone()), operation: Some(Box::new(starting)), ..ledger })?;
+        self.stub = None;
+        // Its handle, opened now and proven the same process by its creation time (this look's
+        // census proved its path). Should it not open, the next look's census finds the run as
+        // it finds any recorded one, or reckons it gone.
+        if let Ok(Opened::Open(handle)) = process::open(server.pid)
+            && handle.times().is_ok_and(|times| times.created == server.created)
+        {
+            self.watched = Some(Watched { run, process: handle, sighting: server.clone() });
+            self.pulse = Pulse::default();
+        }
+        let log = log.map(|(path, _)| path.display().to_string());
+        self.memoir.note(format!("overwatch: start {op_id}: server {} identified as stub {}'s child", server.pid, stub.pid));
+        self.record("server_identified", json!({
+            "op_id": op_id,
+            "pid": server.pid,
+            "created": Ticks(server.created).to_string(),
+            "stub_pid": stub.pid,
+            "log": log,
+        }));
+        Ok(())
+    }
+
+    /// The start's stub has gone, and no server of its was identified: the start failed
+    /// (§4.1). Its exit code is known only to the manager process that spawned it.
+    fn stub_gone(&mut self) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let ledger = ledger.clone();
+        let Some(operation) = ledger.operation.clone() else { return Ok(()) };
+        let stub_pid = operation.stub.as_ref().map(|stub| stub.pid);
+        let exit_code = match &self.stub {
+            Some(process) if Some(process.pid()) == stub_pid => match process.exit_code() {
+                Ok(code) => Some(code),
+                Err(error) => {
+                    self.memoir.note(format!("overwatch: start {}: its stub's exit code can't be read: {error}", operation.op_id));
+                    None
+                }
+            },
+            _ => None,
+        };
+        self.keep(Ledger { operation: None, ..ledger })?;
+        self.stub = None;
+        let message = match exit_code {
+            Some(code) => format!("The server's stub exited (code {code}) before its server was identified"),
+            None => "The server's stub exited before its server was identified".to_string(),
+        };
+        let mut error = WireError::new(code::START_FAILED, message)
+            .with("op_id", &operation.op_id)
+            .with("stage", operation.stage.as_str());
+        if let Some(pid) = stub_pid {
+            error = error.with("stub_pid", pid);
+        }
+        if let Some(code) = exit_code {
+            error = error.with("exit_code", code);
+        }
+        self.memoir.note(format!("overwatch: start {} failed: {}", operation.op_id, error.message));
+        self.record("start_failed", json!({"op_id": operation.op_id, "stage": operation.stage, "stub_pid": stub_pid, "stub_exit_code": exit_code}));
+        self.done.push(OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
+        Ok(())
+    }
+
+    /// The start's server is ready (lifecycle §3 step 4): the start is done. Whether it bound
+    /// the ports it was asked for is part of the result, reported, never corrected.
+    fn complete_start(&mut self) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let ledger = ledger.clone();
+        let (Some(operation), Some(run)) = (ledger.operation.clone(), ledger.run.clone()) else { return Ok(()) };
+        self.keep(Ledger { operation: None, ..ledger })?;
+        let said = self.said;
+        let started = Started {
+            pid: run.pid,
+            created: Ticks(run.created).to_string(),
+            game_port: said.and_then(|said| said.game_port),
+            query_port: said.and_then(|said| said.query_port),
+            ports_as_asked: reveille::as_asked(operation.ports, said),
+        };
+        self.memoir.note(format!("overwatch: start {}: server {} is ready", operation.op_id, run.pid));
+        self.record("start_done", json!({
+            "op_id": operation.op_id,
+            "pid": run.pid,
+            "asked": operation.ports,
+            "game_port": started.game_port,
+            "query_port": started.query_port,
+            "ports_as_asked": started.ports_as_asked,
+        }));
+        self.done.push(OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Ok(OpResult::Started(started)) });
+        Ok(())
+    }
+
+    /// A start recorded as `spawning` with no stub on record: the manager stopped between that
+    /// record and `CreateProcess`'s answer. It's abandoned, never retried (§4.1); a stub it
+    /// may have left is reckoned as found, Foreign, for the user to end.
+    fn abandon_start(&mut self) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let ledger = ledger.clone();
+        let Some(operation) = ledger.operation.clone() else { return Ok(()) };
+        self.keep(Ledger { operation: None, ..ledger })?;
+        let why = "the manager stopped while the stub was being created, and a start is never retried from there";
+        let error = WireError::new(code::START_INTERRUPTED, format!("The start was interrupted: {why}")).with("op_id", &operation.op_id);
+        self.memoir.note(format!("overwatch: start {} abandoned: {why}", operation.op_id));
+        self.record("start_interrupted", json!({"op_id": operation.op_id, "stage": operation.stage, "why": why}));
+        self.done.push(OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
+        Ok(())
+    }
+
+    /// A stop or a force took the place of a start still under way: one operation at a time
+    /// (`conan-recovery.md` §4). The start's `op_done` says so.
+    fn start_abandoned(&mut self, start: &Operation, by: &str) {
+        let error = WireError::new(code::START_ABANDONED, format!("The start gave way to {by} before its server was ready"))
+            .with("op_id", &start.op_id)
+            .with("by", by);
+        self.record("start_abandoned", json!({"op_id": start.op_id, "stage": start.stage, "by": by}));
+        self.done.push(OpDone { op_id: start.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
     }
 
     /// A prepared stop whose post was never confirmed cannot be delivered by recovery.
@@ -501,7 +718,7 @@ impl Watchkeeper {
             .with("op_id", &op_id);
         self.memoir.note(format!("overwatch: stop {op_id} withdrawn: {why}"));
         self.record("stop_not_delivered", json!({"op_id": op_id, "pid": pid, "code": code::STOP_NOT_DELIVERED, "why": why}));
-        self.done = Some(OpDone { op_id, kind: OpKind::Stop, outcome: StopOutcome::Err(error) });
+        self.done.push(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Err(error) });
         Ok(())
     }
 
@@ -539,9 +756,9 @@ impl Watchkeeper {
     /// `op_done` is announced once the snapshot holding the same outcome is published. A
     /// watched run's memory peaks become the install's footprint in the same write.
     fn end_run(&mut self, run: &RecordedRun, exit: Exit, event: &str, last_seen: Option<LastSeen>, peaks: Option<Peaks>) -> Result<()> {
-        let stop = match &self.ledger {
-            LedgerRead::Fine(ledger) => ledger.stop.clone(),
-            _ => None,
+        let (stop, start) = match &self.ledger {
+            LedgerRead::Fine(ledger) => (ledger.stop.clone(), ledger.operation.clone()),
+            _ => (None, None),
         };
         let op_id = stop.map(|stop| stop.op_id);
         let exit = match (exit.class, &op_id) {
@@ -570,7 +787,8 @@ impl Watchkeeper {
         }));
         if let LedgerRead::Fine(ledger) = &self.ledger {
             let footprint = footprint.or_else(|| ledger.footprint.clone());
-            self.keep(Ledger { run: None, stop: None, last_exit: Some(Box::new(record)), footprint, ..ledger.clone() })?;
+            let next = Ledger { run: None, stop: None, operation: None, last_exit: Some(Box::new(record)), footprint, ..ledger.clone() };
+            self.keep(next)?;
         }
         let why = exit.reason.map(|reason| format!(" ({reason})")).unwrap_or_default();
         self.memoir.note(format!("overwatch: run {} ended: {:?}{why}", run.pid, exit.class));
@@ -578,8 +796,24 @@ impl Watchkeeper {
         self.stop_posted = None;
         self.force_accepted = None;
         self.pulse = Pulse::default();
+        if let Some(start) = start {
+            // The run ended before it was ready: its start failed (lifecycle §3 step 4).
+            let mut error = WireError::new(code::START_FAILED, format!("The server exited before it was ready ({}{why})", exit.class.as_str()))
+                .with("op_id", &start.op_id)
+                .with("stage", start.stage.as_str())
+                .with("pid", run.pid)
+                .with("class", exit.class.as_str());
+            if let Some(reason) = exit.reason {
+                error = error.with("reason", reason);
+            }
+            if let Some(code) = exit.exit_code {
+                error = error.with("exit_code", code);
+            }
+            self.record("start_failed", json!({"op_id": start.op_id, "stage": start.stage, "pid": run.pid, "class": exit.class, "exit_code": exit.exit_code}));
+            self.done.push(OpDone { op_id: start.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
+        }
         if let Some(op_id) = op_id {
-            self.done = Some(OpDone { op_id, kind: OpKind::Stop, outcome: StopOutcome::Ok(facts) });
+            self.done.push(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Ok(OpResult::Stopped(facts)) });
         }
         Ok(())
     }
@@ -725,12 +959,13 @@ impl Watchkeeper {
             Some(unclean) if self.wal && self.verdict == Verdict::Stopped => Some(unclean.facts.clone()),
             _ => None,
         };
-        let (last_exit, stop) = match &self.ledger {
+        let (last_exit, stop, start) = match &self.ledger {
             LedgerRead::Fine(ledger) => {
                 let stop = ledger.run.as_ref().and(ledger.stop.as_deref()).map(StopFacts::from);
-                (ledger.last_exit.as_deref().map(ExitFacts::from), stop)
+                let start = ledger.operation.as_deref().map(StartFacts::from);
+                (ledger.last_exit.as_deref().map(ExitFacts::from), stop, start)
             }
-            _ => (None, None),
+            _ => (None, None, None),
         };
         let activity = self.activity();
         self.bulletin.revise(|snapshot| {
@@ -739,6 +974,7 @@ impl Watchkeeper {
             snapshot.since = since;
             snapshot.server = server;
             snapshot.stop = stop;
+            snapshot.start = start;
             snapshot.activity = activity;
             snapshot.last_exit = last_exit;
             snapshot.unclean_world = unclean_world;
@@ -755,18 +991,44 @@ impl Watchkeeper {
         self.watched.as_ref().and(self.pulse.activity()).map(|moved| Activity { cpu: moved.cpu, io: moved.io })
     }
 
-    /// The stop under way, as `op_progress` tells it: only while its run is watched alive.
+    /// The operation under way, as `op_progress` tells it: a stop only while its run is
+    /// watched alive; a start at every stage.
     fn progress(&self) -> Option<OpProgress> {
-        let LedgerRead::Fine(Ledger { run: Some(_), stop: Some(stop), .. }) = &self.ledger else { return None };
-        self.watched.as_ref()?;
-        Some(OpProgress { op_id: stop.op_id.clone(), kind: OpKind::Stop, activity: self.activity(), acknowledged: stop.acknowledged })
+        let LedgerRead::Fine(ledger) = &self.ledger else { return None };
+        if let (Some(_), Some(stop)) = (&ledger.run, &ledger.stop) {
+            self.watched.as_ref()?;
+            return Some(OpProgress {
+                op_id: stop.op_id.clone(),
+                kind: OpKind::Stop,
+                activity: self.activity(),
+                acknowledged: stop.acknowledged,
+                stage: None,
+            });
+        }
+        let start = ledger.operation.as_deref()?;
+        Some(OpProgress { op_id: start.op_id.clone(), kind: OpKind::Start, activity: self.activity(), acknowledged: false, stage: Some(start.stage) })
+    }
+
+    /// The process the state is about when no run is watched by its handle: the recorded run
+    /// as this look's census saw it (a start's server, in the look that identified it), or a
+    /// start's stub while its server isn't identified yet.
+    fn sighted(&self) -> Option<(&Sighting, Origin)> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return None };
+        if let Some(run) = &ledger.run {
+            return self.sightings.iter().find(|seen| reckoning::matches(run, seen)).map(|seen| (seen, run.origin));
+        }
+        let stub = ledger.operation.as_ref()?.stub.as_ref()?;
+        self.sightings.iter().find(|seen| is_stub(stub, seen)).map(|seen| (seen, Origin::Spawned))
     }
 
     fn server_facts(&self) -> Option<ServerFacts> {
         let (sighting, origin, said) = match (&self.verdict, &self.watched) {
             (Verdict::Foreign(sighting), _) => (sighting, None, None),
             (_, Some(watched)) => (&watched.sighting, Some(watched.run.origin), self.said),
-            _ => return None,
+            _ => {
+                let (seen, origin) = self.sighted()?;
+                (seen, Some(origin), self.said)
+            }
         };
         Some(ServerFacts {
             pid: sighting.pid,
@@ -793,6 +1055,7 @@ impl Watchkeeper {
             adopt: permission(self.may_adopt().map(|_| ())),
             discard_ledger: permission(self.may_discard()),
             adopt_ledger: permission(self.may_adopt_ledger()),
+            start: permission(self.may_start()),
             stop: permission(self.may_stop().map(|_| ())),
             force_stop: permission(self.may_force().map(|_| ())),
         }
@@ -801,8 +1064,13 @@ impl Watchkeeper {
     /// The PID of the managed run a stop would close: alive, with its control window, and no
     /// stop already under way. A stalled run may still be stopped; that's the gentler choice.
     fn may_stop(&self) -> std::result::Result<u32, &'static str> {
-        if let Some(stop) = &ledger_fine(&self.ledger)?.stop {
+        let ledger = ledger_fine(&self.ledger)?;
+        if let Some(stop) = &ledger.stop {
             return Err(if stop.force_pending { code::FORCE_OUTCOME_UNCONFIRMED } else { code::STOPPING });
+        }
+        // A start whose server isn't identified yet has nothing to close.
+        if ledger.operation.is_some() && self.watched.is_none() {
+            return Err(code::STARTING);
         }
         match self.verdict.beneath() {
             Verdict::Running | Verdict::Starting | Verdict::Unknown(Unknown::AliveNotReady | Unknown::LogMissing) => {}
@@ -827,12 +1095,33 @@ impl Watchkeeper {
         }
         match &self.verdict {
             Verdict::Stalled(_) | Verdict::Unknown(Unknown::AliveNoControlWindow) => {}
+            // A start's server with no control window: only a force can end it (lifecycle §4.1).
+            Verdict::Starting if self.watched.as_ref().is_some_and(|watched| !watched.sighting.control_window) => {}
             Verdict::Stopped => return Err(code::NOT_RUNNING),
             Verdict::Foreign(_) => return Err(code::NOT_MANAGED),
             Verdict::Unknown(why) if self.watched.is_none() => return Err(why.code()),
             _ => return Err(code::NOT_STALLED),
         }
         self.watched.as_ref().ok_or(code::NOT_RUNNING)
+    }
+
+    /// Whether a start may begin: the install is Stopped, its ledger reads, and nothing is under
+    /// way. The preflight, which the start runs next, may still refuse it.
+    fn may_start(&self) -> std::result::Result<(), &'static str> {
+        let ledger = ledger_fine(&self.ledger)?;
+        if ledger.operation.is_some() {
+            return Err(code::STARTING);
+        }
+        if ledger.stop.is_some() {
+            return Err(code::STOPPING);
+        }
+        match self.verdict.beneath() {
+            Verdict::Stopped => Ok(()),
+            Verdict::Foreign(_) => Err(code::INSTALL_IN_USE),
+            Verdict::Starting | Verdict::Running | Verdict::Stalled(_) => Err(code::ALREADY_RUNNING),
+            Verdict::Stopping => Err(code::STOPPING),
+            Verdict::Unknown(why) => Err(why.code()),
+        }
     }
 
     /// The Foreign server Adopt would take.
@@ -882,6 +1171,9 @@ impl Watchkeeper {
             Order::AdoptLedger(params, reply) => {
                 let _ = reply.send(self.adopt_ledger(params));
             }
+            Order::Start(reply) => {
+                let _ = reply.send(self.start());
+            }
             Order::Stop(reply) => {
                 let _ = reply.send(self.stop());
             }
@@ -893,6 +1185,125 @@ impl Watchkeeper {
             }
             Order::Wake => {}
         }
+    }
+
+    /// Lifecycle §3 and `conan-recovery.md` §4.1: the preflight, then the stub, created
+    /// suspended and recorded before it has run, then resumed. Nothing waits here: the
+    /// overwatch identifies the server and sees it to Ready, look by look. A start already
+    /// under way is joined (§5).
+    fn start(&mut self) -> std::result::Result<StartRequested, WireError> {
+        if let LedgerRead::Fine(Ledger { operation: Some(operation), .. }) = &self.ledger
+            && operation.kind == OperationKind::Start
+        {
+            return Ok(StartRequested { op_id: operation.op_id.clone(), joined: true, warnings: Vec::new() });
+        }
+        self.may_start().map_err(refusal)?;
+        let preflight = self.preflight()?;
+        if let Some((first, rest)) = preflight.refusals.split_first() {
+            let codes: Vec<&str> = preflight.refusals.iter().map(|refused| refused.code.as_str()).collect();
+            self.record("start_refused", json!({"refusals": codes}));
+            return Err(refused_by(first, rest));
+        }
+        let Some(ports) = preflight.ports.as_ref().map(|ports| Ports { game: ports.game, query: ports.query }) else {
+            // A clear preflight read the ports: settings that can't be read refuse it.
+            return Err(WireError::new(conduit_code::INTERNAL, "The preflight was clear but named no ports"));
+        };
+        let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
+        let op_id = new_op_id("start");
+        let mut operation = Operation {
+            op_id: op_id.clone(),
+            kind: OperationKind::Start,
+            requested_at: Ticks::now().to_string(),
+            stage: StartStage::Spawning,
+            ports,
+            stub: None,
+        };
+        // Write before act (§1.3): a start that can't be recorded never begins.
+        self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..current.clone() }).map_err(|error| error.wire().clone())?;
+        let arguments = reveille::arguments(ports);
+        let warnings: Vec<&str> = preflight.warnings.iter().map(|warning| warning.code.as_str()).collect();
+        self.record("start_requested", json!({"op_id": op_id, "ports": ports, "arguments": arguments, "warnings": warnings}));
+        let suspended = match spawn::suspended(&self.install.stub(), &arguments, self.install.root()) {
+            Ok(suspended) => suspended,
+            Err(error) => return Err(self.unstart(&current, &op_id, StartStage::Spawning, error.wire().clone())),
+        };
+        let stub = match self.stub_record(&suspended) {
+            Ok(stub) => stub,
+            Err(error) => return Err(self.abandon_spawn(suspended, &current, &op_id, error.wire().clone())),
+        };
+        match suspended.in_job() {
+            Ok(false) => {}
+            Ok(true) => return Err(self.abandon_spawn(suspended, &current, &op_id, spawn::job_holds_children().wire().clone())),
+            Err(error) => return Err(self.abandon_spawn(suspended, &current, &op_id, error.wire().clone())),
+        }
+        operation.stage = StartStage::Spawned;
+        operation.stub = Some(stub.clone());
+        // On record before it runs (§4.1): a stub that can't be recorded never runs.
+        if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..current.clone() }) {
+            return Err(self.abandon_spawn(suspended, &current, &op_id, error.wire().clone()));
+        }
+        self.record("stub_spawned", json!({"op_id": op_id, "pid": stub.pid, "created": Ticks(stub.created).to_string(), "thread": stub.thread}));
+        if let Err(error) = suspended.resume() {
+            return Err(self.abandon_spawn(suspended, &current, &op_id, error.wire().clone()));
+        }
+        self.memoir.note(format!("overwatch: start {op_id}: stub {} resumed with {}", stub.pid, arguments.join(" ")));
+        self.record("stub_resumed", json!({"op_id": op_id, "pid": stub.pid}));
+        self.stub = Some(suspended.into_process());
+        operation.stage = StartStage::Identifying;
+        if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation)), ..current }) {
+            // The stub runs already. `spawned` is recovered as `identifying` is, by an
+            // idempotent resume and then identification, so the next look carries on.
+            self.memoir.note(format!("overwatch: start {op_id}: the stub runs, but its stage isn't recorded yet: {error}"));
+            self.ledger_failure = Some(error.to_string());
+        }
+        Ok(StartRequested { op_id, joined: false, warnings: preflight.warnings })
+    }
+
+    /// The stub's identity as the census sees it: its creation time, and its final path, as the
+    /// install names it (`census::classify`).
+    fn stub_record(&self, suspended: &spawn::Suspended) -> Result<SpawnedStub> {
+        let process = suspended.process();
+        Ok(SpawnedStub {
+            pid: process.pid(),
+            created: process.times()?.created,
+            image: self.install.stub().display().to_string(),
+            thread: suspended.thread_id(),
+        })
+    }
+
+    /// Undoes a start whose stub exists but must never run: it's ended before it ever has,
+    /// then the record is rolled back. What couldn't be undone is said in the error: a stub
+    /// that couldn't be ended stays suspended, and is reported as a stub with no CPU time
+    /// (`conan-recovery.md` §4.1).
+    fn abandon_spawn(&mut self, suspended: spawn::Suspended, current: &Ledger, op_id: &str, error: WireError) -> WireError {
+        let pid = suspended.process().pid();
+        let error = match suspended.abandon() {
+            Ok(()) => error,
+            Err(left) => {
+                self.memoir.note(format!("overwatch: start {op_id}: stub {pid} couldn't be ended and stays suspended: {left}"));
+                error.with("stub_left_suspended", pid)
+            }
+        };
+        self.unstart(current, op_id, StartStage::Spawned, error)
+    }
+
+    /// A start that ended before its stub ran: the record is rolled back, so it never claims a
+    /// start that didn't happen, and the failure is the result.
+    fn unstart(&mut self, current: &Ledger, op_id: &str, stage: StartStage, error: WireError) -> WireError {
+        let error = match self.keep(current.clone()) {
+            Ok(()) => error,
+            Err(rollback) => {
+                self.memoir.note(format!("overwatch: start {op_id} failed; its rollback was reported failed: {rollback}"));
+                if self.ledger == LedgerRead::Fine(current.clone()) {
+                    error
+                } else {
+                    error.with("rollback_unconfirmed", rollback.message()).with("op_id", op_id)
+                }
+            }
+        };
+        self.memoir.note(format!("overwatch: start {op_id} failed at {}: {}", stage.as_str(), error.message));
+        self.record("start_failed", json!({"op_id": op_id, "stage": stage, "code": error.code}));
+        error
     }
 
     /// Lifecycle §4.1: the stop is recorded, then `WM_CLOSE` is posted to the run's control
@@ -908,10 +1319,12 @@ impl Watchkeeper {
         }
         let pid = self.may_stop().map_err(refusal)?;
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
-        let op_id = new_op_id();
+        let op_id = new_op_id("stop");
         let record = StopRecord::new(op_id.clone(), Ticks::now().to_string());
+        // A stop takes the place of a start still under way: one operation at a time (§4).
+        let abandoned = current.operation.as_deref().cloned();
         // Write before act: if the stop can't be recorded, nothing is posted (§1.3).
-        self.keep(Ledger { stop: Some(Box::new(record)), ..current.clone() }).map_err(|error| error.wire().clone())?;
+        self.keep(Ledger { stop: Some(Box::new(record)), operation: None, ..current.clone() }).map_err(|error| error.wire().clone())?;
         let refused = match window::close(pid, CONTROL_WINDOW_CLASS) {
             Ok(Closing::Posted) => {
                 self.stop_posted = Some(op_id.clone());
@@ -922,6 +1335,9 @@ impl Watchkeeper {
                     // each look; reporting a failed stop here would contradict that fact.
                     self.memoir.note(format!("overwatch: stop {op_id} posted but not yet confirmed in the ledger: {error}"));
                     self.ledger_failure = Some(error.to_string());
+                }
+                if let Some(start) = abandoned {
+                    self.start_abandoned(&start, &op_id);
                 }
                 return Ok(StopRequested { op_id, joined: false });
             }
@@ -963,10 +1379,12 @@ impl Watchkeeper {
         let requested_at = Ticks::now().to_string();
         let (record, joined) = match &current.stop {
             Some(stop) => (StopRecord { force_pending: true, ..(**stop).clone() }, true),
-            None => (StopRecord { force_pending: true, ..StopRecord::new(new_op_id(), requested_at) }, false),
+            None => (StopRecord { force_pending: true, ..StopRecord::new(new_op_id("stop"), requested_at) }, false),
         };
         let op_id = record.op_id.clone();
-        if let Err(error) = self.keep(Ledger { stop: Some(Box::new(record)), ..current.clone() }) {
+        // A force takes the place of a start still under way, as a stop does.
+        let abandoned = current.operation.as_deref().cloned();
+        if let Err(error) = self.keep(Ledger { stop: Some(Box::new(record)), operation: None, ..current.clone() }) {
             // A reported replace failure may still have left the intent on disk. No OS
             // call has been made, so try to remove that record while its origin is known.
             if matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.stop.as_ref().is_some_and(|stop| stop.op_id == op_id && stop.force_pending))
@@ -990,6 +1408,9 @@ impl Watchkeeper {
                     // and retry the proof write before the next exit observation.
                     self.memoir.note(format!("overwatch: force {op_id} accepted but not yet confirmed in the ledger: {error}"));
                     self.ledger_failure = Some(error.to_string());
+                }
+                if let Some(start) = abandoned {
+                    self.start_abandoned(&start, &op_id);
                 }
                 return Ok(StopRequested { op_id, joined });
             }
@@ -1191,8 +1612,25 @@ enum Look {
 }
 
 /// A long operation's id: its kind and the moment it was asked for, to 100 ns.
-fn new_op_id() -> String {
-    format!("stop-{}", Ticks::now().0)
+fn new_op_id(kind: &str) -> String {
+    format!("{kind}-{}", Ticks::now().0)
+}
+
+/// Whether a sighting is the recorded stub: PID, creation time and path (`CLAUDE.md` §2).
+fn is_stub(stub: &SpawnedStub, seen: &Sighting) -> bool {
+    seen.role == Role::Stub && seen.pid == stub.pid && seen.created == stub.created && seen.image == stub.image
+}
+
+/// A start's refusal: the preflight's first, as the typed error it is, naming any others so a
+/// client knows to look at the whole preflight.
+fn refused_by(first: &WireError, rest: &[WireError]) -> WireError {
+    if rest.is_empty() {
+        return first.clone();
+    }
+    let others: Vec<&str> = rest.iter().map(|refused| refused.code.as_str()).collect();
+    let mut refused = first.clone().with("also", others.join(","));
+    refused.message = format!("{} (and {} more: {})", first.message, rest.len(), others.join(", "));
+    refused
 }
 
 fn ledger_fine(ledger: &LedgerRead) -> std::result::Result<&Ledger, &'static str> {
@@ -1232,6 +1670,9 @@ fn refusal(reason: &'static str) -> WireError {
         code::NO_CONTROL_WINDOW => "The server has no control window to stop it through; only a force can end it",
         code::NOT_STALLED => "Force is only for a server that's Stalled or has no control window",
         code::FORCE_OUTCOME_UNCONFIRMED => "The previous force request's outcome is uncertain; inspect the run before another stop",
+        code::ALREADY_RUNNING => "A server Mosaic manages is already running from this install",
+        code::STARTING => "A start is under way, and its server isn't identified yet",
+        code::INSTALL_IN_USE => "A server Mosaic doesn't manage is running from this install",
         ledger if [Unknown::LedgerMissing, Unknown::LedgerUnreadable, Unknown::LedgerNewer].iter().any(|why| why.code() == ledger) => {
             "The manager's ledger can't be read, so it won't change it"
         }

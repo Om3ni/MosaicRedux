@@ -99,3 +99,10 @@ This confirms the updated command's normal read-only path on a running server.
 The error paths added in the review fix were exercised with controlled results in
 unit tests, not by changing permissions or interrupting the live server. A second
 boot and shutdown remain unobserved for that fix; this check did not require one.
+
+## Updated 2026-11-08: a second boot
+
+The first Mosaic start (`conan-start-2026-11-08.md`) confirms finding 3 on a second boot: the
+query port was owned 0.8 s after `LogServerStats: Startup report`, and the game port 19 s
+earlier. On finding 5: with `-Port=7787` the port beside the game port was 7788, so 7778 is
+the game port plus one; 14001 stayed 14001. Their roles are still unknown.

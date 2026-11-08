@@ -65,6 +65,11 @@ TEST_CASES = [
         {"probe/tests/startup.rs": "#[test]\nfn first_from_outside() {\n    assert_eq!(probe::first(Some(2)), Some(3));\n}\n"},
         "test result: FAILED",
     ),
+    # Passes under cargo, which skips it; the run outside cargo's job must still catch it.
+    (
+        {"probe/tests/outside.rs": "#[test]\n#[ignore = \"run outside cargo's job\"]\nfn fails_outside_cargo() {\n    assert_eq!(1 + 1, 3);\n}\n"},
+        "outside cargo's job: FAILED",
+    ),
 ]
 
 CLEAN_SVELTE = {

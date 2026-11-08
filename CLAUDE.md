@@ -231,6 +231,10 @@ Windows, Tauri, tooling:
   bug in the code. SAC is off on this machine.
 - **Rebuilding or restarting a process that owns a SteamCMD child kills the download.**
   Don't rebuild the manager mid-download.
+- **Cargo runs everything in a kill-on-close job that forbids breakaway.** A manager started
+  by `cargo run` or `cargo test` refuses to start a server (`manager_in_job`); the old app's
+  fallback to a plain spawn would have tied the server to that job. Tests in which a manager
+  starts a server are `#[ignore]`d and run outside cargo by `cargo-test.bat`.
 
 The frozen PZ app (old repo, tag `pz-frozen`):
 - **Its Conan Stop is `taskkill /F` by image name.** It kills every Conan server on the PC.
@@ -257,7 +261,8 @@ check-bindings.bat   regenerates TypeScript from the protocol types and fails on
                      any difference
 clippy.bat           cargo clippy -D warnings, with unwrap_used/expect_used denied
                      outside tests (clippy.toml)
-cargo-test.bat       cargo test, every workspace member
+cargo-test.bat       cargo test, every workspace member; then every #[ignore]d test,
+                     run directly outside cargo's job (outside-cargo.py)
 svelte-check.bat     strict TypeScript across the Svelte apps and ui/
 tests\               planted-violation fixtures: every gate must fail for its own reason
 ```

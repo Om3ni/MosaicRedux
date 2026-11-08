@@ -7,6 +7,7 @@ import type { LedgerFacts } from "./LedgerFacts";
 import type { ManagerInfo } from "./ManagerInfo";
 import type { OrphanFacts } from "./OrphanFacts";
 import type { ServerFacts } from "./ServerFacts";
+import type { StartFacts } from "./StartFacts";
 import type { State } from "./State";
 import type { StopFacts } from "./StopFacts";
 
@@ -37,6 +38,10 @@ server: ServerFacts | null,
  * The stop Mosaic asked for that's under way; null when none is.
  */
 stop: StopFacts | null, 
+/**
+ * The start Mosaic asked for that's under way; null when none is.
+ */
+start: StartFacts | null, 
 /**
  * What moved in the managed run's CPU time and I/O at the latest tick; null until
  * two samples exist or that tick's sample failed.

@@ -37,6 +37,7 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
     "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_JobObjects",
     "Win32_System_LibraryLoader",
     "Win32_System_ProcessStatus",
     "Win32_System_SystemInformation",
@@ -48,4 +49,4 @@ windows-sys = { version = "=0.61.2", features = [
 [dev-dependencies]
 # Test-only: hosting `serve` in a pseudo console to deliver real Ctrl+C and console-close events
 # (tests/serve_exit.rs).
-windows-sys = { version = "=0.61.2", features = ["Win32_System_Console", "Win32_System_Pipes"] }
+windows-sys = { version = "=0.61.2", features = ["Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Pipes"] }

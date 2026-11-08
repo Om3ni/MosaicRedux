@@ -19,6 +19,12 @@
 //!                                         `LogExit: Exiting.`, `Log file closed`, the `-wal`
 //!                                         and `-shm` removed, exit code 0.
 //!   conan-standin idle                    runs until its stdin closes
+//!   ConanSandboxServer.exe -Port=<n> -QueryPort=<n>
+//!                                         as a manager starts the real stub: by its own name,
+//!                                         with Conan's arguments. It starts the server beside
+//!                                         it as the real stub does (`ConanSandbox`, then the
+//!                                         arguments), waits, and exits with its code; the
+//!                                         server binds and announces the ports it was given
 //!
 //! Variations, by environment variable (inherited from the stub):
 //!   STANDIN_KEEP_WAL=1         leave `-wal`/`-shm` behind at the clean exit
@@ -35,6 +41,12 @@
 //!                              `Log file closed`, `-wal`/`-shm` left behind
 //!   STANDIN_TWO_WINDOWS=1      open two control windows, so a manager can't choose one to
 //!                              post its stop to: every post fails
+//!   STANDIN_BOOT_MS=<n>        announce the ports only n ms after the window opens: a
+//!                              boot, while the window's heartbeat goes on
+//!   STANDIN_FAIL_BOOT_MS=<n>   never announce the ports; exit with code 3, n ms after the
+//!                              window opens: a server that dies while booting
+//!   STANDIN_STUB_EXIT=<n>      as a stub started by its own name: exit at once with code n,
+//!                              starting no server
 //!
 //! Formats: `docs/evidence/conan-run-identity.md` (2026-10-25, later).
 
@@ -47,12 +59,12 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::ptr;
-use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 use mosaic_conan::assay;
 use mosaic_conan::calendar::Ticks;
-use mosaic_conan::install::CONTROL_WINDOW_CLASS;
+use mosaic_conan::install::{CONTROL_WINDOW_CLASS, SERVER, STUB};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -69,13 +81,51 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             let status = Command::new(server).arg("server").status()?;
             Ok(ExitCode::from(status.code().unwrap_or(1) as u8))
         }
-        Some("server") => serve(),
+        Some("server") => serve(Asked::default()),
         Some("idle") => {
             io::stdin().read_to_end(&mut Vec::new())?;
             Ok(ExitCode::SUCCESS)
         }
-        _ => Err("usage: conan-standin stub <server-program> | server | idle".into()),
+        // As a manager starts it: by its own name, with Conan's arguments.
+        _ => as_launched(&args),
     }
+}
+
+/// The ports a run was asked to bind; 0 lets Windows choose, as the stage's own runs do.
+#[derive(Debug, Default, Clone, Copy)]
+struct Asked {
+    game: u16,
+    query: u16,
+}
+
+/// The stand-in started the way a manager starts a server: the stub by its own name, with
+/// `-Port=` and `-QueryPort=`, which it passes on to its server as the real stub does, after
+/// `ConanSandbox`.
+fn as_launched(args: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
+    let exe = std::env::current_exe()?;
+    let name = exe.file_name().ok_or("the stand-in has no file name")?;
+    if name.eq_ignore_ascii_case(STUB) {
+        if let Some(code) = number("STANDIN_STUB_EXIT") {
+            return Ok(ExitCode::from(code as u8));
+        }
+        let folder = exe.parent().ok_or("the stub has no folder")?;
+        let server = folder.join("ConanSandbox").join("Binaries").join("Win64").join(SERVER);
+        let status = Command::new(server).arg("ConanSandbox").args(args).status()?;
+        return Ok(ExitCode::from(status.code().unwrap_or(1) as u8));
+    }
+    if name.eq_ignore_ascii_case(SERVER) {
+        let mut asked = Asked::default();
+        for arg in args.iter().filter_map(|arg| arg.to_str()) {
+            if let Some(port) = arg.strip_prefix("-Port=") {
+                asked.game = port.parse()?;
+            }
+            if let Some(port) = arg.strip_prefix("-QueryPort=") {
+                asked.query = port.parse()?;
+            }
+        }
+        return serve(asked);
+    }
+    Err("usage: conan-standin stub <server-program> | server | idle, or as ConanSandboxServer.exe -Port=<n> -QueryPort=<n>".into())
 }
 
 /// The server's log, held open as the real one is (others may read it, not rename it).
@@ -129,7 +179,7 @@ fn utc_name(ticks: Ticks) -> String {
     format!("{}.{}.{}-{}.{}.{}", &at[0..4], &at[5..7], &at[8..10], &at[11..13], &at[14..16], &at[17..19])
 }
 
-fn serve() -> Result<ExitCode, Box<dyn Error>> {
+fn serve(asked: Asked) -> Result<ExitCode, Box<dyn Error>> {
     // <install>\ConanSandbox\Binaries\Win64\<this program>
     let exe = std::env::current_exe()?;
     let install = exe.ancestors().nth(4).ok_or("the stand-in isn't inside an install")?.to_path_buf();
@@ -144,8 +194,8 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
         File::create(companion)?;
     }
 
-    let game = UdpSocket::bind("127.0.0.1:0")?;
-    let query = UdpSocket::bind("127.0.0.1:0")?;
+    let game = UdpSocket::bind(("127.0.0.1", asked.game))?;
+    let query = UdpSocket::bind(("127.0.0.1", asked.query))?;
     let (game_port, query_port) = (game.local_addr()?.port(), query.local_addr()?.port());
     if variation("STANDIN_NO_WINDOW") {
         announce(&mut log, game_port, query_port)?;
@@ -195,7 +245,25 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
     if unsafe { SetTimer(window, 1, HEARTBEAT_MS, None) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
-    announce(&mut log, game_port, query_port)?;
+    // The boot: ready at once, after STANDIN_BOOT_MS, or never, dying after STANDIN_FAIL_BOOT_MS.
+    // Either wait runs on its own thread, so the window's heartbeat goes on meanwhile.
+    let log = Arc::new(Mutex::new(log));
+    if let Some(ms) = number("STANDIN_FAIL_BOOT_MS") {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(u64::from(ms)));
+            std::process::exit(3);
+        });
+    } else if let Some(ms) = number("STANDIN_BOOT_MS") {
+        let log = Arc::clone(&log);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(u64::from(ms)));
+            if let Ok(mut log) = log.lock() {
+                let _ = announce(&mut log, game_port, query_port);
+            }
+        });
+    } else {
+        announce(&mut *held(&log)?, game_port, query_port)?;
+    }
     let mut message = MSG::default();
     // SAFETY: a valid MSG out-pointer; GetMessageW returns -1 on error and 0 on WM_QUIT.
     while unsafe { GetMessageW(&mut message, ptr::null_mut(), 0, 0) } > 0 {
@@ -215,6 +283,7 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
         }
     }
     // The clean exit sequence.
+    let mut log = held(&log)?;
     log.line("LogExit: Exiting.")?;
     if std::env::var_os("STANDIN_KEEP_WAL").is_none() {
         for companion in &companions {
@@ -224,6 +293,11 @@ fn serve() -> Result<ExitCode, Box<dyn Error>> {
     let stamp = Ticks::now().local()?.log_stamp();
     log.line(&format!("Log file closed, {stamp}"))?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// The log, shared with the boot's thread.
+fn held(log: &Mutex<Log>) -> Result<MutexGuard<'_, Log>, Box<dyn Error>> {
+    log.lock().map_err(|_| "the log's lock was poisoned".into())
 }
 
 /// Writes the ports to the log, as the real server does, and tells the stage it's ready.

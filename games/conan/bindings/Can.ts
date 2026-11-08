@@ -6,4 +6,8 @@ import type { Permission } from "./Permission";
  * this, never by working out the rule itself (`CLAUDE.md` §6.4). The manager enforces
  * every request regardless.
  */
-export type Can = { adopt: Permission, discard_ledger: Permission, adopt_ledger: Permission, stop: Permission, force_stop: Permission, };
+export type Can = { adopt: Permission, discard_ledger: Permission, adopt_ledger: Permission, 
+/**
+ * Only the state is checked here; the start's preflight may still refuse it.
+ */
+start: Permission, stop: Permission, force_stop: Permission, };

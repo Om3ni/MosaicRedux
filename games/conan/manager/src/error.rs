@@ -31,6 +31,13 @@ pub enum Code {
     SettingsUnreadable,
     /// `ConanSandbox\Mods\modlist.txt` exists but can't be read (`modlist`).
     ModlistUnreadable,
+    /// Windows refused to create the server's stub (`os::spawn`): the program is missing,
+    /// blocked, or can't be run by this user.
+    SpawnFailed,
+    /// The manager runs inside a Windows job that won't let its children leave, so a server
+    /// it started would end with that job. A start is refused rather than spawned inside it
+    /// (`conan-lifecycle.md`, amendment of 2026-11-08).
+    ManagerInJob,
     /// A Windows call failed for a reason the caller can't act on.
     OsCall,
 }
@@ -48,6 +55,8 @@ impl Code {
             Code::DataFolder => "data_folder",
             Code::SettingsUnreadable => "settings_unreadable",
             Code::ModlistUnreadable => "modlist_unreadable",
+            Code::SpawnFailed => "spawn_failed",
+            Code::ManagerInJob => "manager_in_job",
             Code::OsCall => "os_call",
         }
     }

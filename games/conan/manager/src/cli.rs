@@ -16,6 +16,7 @@ use crate::install::Install;
 pub const USAGE: &str = "\
 Usage: mosaic-conan status --install <folder>
        mosaic-conan adopt --install <folder> --pid <number> --created <time>
+       mosaic-conan start --install <folder>
        mosaic-conan stop --install <folder>
        mosaic-conan force-stop --install <folder> --pid <number> --created <time>
        mosaic-conan preflight --install <folder>
@@ -27,6 +28,14 @@ Usage: mosaic-conan status --install <folder>
   status      Print the running manager's current snapshot as JSON. Requires serve.
   adopt       Ask the manager to adopt the Foreign server identified by the PID and
               creation time printed in status. Requires serve.
+  start       Ask the manager to start the server, with the ports in its
+              settings.json (7777 and 27015 when there's none), after the same
+              checks as preflight; refused by any of them. Waits until the server
+              is ready, however long its boot takes, and prints it as JSON; what the
+              start went ahead despite is printed to stderr first. Ctrl+C stops the
+              waiting only; the start carries on in the manager. Requires serve,
+              started outside any job that would end the server with it (never
+              under cargo).
   stop        Ask the manager to stop the server it manages, the way Funcom's
               launcher does, and wait for the outcome, however long the server
               takes to save and exit. Prints how the run ended as JSON. Ctrl+C stops
@@ -41,19 +50,24 @@ Usage: mosaic-conan status --install <folder>
               unclean last exit, too little memory). Prints the report as JSON.
               Changes nothing. Requires serve.
 
-Exit codes: 0 success (for stop: verified; for preflight: nothing refuses);
-1 manager or install error; 2 usage; 3 the server stopped, but the stop couldn't
-be verified (stop only); 4 something would refuse a start (preflight only).";
+Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
+start: the server is ready); 1 manager or install error, or a refusal; 2 usage;
+3 the server stopped, but the stop couldn't be verified (stop only); 4 something
+would refuse a start (preflight only); 5 the start failed: the server, or its
+stub, exited before it was ready (start only).";
 
 /// The exit code of a stop that ended unverified (`USAGE`).
 const UNVERIFIED: u8 = 3;
 /// The exit code of a preflight that something refuses (`USAGE`).
 const REFUSED: u8 = 4;
+/// The exit code of a start that ended without a ready server (`USAGE`).
+const START_FAILED: u8 = 5;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Status { install: PathBuf },
     Adopt { install: PathBuf, pid: u32, created: String },
+    Start { install: PathBuf },
     Stop { install: PathBuf },
     ForceStop { install: PathBuf, pid: u32, created: String },
     Preflight { install: PathBuf },
@@ -71,6 +85,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             let (install, pid, created) = process_arguments("adopt", args)?;
             Ok(Command::Adopt { install, pid, created })
         }
+        Some(word) if word == "start" => Ok(Command::Start { install: install_argument("start", args)? }),
         Some(word) if word == "stop" => Ok(Command::Stop { install: install_argument("stop", args)? }),
         Some(word) if word == "force-stop" => {
             let (install, pid, created) = process_arguments("force-stop", args)?;
@@ -152,6 +167,14 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             print_json(&adopted)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Start { install } => {
+            let started = see_through(&install, "start", Value::Null)?;
+            print_json(&started)?;
+            if started["ports_as_asked"] != json!(true) {
+                eprintln!("the server didn't announce the ports it was asked to bind; see game_port and query_port");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Stop { install } => {
             let outcome = see_through(&install, "stop", Value::Null)?;
             print_json(&outcome)?;
@@ -182,6 +205,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         if error.is_usage() {
             eprintln!("\n{USAGE}");
             ExitCode::from(2)
+        } else if error.code() == crate::protocol::code::START_FAILED {
+            ExitCode::from(START_FAILED)
         } else {
             ExitCode::FAILURE
         }
@@ -231,6 +256,10 @@ fn ask(path: &std::path::Path, method: &str, params: Value) -> std::result::Resu
 fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::result::Result<Value, CliError> {
     converse(path, |mut client| async move {
         let started = client.call(method, params).await?;
+        // What a start goes ahead despite, said before it's waited on.
+        for warning in started["warnings"].as_array().into_iter().flatten() {
+            eprintln!("warning[{}]: {}", warning["code"].as_str().unwrap_or("?"), warning["message"].as_str().unwrap_or(""));
+        }
         let op_id = started["op_id"].clone();
         let mut told = None;
         loop {
@@ -241,7 +270,7 @@ fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::resu
             match event.as_str() {
                 "op_progress" => {
                     // On stderr, and only when it changes: stdout carries the outcome alone.
-                    let progress = (data["acknowledged"].clone(), data["activity"].clone());
+                    let progress = (data["acknowledged"].clone(), data["stage"].clone(), data["activity"].clone());
                     if told.as_ref() != Some(&progress) {
                         eprintln!("{}", progress_line(&data));
                         told = Some(progress);
@@ -264,15 +293,22 @@ fn finished(outcome: &Value) -> std::result::Result<Value, ConduitError> {
     outcome.get("ok").cloned().ok_or_else(|| ConduitError::new(conduit_code::INTERNAL, "The manager's outcome holds neither ok nor err"))
 }
 
-/// `stopping: the server took the stop; CPU moving, I/O still`.
+/// `stopping: the server took the stop; CPU moving, I/O still`, or
+/// `starting: identifying; CPU moving, I/O moving`.
 fn progress_line(progress: &Value) -> String {
-    let taken = if progress["acknowledged"] == json!(true) { "the server took the stop" } else { "waiting for the server to take the stop" };
+    let doing = if progress["kind"] == json!("start") {
+        format!("starting: {}", progress["stage"].as_str().unwrap_or("under way"))
+    } else if progress["acknowledged"] == json!(true) {
+        "stopping: the server took the stop".to_string()
+    } else {
+        "stopping: waiting for the server to take the stop".to_string()
+    };
     let moving = |moved: &Value| if *moved == json!(true) { "moving" } else { "still" };
     let activity = &progress["activity"];
     if activity.is_null() {
-        return format!("stopping: {taken}");
+        return doing;
     }
-    format!("stopping: {taken}; CPU {}, I/O {}", moving(&activity["cpu"]), moving(&activity["io"]))
+    format!("{doing}; CPU {}, I/O {}", moving(&activity["cpu"]), moving(&activity["io"]))
 }
 
 /// Connects to the install's manager as an operator and runs `talk` on the connection.
@@ -321,6 +357,7 @@ mod tests {
             Command::Adopt { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
         );
         assert_eq!(parse(args(&["stop", "--install", r"C:\Conan"])).expect("parse"), Command::Stop { install: PathBuf::from(r"C:\Conan") });
+        assert_eq!(parse(args(&["start", "--install", r"C:\Conan"])).expect("parse"), Command::Start { install: PathBuf::from(r"C:\Conan") });
         assert_eq!(parse(args(&["preflight", "--install", r"C:\Conan"])).expect("parse"), Command::Preflight { install: PathBuf::from(r"C:\Conan") });
         assert_eq!(
             parse(args(&["force-stop", "--install", r"C:\Conan", "--created", "2026-10-25T00:00:00.0000000Z", "--pid", "100"])).expect("parse"),
@@ -342,6 +379,8 @@ mod tests {
             &["stop", "--install", "a", "--now"][..],
             &["force-stop", "--install", "a"][..],
             &["preflight"][..],
+            &["start"][..],
+            &["start", "--install", "a", "--now"][..],
             &["preflight", "--install", "a", "--clear"][..],
             &["force-stop", "--install", "a", "--pid", "1"][..],
             &["restart", "--install", "a"][..],

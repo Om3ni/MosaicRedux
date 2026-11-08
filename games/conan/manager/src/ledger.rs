@@ -4,9 +4,10 @@
 //! by whole-file replacement (`os::file::replace`). An unreadable ledger is never treated as an empty one
 //! (`CLAUDE.md` §4).
 //!
-//! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`. The other fields of §1.2
-//! (`operation`, `countdown`, …) arrive with the slices that write them; a field this manager
-//! doesn't know makes the ledger unreadable, never silently dropped.
+//! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`;
+//! slice 4.2, `operation` for a Start. The other fields of §1.2 (`countdown`, …) arrive with
+//! the slices that write them; a field this manager doesn't know makes the ledger unreadable,
+//! never silently dropped.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -19,15 +20,17 @@ use crate::calendar::Ticks;
 use crate::error::{Code, Error, Result};
 use crate::os::file;
 use crate::reckoning::ExitClass;
+use crate::standing_orders::Ports;
 
 /// The format this manager writes and the newest it reads. Format 2 added `last_exit`;
 /// format 3 added `stop.reposted`, `stop.forced` and `last_exit.op_id` (`conan-recovery.md`,
 /// amendment of 2026-10-26, item 5). Format 4 records confirmed WM_CLOSE delivery.
 /// Format 5 separates force intent from confirmed termination. Format 6 adds `footprint`
-/// (`conan-recovery.md`, amendment of 2026-11-01).
-pub const FORMAT: u32 = 6;
-/// Every format this manager reads: its own, and the five before it.
-const READS: [u32; 6] = [1, 2, 3, 4, 5, FORMAT];
+/// (`conan-recovery.md`, amendment of 2026-11-01). Format 7 adds `operation`, for a Start
+/// (amendment of 2026-11-08).
+pub const FORMAT: u32 = 7;
+/// Every format this manager reads: its own, and the six before it.
+const READS: [u32; 7] = [1, 2, 3, 4, 5, 6, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,6 +56,75 @@ pub struct Ledger {
     /// `last_exit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub footprint: Option<Box<Footprint>>,
+    /// The one operation under way besides a stop (`conan-recovery.md` §1.2, §4): written
+    /// before its first side effect, at each stage proven, and removed when it completes or is
+    /// abandoned. Slice 4.2 writes the first kind, Start (§4.1). Boxed, as `last_exit` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<Box<Operation>>,
+}
+
+/// An operation in progress, as recorded (§1.2). `requested_by` and `authorizes` arrive with
+/// the slices that need them: no client name reaches a command yet, and a plain Start
+/// authorizes only itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    pub op_id: String,
+    pub kind: OperationKind,
+    pub requested_at: String,
+    pub stage: StartStage,
+    /// What the server is asked to bind (`reveille::arguments`), so what it did bind can be
+    /// checked against it.
+    pub ports: Ports,
+    /// The stub, from `spawned` on: its identity, written before it was resumed (§4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stub: Option<SpawnedStub>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OperationKind {
+    Start,
+}
+
+/// How far a Start has proven itself (`conan-recovery.md` §4.1). `preflight` has no stage of
+/// its own on record: it changes nothing, and is re-run whenever a start is asked for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum StartStage {
+    /// Recorded before `CreateProcess`; the stub may or may not exist. Never retried.
+    Spawning,
+    /// The stub exists, suspended, and its identity is on record; next, it's resumed.
+    Spawned,
+    /// The stub runs; its server is looked for among its children.
+    Identifying,
+    /// The server is identified and recorded as `run`; it's watched until it's ready.
+    Starting,
+}
+
+impl StartStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StartStage::Spawning => "spawning",
+            StartStage::Spawned => "spawned",
+            StartStage::Identifying => "identifying",
+            StartStage::Starting => "starting",
+        }
+    }
+}
+
+/// The stub a Start created: its identity, and its first thread, by which a stub recorded but
+/// never resumed is resumed on recovery (`os::spawn::resume_recorded`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpawnedStub {
+    pub pid: u32,
+    /// Creation time, as FILETIME ticks.
+    pub created: u64,
+    /// The program's final path.
+    pub image: String,
+    pub thread: u32,
 }
 
 /// A watched run's memory peaks, read through its handle at its exit.
@@ -172,7 +244,7 @@ pub enum Read {
 
 impl Ledger {
     pub fn new(install: String) -> Ledger {
-        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None }
+        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None }
     }
 }
 
@@ -293,8 +365,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":7,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(7));
+        fs::write(quarters.path(FILE), r#"{"format":8,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(8));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -320,6 +392,28 @@ mod tests {
         write(quarters.dir(), &next).expect("write");
         let written: Value = serde_json::from_slice(&fs::read(quarters.path(FILE)).expect("read")).expect("json");
         assert_eq!(written["format"], FORMAT);
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_6_ledger_has_no_operation_and_a_start_s_record_reads_back() {
+        let (root, quarters) = Quarters::scratch("ledger-operation");
+        fs::write(quarters.path(FILE), serde_json::json!({"format": 6, "install": INSTALL}).to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-6 ledger reads") };
+        assert_eq!((ledger.format, ledger.operation.as_ref()), (FORMAT, None));
+        let operation = Operation {
+            op_id: "start-1".into(),
+            kind: OperationKind::Start,
+            requested_at: "2026-11-08T00:00:00.0000000Z".into(),
+            stage: StartStage::Spawned,
+            ports: Ports { game: 7787, query: 27025 },
+            stub: Some(SpawnedStub { pid: 7364, created: 134_000_000_000_000_000, image: r"C:\Conan\ConanSandboxServer.exe".into(), thread: 9 }),
+        };
+        let next = Ledger { operation: Some(Box::new(operation)), ..ledger };
+        write(quarters.dir(), &next).expect("write");
+        let text = fs::read_to_string(quarters.path(FILE)).expect("read");
+        assert!(text.contains(r#""stage": "spawned""#) && text.contains(r#""kind": "start""#), "{text}");
         assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
         fs::remove_dir_all(root).expect("clean up");
     }

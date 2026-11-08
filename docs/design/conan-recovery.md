@@ -589,3 +589,31 @@ through its handle, written in the same write that records `last_exit`. An exit 
 didn't watch leaves the previous footprint, which names its own run. Windows keeps a
 process's peak counters for its whole life, so a manager restart mid-run loses nothing. A
 format-1 to format-5 ledger reads as one with no footprint.
+
+
+## Amendment (2026-11-08, slice 4.2)
+
+Build choices within §4.1, recorded with the lifecycle amendment of the same date, for the
+user's review.
+
+1. **The ledger's `format` becomes 7: `operation`, for a Start:** `{op_id, kind: "start",
+   requested_at, stage, ports, stub}`, where `stage` is `spawning`, `spawned`, `identifying`
+   or `starting`, `ports` is what the server was asked to bind, and `stub` is
+   `{pid, created, image, thread}` from `spawned` on. §1.2's `requested_by` and `authorizes`
+   wait for the slices that need them: no client's name reaches a command yet, and a plain
+   Start authorizes only itself. A format-1 to format-6 ledger reads as one with no operation.
+2. **`spawned` is resumed idempotently.** A manager that finds a start at `spawned` resumes the
+   recorded stub's first thread, once this look's census has proven the stub (PID, creation
+   time, path) and the thread is proven the stub's. A suspended thread starts; a running one
+   is left as it is. That is what "proceed to identify" needs when a manager stopped between
+   the record and the resume. It's never a second spawn.
+3. **`identifying`:** the server is the recorded stub's child (its parent, and created after
+   it: the census's `started_by_stub`). It's recorded as `run`, `origin: spawned`, in the same
+   write that records `starting`, and watched by its handle from then on. Its log is bound from
+   the log's start, as soon as the log has opened. A server whose stub has gone can't be
+   proven the start's own: it's Foreign, and the start failed.
+4. **`spawning` with no stub on record** is abandoned (`start_interrupted`), never retried. A
+   stub it left is Foreign, with its zero CPU time (proof 6).
+5. **`op_status`** (§5, slice 4.3) must answer for a start too: until then, a client that
+   missed a start's `op_done` finds a ready server in the snapshot, and a failed or abandoned
+   start only in the journal (`TODO.md`).

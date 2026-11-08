@@ -2,8 +2,9 @@
 //! (build plan Phase 1); the manager process itself, with its claim on the install, its pipe
 //! and handshake (slice 2.1); the install's state, reckoned from its records and the world
 //! and kept true, with Adopt (slice 2.3); Stop, verified by the clean exit sequence (slice
-//! 3.1); the explicit force (slice 3.2); and the start preflight (slice 4.1). Nothing here
-//! starts or updates a server.
+//! 3.1); the explicit force (slice 3.2); the start preflight (slice 4.1); and Start, with
+//! its stub created suspended and recorded before it runs (slice 4.2). Nothing here updates a
+//! server.
 
 pub mod assay;
 pub mod bulletin;
@@ -27,6 +28,7 @@ pub mod protocol;
 pub mod pulse;
 pub mod quarters;
 pub mod reckoning;
+pub mod reveille;
 pub mod rolling;
 pub mod run_log;
 pub mod standing_orders;

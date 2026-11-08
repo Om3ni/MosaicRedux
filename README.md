@@ -79,6 +79,25 @@ target\debug\mosaic-conan.exe force-stop --install <Conan install folder> --pid 
 `force-stop` ends that exact process without letting it finish, so the world is never
 verified afterwards (`stopped_unverified`, reason `forced`). It's never automatic.
 
+To start the server:
+
+```powershell
+target\debug\mosaic-conan.exe start --install <Conan install folder>
+```
+
+`start` runs the same checks as `preflight` and is refused by any of them. Otherwise the
+manager starts the server's stub with `-Port=` and `-QueryPort=` from `settings.json`, and
+nothing else: created suspended and recorded before it runs, outside any job, so nothing that
+ends the manager ends the server. `start` waits until the server is ready (its control window
+present, and its game and query ports owned), however long its boot takes, and prints it as
+JSON: exit 0. What the start went ahead despite is printed to stderr first. A server, or its
+stub, that exits before it's ready ends the start with `error[start_failed]`, exit 5. Ctrl+C
+stops the waiting, never the start.
+
+The manager refuses to start a server from inside a Windows job that would keep it
+(`manager_in_job`). Cargo runs everything in one, so a manager started by `cargo run` can't
+start a server: run `target\debug\mosaic-conan.exe` itself.
+
 To ask whether a start would go ahead now:
 
 ```powershell

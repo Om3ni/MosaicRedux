@@ -490,3 +490,18 @@ A first version of the crash record (`conan-recovery.md` §4.10; amendment of th
 item 4) is built in 2.3. Proof 10a's two cases are proven there against the stand-in
 (`games/conan/manager/tests/overwatch.rs`). 4.3 and 10.4 keep the rest of §4.10: the vitals
 window and the active operation and countdown.
+
+## Amendment — user decisions, 2026-11-08 (slice 4.2)
+
+1. **Affinity and priority leave 4.2** for the slice in which a GUI first writes Mosaic's own
+   settings (`conan-lifecycle.md`, amendment of the same date, item 2). 4.2 delivers the
+   suspended start they'll apply in.
+2. **Tests in which a manager starts a server run outside cargo's job.** Cargo runs every test
+   inside a Windows job that forbids leaving it, and a manager refuses to start a server inside
+   one (`manager_in_job`). Those tests are `#[ignore]`d under `cargo test`, and
+   `tools\Gates\cargo-test.bat` then runs every ignored test directly
+   (`tools\Gates\outside-cargo.py`). In this repository `#[ignore]` means "runs outside cargo's
+   job", never "skip". A planted fixture proves an ignored test that fails still fails the
+   gate.
+3. **The live boot of 4.2 is on the Funcom DSL test install** (the user's choice), with
+   non-default ports: it settles the *verify* on `-Port=`/`-QueryPort=`.

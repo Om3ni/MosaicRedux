@@ -112,6 +112,18 @@ impl Manager {
     pub fn start_with_data(install: PathBuf, data: &Path) -> Manager {
         let mut command = serve(&install);
         command.env("LOCALAPPDATA", data);
+        Manager::launch(command, install)
+    }
+
+    /// A manager whose environment also holds `vars`. A server it starts inherits them: how a
+    /// test asks the stand-in a manager starts for one of its variations.
+    pub fn start_with_env(install: PathBuf, vars: &[(&str, &str)]) -> Manager {
+        let mut command = serve(&install);
+        command.envs(vars.iter().copied());
+        Manager::launch(command, install)
+    }
+
+    fn launch(mut command: Command, install: PathBuf) -> Manager {
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("start serve");
         let mut line = String::new();
         BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("read the serving line");

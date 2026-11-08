@@ -350,3 +350,49 @@ Recommended by the engineer, decided by the user, before slice 4.1. They settle 
    `mod_missing`, `mod_unreadable`). A missing `modlist.txt` means no mods: a fact, not a
    failure. **"No SteamCMD running" waits for 9.2:** nothing spawns one before then, and a
    SteamCMD from another launcher can't be tied to this install by its path.
+
+## Amendment — 2026-11-08: Start (slice 4.2)
+
+**User decisions (2026-11-08):**
+
+1. **The stub's command line is `-Port=<game> -QueryPort=<query>`, and nothing else.** It's the
+   form the old Mosaic booted with (`docs/evidence/conan-ports-2026-11-01.md` §2), checked by
+   the user against Indifferent Broccoli's panel and the old Mosaic's settings screen. No
+   `-log` (§3), no map, no `-MaxPlayers`, no `-MultiHome`: the server's own settings apply.
+   The old Mosaic offered max players and the bind address as optional launch arguments; they
+   would return as Mosaic's own settings once a GUI writes them. Funcom's launcher passes the
+   map and `-MaxPlayers=40`; a Mosaic start doesn't.
+2. **CPU affinity and priority (§9) leave slice 4.2** for the slice in which a GUI first writes
+   Mosaic's own settings. 4.2 builds the suspended start they'll apply in: the stub is created
+   suspended, recorded, then resumed. §9's *verify* (the stub may reset the mask) moves with
+   them.
+
+**Build choices within this contract (engineer, 2026-11-08), for the user's review:**
+
+3. **Detached means outside every job.** The stub is created with `CREATE_BREAKAWAY_FROM_JOB`,
+   `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`, inherits no handles, and runs in the
+   install folder (`games/conan/manager/src/os/spawn.rs`). A job that forbids breakaway refuses
+   the start (`manager_in_job`); the stub is never spawned inside it, and is checked to be in
+   no job once created. Why: cargo runs everything in a kill-on-close job that forbids
+   breakaway, and the old Mosaic fell back to a plain spawn when breakaway was refused
+   (`server.rs`, `pz-frozen`), which leaves a server to die with its launcher's job
+   (`docs/evidence/conan-start-2026-11-08.md`).
+4. **A stub that can't be recorded never runs.** If its record can't be written after
+   `CreateProcess`, or it landed in a job, or it can't be resumed, the stub is ended and the
+   record rolled back. It has never run an instruction of its own, so ending it loses nothing;
+   it's how write-before-act (`conan-recovery.md` §1.3) is kept once a process exists.
+5. **A spawned server is Starting while its own start lasts, with or without its control
+   window.** The window appears about 3 s into a boot (boot evidence, finding 4). D3's
+   `alive_no_control_window` stays for runs Mosaic hasn't just spawned. A starting server
+   with no window can be forced, since nothing else can end it (§4.1); it's never forced by
+   itself.
+6. **A stop or a force asked for during a start takes its place,** one operation at a time
+   (`conan-recovery.md` §4): the start's `op_done` is `start_abandoned`, naming the stop.
+7. **How a start ends.** Ready (§2): `op_done` is `{ok: Started}`, with the ports the server
+   announced and whether they're the ones it was asked for (`ports_as_asked`; a mismatch is
+   reported and journaled, never corrected). The stub or the server exiting first:
+   `start_failed`. A server that ran is classified as any run is, in `last_exit` (§3 step 4 as
+   amended 2026-10-25); a stub whose server never appeared leaves `last_exit` as it was, and
+   the start's `op_done` and the journal say what happened.
+8. **A start the preflight refuses** answers with the preflight's first refusal as its typed
+   error, naming any others in the param `also`.
