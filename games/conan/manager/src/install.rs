@@ -18,6 +18,8 @@ const SERVER_FOLDER: [&str; 3] = ["ConanSandbox", "Binaries", "Win64"];
 const SAVED_FOLDER: [&str; 2] = ["ConanSandbox", "Saved"];
 /// Where each run writes its `ConanSandbox*.log` (`docs/evidence/conan-run-identity.md`).
 const LOGS: &str = "Logs";
+/// The mod list the server reads at boot (`docs/evidence/conan-mods.md` finding 1).
+const MODLIST: [&str; 3] = ["ConanSandbox", "Mods", "modlist.txt"];
 /// The world a dedicated server always opens (`docs/evidence/conan-saves.md` §1).
 const WORLD: &str = "game_0.db";
 /// The window the server owns and the vendor closes to stop it
@@ -86,6 +88,11 @@ impl Install {
     /// `ConanSandbox\Saved\game_0.db`.
     pub fn world(&self) -> PathBuf {
         self.saved().join(WORLD)
+    }
+
+    /// `ConanSandbox\Mods\modlist.txt`.
+    pub fn modlist(&self) -> PathBuf {
+        MODLIST.iter().fold(self.root.clone(), |path, part| path.join(part))
     }
 
     fn saved(&self) -> PathBuf {
@@ -175,6 +182,7 @@ mod tests {
         assert_eq!(install.id(), "5412c32367893df9b70d556ca520c59ebe3e0ed4");
         assert_eq!(install.logs(), PathBuf::from(r"C:\Mosaic\Conan\ConanSandbox\Saved\Logs"));
         assert_eq!(install.world(), PathBuf::from(r"C:\Mosaic\Conan\ConanSandbox\Saved\game_0.db"));
+        assert_eq!(install.modlist(), PathBuf::from(r"C:\Mosaic\Conan\ConanSandbox\Mods\modlist.txt"));
     }
 
     #[test]

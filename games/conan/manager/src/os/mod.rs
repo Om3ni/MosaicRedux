@@ -8,6 +8,7 @@
 pub mod clock;
 pub mod endpoint;
 pub mod file;
+pub mod memory;
 pub mod mutex;
 pub mod path;
 pub mod process;

@@ -578,3 +578,14 @@ From the review of slices 3.1–3.2; the user chose items 2 and 3.
    confirmation before its next look. Format-3/4 `forced` records are read as pending,
    because the older writer recorded them before the OS call. Their outcome remains
    conservative. A confirmed force keeps the existing `forced` exit classification.
+
+## Amendment (user, 2026-11-01, slice 4.1 opening)
+
+**The ledger's `format` becomes 6: `footprint`.** The start preflight's memory check
+(`conan-lifecycle.md`, amendment of the same date, item 2) compares free memory with what the
+install's server last needed. `footprint {pid, created, peak_working_set, peak_commit,
+observed}` records the peaks of the last run the manager **watched** to its exit, read
+through its handle, written in the same write that records `last_exit`. An exit the manager
+didn't watch leaves the previous footprint, which names its own run. Windows keeps a
+process's peak counters for its whole life, so a manager restart mid-run loses nothing. A
+format-1 to format-5 ledger reads as one with no footprint.

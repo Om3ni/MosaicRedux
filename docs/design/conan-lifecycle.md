@@ -311,3 +311,42 @@ The `forced` reason in the 2026-10-26 amendment applies only after Windows accep
 exact-process termination call. A durable force intent whose call cannot be confirmed
 remains `force_outcome_unconfirmed`, Stopped (unverified) if the run exits. The manager never
 repeats a force call during recovery. See `conan-recovery.md`, 2026-11-01 amendment.
+
+## Amendment — user decisions, 2026-11-01: the start preflight (slice 4.1 opening)
+
+Recommended by the engineer, decided by the user, before slice 4.1. They settle §3 step 1.
+
+1. **The instance's ports are Mosaic's own setting, passed on the command line** (the old
+   Mosaic's pattern, user's choice). The game and query ports live in the install's
+   `settings.json` in its quarters (`conan-config.md`, amendment of the same date); with no
+   file they are 7777 and 27015. 4.2 passes them at spawn as `-Port=` and `-QueryPort=`.
+   Evidence: `docs/evidence/conan-ports-2026-11-01.md`. *Verify at 4.2:* every observed run
+   bound the default values, so no log yet shows the switches honoured for others; 4.2's live
+   boot with a non-default port proves it. **The collision check:** any process owning a UDP
+   endpoint on either port, at any address, refuses Start (`port_in_use`). 7778 and 14001 are
+   not checked: their roles are unknown (boot facts, finding 5).
+2. **Memory compares RAM and commit,** and only ever warns. The last watched run's peak
+   working set against available physical memory, and its peak commit against available
+   commit (`memory_short`, with which measure). Why commit: the boot of 2026-10-26 evening
+   died of "The paging file is too small" with 18.5 GB of RAM free ten minutes later
+   (`docs/evidence/conan-live-stop-2026-10-26.md`, update). No figure (no watched run yet)
+   is reported as such, not warned.
+3. **An unclean world warns; it never refuses a Start a person asked for.** With `-wal` or
+   `-shm` beside the world and no server running, the world and its `-wal` are copied into
+   the quarters and `integrity_check` runs on the copy, which replays the `-wal` there as the
+   next boot would. Whatever it finds is a warning: `last_exit_unclean` (with the result),
+   `world_damaged`, or `world_unassayable`. Automation §4.2 is unchanged: crash recovery
+   reads the same result and locks out at once on a failed check.
+4. **The preflight is a request of its own.** An operator-only `preflight` method and
+   `mosaic-conan preflight --install <folder>` return the report: refusals, warnings and the
+   facts behind them. It changes nothing and runs in any state. 4.2's Start runs the same
+   check as its `preflight` stage (`conan-recovery.md` §4.1) and is refused by any refusal.
+   No `can.start` exists until Start does.
+5. **What else refuses:** a process of any kind running from the install folder
+   (`install_in_use`); an uninspectable process named like the server's programs
+   (`census_incomplete`); an unreadable or invalid `settings.json` (`settings_unreadable`,
+   never the defaults); an unreadable `modlist.txt`, or a line in it that isn't an absolute
+   path to a file that can be read (`modlist_unreadable`, `mod_path_not_absolute`,
+   `mod_missing`, `mod_unreadable`). A missing `modlist.txt` means no mods: a fact, not a
+   failure. **"No SteamCMD running" waits for 9.2:** nothing spawns one before then, and a
+   SteamCMD from another launcher can't be tied to this install by its path.

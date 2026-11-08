@@ -26,6 +26,11 @@ pub enum Code {
     /// The manager's data folder for this install (`quarters`) can't be found, created,
     /// read or written.
     DataFolder,
+    /// The install's `settings.json` exists but can't be read, or isn't valid
+    /// (`standing_orders`). Never read as the defaults.
+    SettingsUnreadable,
+    /// `ConanSandbox\Mods\modlist.txt` exists but can't be read (`modlist`).
+    ModlistUnreadable,
     /// A Windows call failed for a reason the caller can't act on.
     OsCall,
 }
@@ -41,6 +46,8 @@ impl Code {
             Code::PipeUnavailable => "pipe_unavailable",
             Code::ManagerElevated => "manager_elevated",
             Code::DataFolder => "data_folder",
+            Code::SettingsUnreadable => "settings_unreadable",
+            Code::ModlistUnreadable => "modlist_unreadable",
             Code::OsCall => "os_call",
         }
     }

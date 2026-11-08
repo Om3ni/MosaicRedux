@@ -9,7 +9,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use mosaic_conan::install::Install;
@@ -73,6 +73,18 @@ pub fn serve(install: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_mosaic-conan"));
     command.arg("serve").arg("--install").arg(install).env("LOCALAPPDATA", data_root(install));
     command
+}
+
+/// Runs a CLI subcommand for an install, as a client of its manager.
+pub fn cli(install: &Path, command: &str, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_mosaic-conan"))
+        .arg(command)
+        .arg("--install")
+        .arg(install)
+        .args(arguments)
+        .env("LOCALAPPDATA", data_root(install))
+        .output()
+        .expect("run the CLI")
 }
 
 /// A manager serving an install, killed when dropped. One started on its own scratch install

@@ -6,25 +6,14 @@ mod common;
 mod stage;
 
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 use std::time::Duration;
 
-use common::{Manager, data_root};
+use common::{Manager, cli};
 use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::Role;
 use serde_json::{Value, json};
 use stage::Stage;
-
-fn cli(install: &Path, command: &str, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaic-conan"))
-        .arg(command)
-        .arg("--install")
-        .arg(install)
-        .args(arguments)
-        .env("LOCALAPPDATA", data_root(install))
-        .output()
-        .expect("run the CLI")
-}
 
 fn snapshot(install: &Path) -> Value {
     let output = cli(install, "status", &[]);

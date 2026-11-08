@@ -54,14 +54,11 @@ impl Journal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::Install;
     use serde_json::json;
 
     #[test]
     fn each_decision_is_one_json_line_with_its_time_event_and_facts() {
-        let root = std::env::temp_dir().join(format!("mosaic-journal-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let quarters = Quarters::at(&root, &Install::at_final_path(std::path::PathBuf::from(r"C:\Conan"))).expect("quarters");
+        let (root, quarters) = Quarters::scratch("journal");
         let mut journal = Journal::open(&quarters).expect("open");
         journal.record("reconciled", json!({"state": "foreign", "pid": 7364})).expect("record");
         journal.record("adopted", Value::Null).expect("record");

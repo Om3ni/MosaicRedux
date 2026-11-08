@@ -103,7 +103,8 @@ async fn a_watched_exit_is_classified_with_its_exit_code() {
         assert_eq!(stopped["last_exit"]["class"], json!(class));
         assert_eq!(stopped["last_exit"]["exit_code"], json!(code), "watched, so the code is known");
         assert_eq!(stopped["last_exit"]["recoverable"], json!(false), "adopted runs are never recovered");
-        assert_eq!(stopped["unclean_world"], json!(crash));
+        let unclean = if crash { json!({"result": "sound", "detail": []}) } else { Value::Null };
+        assert_eq!(stopped["unclean_world"], unclean, "a crash's -wal is checked on a copy");
         drop(manager);
     }
 }

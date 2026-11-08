@@ -79,14 +79,35 @@ target\debug\mosaic-conan.exe force-stop --install <Conan install folder> --pid 
 `force-stop` ends that exact process without letting it finish, so the world is never
 verified afterwards (`stopped_unverified`, reason `forced`). It's never automatic.
 
+To ask whether a start would go ahead now:
+
+```powershell
+target\debug\mosaic-conan.exe preflight --install <Conan install folder>
+```
+
+`preflight` prints a JSON report and changes nothing. It refuses (exit 4) for anything
+running from the install folder, a process that can't be inspected but is named like the
+server's programs, another program holding the game or query port, a `settings.json` or
+`modlist.txt` that can't be read, a mod line that doesn't lead to a readable file, or a
+ledger that can't be read. It warns, and doesn't refuse, for a world an unclean exit left
+behind (checked on a copy) and for less free memory than the last watched run needed.
+
+The ports are Mosaic's own setting, 7777 and 27015 unless `settings.json` in the install's
+data folder says otherwise. Until a GUI writes it, it's edited by hand:
+
+```json
+{ "format": 1, "ports": { "game": 7777, "query": 27015 } }
+```
+
 It keeps its records in `%LOCALAPPDATA%\Mosaic\conan\<install id>\`, never in the game's
 folders: `ledger.json` (the run it manages, and how the last one ended), `journal.jsonl` (every decision, with its
 reason), `memoir.log` (its own diagnostics, also copied to stderr when it has a
-console), `install.json` (which install the folder belongs to),
+console), `install.json` (which install the folder belongs to), `settings.json` (Mosaic's
+own settings for the install),
 `crashes\` (a record of each crash, or of a stop the server died during: its exit code,
 what it means, the facts behind the verdict and the run's last log lines; the newest 20
-are kept) and `assay\` (the copy of the world a stop's integrity check runs on, removed
-after the check). The id is the SHA-1
+are kept) and `assay\` (the copy of the world an integrity check runs on, removed after
+the check). The id is the SHA-1
 of the install's path, so moving an install leaves its old folder behind; the manager
 then offers it for adoption.
 

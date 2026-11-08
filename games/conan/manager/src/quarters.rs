@@ -193,6 +193,18 @@ pub(crate) fn unusable(path: &Path, doing: &str, error: &std::io::Error) -> Erro
 }
 
 #[cfg(test)]
+impl Quarters {
+    /// A unit test's own quarters for a fixed install, in a fresh folder the test removes.
+    /// `name` must be unique among the crate's tests, which run in parallel.
+    pub(crate) fn scratch(name: &str) -> (PathBuf, Quarters) {
+        let root = std::env::temp_dir().join(format!("mosaic-scratch-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let quarters = Quarters::at(&root, &Install::at_final_path(PathBuf::from(r"C:\Conan"))).expect("quarters");
+        (root, quarters)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,7 +1,9 @@
 //! The assay: what the world's files on disk say about the last save. Two tests, both read
 //! only as far as the install goes: whether `game_0.db-wal` or `-shm` lie beside the world,
 //! and `PRAGMA integrity_check` on a copy of it (`conan-lifecycle.md` §4.5,
-//! `conan-recovery.md` §4.2 and its amendment of 2026-10-26, item 2).
+//! `conan-recovery.md` §4.2 and its amendment of 2026-10-26, item 2). After a clean exit the
+//! world is copied alone; after an unclean one, with its `-wal`, which the copy replays as the
+//! next boot would (`conan-lifecycle.md` §3 and its amendment of 2026-11-01, item 3).
 //!
 //! The copy is made in the install's quarters, never in the game's folders, and removed
 //! after the check. An integrity check alone proves nothing about game state (the
@@ -83,9 +85,30 @@ pub fn wal_present(install: &Install) -> Result<bool> {
 /// (`census::world_occupied`); it's asked before the copy and again after it, so a server
 /// that started in between is caught (`conan-recovery.md`, amendment of 2026-10-26, item 2).
 pub fn world(install: &Install, quarters: &Quarters, name: &str, occupied: impl Fn() -> Result<bool>) -> Assayed {
+    assay(install, quarters, name, occupied, Taking::CleanExit)
+}
+
+/// The same, for a world an unclean exit left with its `-wal` and `-shm`: the world and its
+/// `-wal` are copied, and the check replays the `-wal` into the copy. The `-shm` isn't
+/// copied: it's only an index into the `-wal`, which SQLite rebuilds.
+pub fn world_as_left(install: &Install, quarters: &Quarters, name: &str, occupied: impl Fn() -> Result<bool>) -> Assayed {
+    assay(install, quarters, name, occupied, Taking::AsLeft)
+}
+
+/// Which world a copy is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taking {
+    /// As a clean exit leaves it: `game_0.db` alone. A `-wal` or `-shm` beside it means
+    /// something has it open.
+    CleanExit,
+    /// As an unclean exit left it: `game_0.db` with its `-wal`, if there is one.
+    AsLeft,
+}
+
+fn assay(install: &Install, quarters: &Quarters, name: &str, occupied: impl Fn() -> Result<bool>, taking: Taking) -> Assayed {
     let folder = quarters.path(FOLDER);
     let copy = folder.join(format!("game_0-{name}.db"));
-    let assay = match copy_unchanged(install, &folder, &copy, occupied) {
+    let assay = match copy_unchanged(install, &folder, &copy, occupied, taking) {
         Ok(true) => check(&copy),
         Ok(false) => Assay::WorldInUse,
         Err(error) => Assay::Unreadable(error.to_string()),
@@ -96,25 +119,54 @@ pub fn world(install: &Install, quarters: &Quarters, name: &str, occupied: impl 
 
 /// Copies the world to `copy`. False if a server from the install may have had it open, or
 /// the world or its companions changed meanwhile.
-fn copy_unchanged(install: &Install, folder: &Path, copy: &Path, occupied: impl Fn() -> Result<bool>) -> Result<bool> {
+fn copy_unchanged(install: &Install, folder: &Path, copy: &Path, occupied: impl Fn() -> Result<bool>, taking: Taking) -> Result<bool> {
     let world = install.world();
     if occupied()? {
         return Ok(false);
     }
-    let before = state(&world)?;
-    if wal_present(install)? {
+    let before = WorldFiles::read(&world)?;
+    if taking == Taking::CleanExit && before.has_companions() {
         return Ok(false);
     }
     fs::create_dir_all(folder).map_err(|error| Error::file(Code::DataFolder, "create", folder, &error))?;
     fs::copy(&world, copy).map_err(|error| Error::file(Code::OsCall, "copy the world to", copy, &error))?;
-    Ok(state(&world)? == before && !wal_present(install)? && !occupied()?)
+    if taking == Taking::AsLeft && before.wal.is_some() {
+        let ([wal, _], [wal_copy, _]) = (companions(&world), companions(copy));
+        fs::copy(&wal, &wal_copy).map_err(|error| Error::file(Code::OsCall, "copy the world's -wal to", &wal_copy, &error))?;
+    }
+    Ok(WorldFiles::read(&world)? == before && !occupied()?)
 }
 
-/// The world's size and last write, to tell whether it changed while it was copied.
-fn state(world: &Path) -> Result<(u64, SystemTime)> {
-    let meta = fs::metadata(world).map_err(|error| Error::file(Code::OsCall, "read", world, &error))?;
-    let modified = meta.modified().map_err(|error| Error::file(Code::OsCall, "read the write time of", world, &error))?;
-    Ok((meta.len(), modified))
+/// Each of the world's files: its size and last write, to tell whether any changed while
+/// they were copied. The world itself must exist; a companion may not.
+#[derive(Debug, PartialEq, Eq)]
+pub struct WorldFiles {
+    db: (u64, SystemTime),
+    wal: Option<(u64, SystemTime)>,
+    shm: Option<(u64, SystemTime)>,
+}
+
+impl WorldFiles {
+    pub fn read(world: &Path) -> Result<WorldFiles> {
+        let [wal, shm] = companions(world);
+        let missing = || Error::new(Code::OsCall, format!("Can't read {}: it doesn't exist", world.display())).with("path", world.display());
+        Ok(WorldFiles { db: state(world)?.ok_or_else(missing)?, wal: state(&wal)?, shm: state(&shm)? })
+    }
+
+    fn has_companions(&self) -> bool {
+        self.wal.is_some() || self.shm.is_some()
+    }
+}
+
+/// A file's size and last write; None if it doesn't exist.
+fn state(path: &Path) -> Result<Option<(u64, SystemTime)>> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::file(Code::OsCall, "read", path, &error)),
+    };
+    let modified = meta.modified().map_err(|error| Error::file(Code::OsCall, "read the write time of", path, &error))?;
+    Ok(Some((meta.len(), modified)))
 }
 
 /// Opened read-write, as the saves design opens its copies: it's the manager's own copy, and
@@ -253,6 +305,58 @@ mod tests {
         fs::write(wal, b"").expect("plant");
         assert!(wal_present(&bench.install).expect("check"));
         assert_eq!(world(&bench.install, &bench.quarters, "op-1", vacant).assay, Assay::WorldInUse);
+        assert_eq!(bench.copies_left(), 0);
+    }
+
+    /// A world whose rows live only in its `-wal`, as an unclean exit leaves it: the writer is
+    /// held open and never checkpoints while the files are assayed.
+    fn world_left_with_its_wal(bench: &Bench) -> Connection {
+        let connection = Connection::open(bench.world()).expect("create world");
+        connection.pragma_update(None, "journal_mode", "wal").expect("wal mode");
+        connection.pragma_update(None, "wal_autocheckpoint", 0).expect("no checkpoints");
+        connection.execute_batch("CREATE TABLE actor_position (id INTEGER PRIMARY KEY); INSERT INTO actor_position VALUES (1);").expect("table");
+        connection
+    }
+
+    #[test]
+    fn a_world_left_with_its_wal_is_checked_with_the_wal_replayed() {
+        let bench = Bench::new("as-left");
+        let writer = world_left_with_its_wal(&bench);
+        let [wal, _] = companions(&bench.world());
+        assert!(fs::metadata(&wal).expect("the -wal").len() > 0);
+        let assayed = world_as_left(&bench.install, &bench.quarters, "unclean-1", vacant);
+        assert_eq!((assayed.assay, assayed.problems), (Assay::Sound, Vec::new()));
+        assert_eq!(bench.copies_left(), 0);
+        assert!(fs::metadata(&wal).is_ok(), "the install's -wal is left as it was");
+        drop(writer);
+    }
+
+    #[test]
+    fn a_copy_made_with_the_wal_holds_what_only_the_wal_held() {
+        let bench = Bench::new("as-left-rows");
+        let writer = world_left_with_its_wal(&bench);
+        let folder = bench.quarters.path(FOLDER);
+        let copy = folder.join("game_0-rows.db");
+        assert!(copy_unchanged(&bench.install, &folder, &copy, vacant, Taking::AsLeft).expect("copy"));
+        let rows: i64 = Connection::open(&copy).expect("open copy").query_row("SELECT count(*) FROM actor_position", [], |row| row.get(0)).expect("the table the -wal holds");
+        assert_eq!(rows, 1);
+        drop(writer);
+    }
+
+    #[test]
+    fn a_world_as_left_without_companions_is_checked_alone() {
+        let bench = Bench::new("as-left-clean");
+        bench.sound_world();
+        assert_eq!(world_as_left(&bench.install, &bench.quarters, "unclean-1", vacant).assay, Assay::Sound);
+    }
+
+    #[test]
+    fn a_damaged_world_as_left_fails() {
+        let bench = Bench::new("as-left-damaged");
+        fs::write(bench.world(), vec![0x5A_u8; 8192]).expect("plant");
+        let [wal, _] = companions(&bench.world());
+        fs::write(wal, vec![0_u8; 64]).expect("a -wal");
+        assert!(matches!(world_as_left(&bench.install, &bench.quarters, "unclean-1", vacant).assay, Assay::Failed(_)));
         assert_eq!(bench.copies_left(), 0);
     }
 

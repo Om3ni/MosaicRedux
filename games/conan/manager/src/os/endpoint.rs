@@ -30,6 +30,13 @@ pub struct Endpoint {
 
 /// Every UDP endpoint and listening TCP endpoint the process owns, sorted.
 pub fn owned_by(pid: u32) -> Result<Vec<Endpoint>> {
+    let mut mine: Vec<Endpoint> = every()?.into_iter().filter(|(owner, _)| *owner == pid).map(|(_, endpoint)| endpoint).collect();
+    mine.sort();
+    Ok(mine)
+}
+
+/// Every UDP endpoint and listening TCP endpoint on the machine, with the PID that owns it.
+pub fn every() -> Result<Vec<(u32, Endpoint)>> {
     // SAFETY (each fetch): the buffer pointer and size come from `table`, which sizes them.
     let udp4 = table("GetExtendedUdpTable", |buffer, size| unsafe {
         GetExtendedUdpTable(buffer, size, 0, u32::from(AF_INET), UDP_TABLE_OWNER_PID, 0)
@@ -56,13 +63,7 @@ pub fn owned_by(pid: u32) -> Result<Vec<Endpoint>> {
     for row in rows::<MIB_TCP6ROW_OWNER_PID>(&tcp6, offset_of!(MIB_TCP6TABLE_OWNER_PID, table))? {
         endpoints.push((row.dwOwningPid, Protocol::Tcp, v6(row.ucLocalAddr), row.dwLocalPort));
     }
-    let mut mine: Vec<Endpoint> = endpoints
-        .into_iter()
-        .filter(|(owner, ..)| *owner == pid)
-        .map(|(_, protocol, address, field)| Endpoint { protocol, address, port: port(field) })
-        .collect();
-    mine.sort();
-    Ok(mine)
+    Ok(endpoints.into_iter().map(|(owner, protocol, address, field)| (owner, Endpoint { protocol, address, port: port(field) })).collect())
 }
 
 /// Fetches one table. The table can grow between the size query and the read, so it asks
@@ -127,6 +128,8 @@ mod tests {
         let tcp_port = tcp.local_addr().expect("tcp addr").port();
         assert!(mine.contains(&Endpoint { protocol: Protocol::Udp, address: loopback, port: udp_port }), "{mine:?}");
         assert!(mine.contains(&Endpoint { protocol: Protocol::Tcp, address: loopback, port: tcp_port }), "{mine:?}");
+        let every = every().expect("every endpoint");
+        assert!(every.contains(&(std::process::id(), Endpoint { protocol: Protocol::Udp, address: loopback, port: udp_port })));
     }
 
     #[test]

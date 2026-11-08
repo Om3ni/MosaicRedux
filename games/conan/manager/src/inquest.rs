@@ -240,16 +240,8 @@ fn seconds(ticks: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::Install;
     use crate::ledger::Origin;
     use crate::reckoning::ExitClass;
-
-    fn quarters(name: &str) -> (PathBuf, Quarters) {
-        let root = std::env::temp_dir().join(format!("mosaic-inquest-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let quarters = Quarters::at(&root, &Install::at_final_path(PathBuf::from(r"C:\Conan"))).expect("quarters");
-        (root, quarters)
-    }
 
     fn run(created: u64) -> RecordedRun {
         RecordedRun {
@@ -277,7 +269,7 @@ mod tests {
 
     #[test]
     fn a_crash_is_recorded_once_with_what_its_exit_code_means() {
-        let (root, quarters) = quarters("once");
+        let (root, quarters) = Quarters::scratch("inquest-once");
         let run = run(134_000_000_000_000_000);
         let recorded = record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None }).expect("record");
         let written: Value = serde_json::from_slice(&fs::read(recorded.path.join(RECORD)).expect("read")).expect("json");
@@ -294,7 +286,7 @@ mod tests {
 
     #[test]
     fn only_the_newest_records_are_kept() {
-        let (root, quarters) = quarters("prune");
+        let (root, quarters) = Quarters::scratch("inquest-prune");
         let mut paths = Vec::new();
         for n in 0..KEEP as u64 + 2 {
             let run = run(134_000_000_000_000_000 + n * 10_000_000);
@@ -310,7 +302,7 @@ mod tests {
 
     #[test]
     fn only_record_folders_are_counted_or_pruned() {
-        let (root, quarters) = quarters("strangers");
+        let (root, quarters) = Quarters::scratch("inquest-strangers");
         let folder = quarters.path(FOLDER);
         fs::create_dir_all(&folder).expect("folder");
         // Not the inquest's: a folder someone put here, a stray file shaped like a record's

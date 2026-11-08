@@ -89,13 +89,13 @@ async fn a_stop_is_verified_by_the_clean_exit_and_the_assay() {
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(stopped["last_exit"], outcome, "the snapshot holds the same outcome");
-    assert_eq!((stopped["stop"].clone(), stopped["unclean_world"].clone()), (Value::Null, json!(false)));
+    assert_eq!((stopped["stop"].clone(), stopped["unclean_world"].clone()), (Value::Null, Value::Null));
     assert_eq!(stopped["can"]["stop"]["reason"], json!("not_running"));
     assert_eq!(client.call("stop", Value::Null).await.expect_err("nothing to stop").code, "not_running");
 
     let ledger = ledger(&stage.root);
     assert_eq!((ledger["run"].clone(), ledger["stop"].clone()), (Value::Null, Value::Null));
-    assert_eq!((ledger["format"].clone(), ledger["last_exit"]["op_id"].clone()), (json!(5), op_id.clone()));
+    assert_eq!((ledger["format"].clone(), ledger["last_exit"]["op_id"].clone()), (json!(mosaic_conan::ledger::FORMAT), op_id.clone()));
     let events = journal_events(&stage.root);
     // This stand-in exits the moment its window goes, so no look sees it alive without one:
     // there's no separate acknowledgement to journal (the long teardown below has one).

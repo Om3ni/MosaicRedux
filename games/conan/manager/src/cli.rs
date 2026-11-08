@@ -18,6 +18,7 @@ Usage: mosaic-conan status --install <folder>
        mosaic-conan adopt --install <folder> --pid <number> --created <time>
        mosaic-conan stop --install <folder>
        mosaic-conan force-stop --install <folder> --pid <number> --created <time>
+       mosaic-conan preflight --install <folder>
        mosaic-conan serve --install <folder>
 
   serve       Run as this install's manager until Ctrl+C. Refused if another
@@ -34,12 +35,20 @@ Usage: mosaic-conan status --install <folder>
               finish, identified by the PID and creation time printed in status.
               Only for a server that's Stalled or has no control window; the world
               is never verified after it. Waits and prints as stop does.
+  preflight   Ask the manager whether a start would go ahead now: what would
+              refuse it (something running from the install, a port in use, a
+              mod that can't be read) and what it would go ahead despite (an
+              unclean last exit, too little memory). Prints the report as JSON.
+              Changes nothing. Requires serve.
 
-Exit codes: 0 success (for stop: verified); 1 manager or install error; 2 usage;
-3 the server stopped, but the stop couldn't be verified (stop only).";
+Exit codes: 0 success (for stop: verified; for preflight: nothing refuses);
+1 manager or install error; 2 usage; 3 the server stopped, but the stop couldn't
+be verified (stop only); 4 something would refuse a start (preflight only).";
 
 /// The exit code of a stop that ended unverified (`USAGE`).
 const UNVERIFIED: u8 = 3;
+/// The exit code of a preflight that something refuses (`USAGE`).
+const REFUSED: u8 = 4;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -47,6 +56,7 @@ pub enum Command {
     Adopt { install: PathBuf, pid: u32, created: String },
     Stop { install: PathBuf },
     ForceStop { install: PathBuf, pid: u32, created: String },
+    Preflight { install: PathBuf },
     Serve { install: PathBuf },
     Help,
 }
@@ -66,6 +76,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             let (install, pid, created) = process_arguments("force-stop", args)?;
             Ok(Command::ForceStop { install, pid, created })
         }
+        Some(word) if word == "preflight" => Ok(Command::Preflight { install: install_argument("preflight", args)? }),
         Some(word) if word == "serve" => Ok(Command::Serve { install: install_argument("serve", args)? }),
         Some(word) => {
             let shown = word.to_string_lossy();
@@ -151,6 +162,11 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             let outcome = see_through(&install, "force_stop", json!({"pid": pid, "created": created}))?;
             print_json(&outcome)?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::Preflight { install } => {
+            let preflight = ask(&install, "preflight", Value::Null)?;
+            print_json(&preflight)?;
+            Ok(if preflight["clear"] == json!(true) { ExitCode::SUCCESS } else { ExitCode::from(REFUSED) })
         }
         Command::Serve { install } => {
             let install = Install::open(&install).map_err(CliError::Local)?;
@@ -305,6 +321,7 @@ mod tests {
             Command::Adopt { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
         );
         assert_eq!(parse(args(&["stop", "--install", r"C:\Conan"])).expect("parse"), Command::Stop { install: PathBuf::from(r"C:\Conan") });
+        assert_eq!(parse(args(&["preflight", "--install", r"C:\Conan"])).expect("parse"), Command::Preflight { install: PathBuf::from(r"C:\Conan") });
         assert_eq!(
             parse(args(&["force-stop", "--install", r"C:\Conan", "--created", "2026-10-25T00:00:00.0000000Z", "--pid", "100"])).expect("parse"),
             Command::ForceStop { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
@@ -324,6 +341,8 @@ mod tests {
             &["stop"][..],
             &["stop", "--install", "a", "--now"][..],
             &["force-stop", "--install", "a"][..],
+            &["preflight"][..],
+            &["preflight", "--install", "a", "--clear"][..],
             &["force-stop", "--install", "a", "--pid", "1"][..],
             &["restart", "--install", "a"][..],
             &["adopt", "--install", "a", "--pid", "0", "--created", "now"][..],

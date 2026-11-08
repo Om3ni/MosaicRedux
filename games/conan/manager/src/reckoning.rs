@@ -225,7 +225,7 @@ pub fn reckon(ledger: &LedgerRead, world: &World) -> Reckoning {
     };
     let matched = world.sightings.iter().find(|seen| matches(run, seen));
     if let Some(seen) = matched {
-        let mut reckoning = living(run, ledger.stop.as_ref(), seen, world);
+        let mut reckoning = living(run, ledger.stop.as_deref(), seen, world);
         if world.stalled {
             reckoning.verdict = Verdict::Stalled(Box::new(reckoning.verdict));
         }
@@ -236,7 +236,7 @@ pub fn reckon(ledger: &LedgerRead, world: &World) -> Reckoning {
     }
     // The recorded run exited while nobody watched: classify it from its log and files,
     // then reckon the world without it (a different server is Foreign, never adopted).
-    let exit = classify_exit(run, ledger.stop.as_ref(), world.said, world.wal, None);
+    let exit = classify_exit(run, ledger.stop.as_deref(), world.said, world.wal, None);
     Reckoning { verdict: unrecorded(world), exit: Some(exit), change: Change::ClearRun }
 }
 
@@ -398,7 +398,7 @@ mod tests {
     }
 
     fn ledger(run: Option<RecordedRun>, stop: Option<StopRecord>) -> LedgerRead {
-        LedgerRead::Fine(Ledger { run, stop, ..Ledger::new(r"C:\Conan".into()) })
+        LedgerRead::Fine(Ledger { run, stop: stop.map(Box::new), ..Ledger::new(r"C:\Conan".into()) })
     }
 
     fn stop(acknowledged: bool) -> StopRecord {

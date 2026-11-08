@@ -16,6 +16,7 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS, OpenProcess, PROCESS_NAME_WIN32,
     PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW,
@@ -102,6 +103,16 @@ pub struct Io {
     pub other_ops: u64,
 }
 
+/// The most memory the process has held at once, in bytes, over its life so far.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Peaks {
+    /// Its largest working set: physical memory it occupied.
+    pub working_set: u64,
+    /// Its largest private commit (`PeakPagefileUsage`): what it charged against the
+    /// system's commit limit.
+    pub commit: u64,
+}
+
 pub fn open(pid: u32) -> Result<Opened> {
     for (rights, can_wait) in
         [(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, true), (PROCESS_QUERY_LIMITED_INFORMATION, false)]
@@ -184,6 +195,18 @@ impl Process {
         })
     }
 
+    /// Its memory peaks, through the limited query right. Windows keeps them for the
+    /// process's whole life, and they're still read through this handle after it exits
+    /// (`tests::peaks_outlive_the_process`).
+    pub fn peaks(&self) -> Result<Peaks> {
+        let mut counters = PROCESS_MEMORY_COUNTERS { cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+        // SAFETY: a valid out-pointer, with its size in `cb` as passed.
+        if unsafe { K32GetProcessMemoryInfo(self.handle.as_raw_handle(), &mut counters, counters.cb) } == 0 {
+            return Err(Error::os("K32GetProcessMemoryInfo", last_error()).with("pid", self.pid));
+        }
+        Ok(Peaks { working_set: counters.PeakWorkingSetSize as u64, commit: counters.PeakPagefileUsage as u64 })
+    }
+
     /// The exit code of a process that has exited. Only a holder of a handle at exit can read
     /// it (`conan-recovery.md` §2.6), which is why the overwatch keeps one.
     pub fn exit_code(&self) -> Result<u32> {
@@ -234,6 +257,20 @@ mod tests {
         assert!(process.times().expect("times").created > 0);
         assert!(!process.has_exited().expect("exit state"));
         process.io().expect("io counters");
+        let peaks = process.peaks().expect("memory peaks through the limited query right");
+        assert!(peaks.working_set > 0 && peaks.commit > 0, "{peaks:?}");
+    }
+
+    #[test]
+    fn peaks_outlive_the_process() {
+        let mut child = std::process::Command::new("cmd").args(["/c", "exit 0"]).spawn().expect("start cmd");
+        let Opened::Open(process) = open(child.id()).expect("open the child") else {
+            panic!("the child should open");
+        };
+        child.wait().expect("the child exits");
+        assert!(process.has_exited().expect("exit state"));
+        let peaks = process.peaks().expect("peaks after the exit");
+        assert!(peaks.working_set > 0 && peaks.commit > 0, "{peaks:?}");
     }
 
     #[test]

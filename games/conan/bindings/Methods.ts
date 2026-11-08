@@ -7,6 +7,7 @@ import type { Adopted } from "./Adopted";
 import type { Discarded } from "./Discarded";
 import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
+import type { Preflight } from "./Preflight";
 import type { Snapshot } from "./Snapshot";
 import type { StopRequested } from "./StopRequested";
 
@@ -42,4 +43,10 @@ stop: Method<NoParams, StopRequested>,
  * Stalled, or has no control window to stop it through. Always ends unverified
  * (lifecycle amendment of 2026-10-26, item 4).
  */
-force_stop: Method<ForceStopParams, StopRequested>, };
+force_stop: Method<ForceStopParams, StopRequested>, 
+/**
+ * The start preflight: what would refuse a Start now, and what it would go ahead
+ * despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
+ * the world into the manager's own folder to check it.
+ */
+preflight: Method<NoParams, Preflight>, };

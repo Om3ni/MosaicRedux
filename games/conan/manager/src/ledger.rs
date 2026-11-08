@@ -4,7 +4,7 @@
 //! by whole-file replacement (`os::file::replace`). An unreadable ledger is never treated as an empty one
 //! (`CLAUDE.md` §4).
 //!
-//! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`. The other fields of §1.2
+//! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`. The other fields of §1.2
 //! (`operation`, `countdown`, …) arrive with the slices that write them; a field this manager
 //! doesn't know makes the ledger unreadable, never silently dropped.
 
@@ -23,10 +23,11 @@ use crate::reckoning::ExitClass;
 /// The format this manager writes and the newest it reads. Format 2 added `last_exit`;
 /// format 3 added `stop.reposted`, `stop.forced` and `last_exit.op_id` (`conan-recovery.md`,
 /// amendment of 2026-10-26, item 5). Format 4 records confirmed WM_CLOSE delivery.
-/// Format 5 separates force intent from confirmed termination.
-pub const FORMAT: u32 = 5;
-/// Every format this manager reads: its own, and the four before it.
-const READS: [u32; 5] = [1, 2, 3, 4, FORMAT];
+/// Format 5 separates force intent from confirmed termination. Format 6 adds `footprint`
+/// (`conan-recovery.md`, amendment of 2026-11-01).
+pub const FORMAT: u32 = 6;
+/// Every format this manager reads: its own, and the five before it.
+const READS: [u32; 6] = [1, 2, 3, 4, 5, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,14 +38,36 @@ pub struct Ledger {
     pub install: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run: Option<RecordedRun>,
+    /// Boxed, as `last_exit` is, so a fine ledger is no larger to pass around than a
+    /// failed read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stop: Option<StopRecord>,
+    pub stop: Option<Box<StopRecord>>,
     /// How the last run this install's manager knew of ended (`conan-lifecycle.md`,
     /// amendment of 2026-10-25: how a run ended is not a state). Written in the same write
     /// that forgets the run, so it survives a manager restart or upgrade.
     /// Boxed so a fine ledger is no larger to pass around than a failed read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_exit: Option<Box<ExitRecord>>,
+    /// What the last run the manager watched to its exit needed of the machine, for the
+    /// start preflight's memory check. An unwatched exit leaves it as it was. Boxed, as
+    /// `last_exit` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub footprint: Option<Box<Footprint>>,
+}
+
+/// A watched run's memory peaks, read through its handle at its exit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Footprint {
+    pub pid: u32,
+    /// The run's creation time, as FILETIME ticks.
+    pub created: u64,
+    /// Its largest working set, in bytes.
+    pub peak_working_set: u64,
+    /// Its largest private commit, in bytes.
+    pub peak_commit: u64,
+    /// When the manager read them, as FILETIME ticks.
+    pub observed: u64,
 }
 
 /// A classified exit, as recorded.
@@ -149,7 +172,7 @@ pub enum Read {
 
 impl Ledger {
     pub fn new(install: String) -> Ledger {
-        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None }
+        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None }
     }
 }
 
@@ -218,17 +241,9 @@ pub fn discard(dir: &Path, install: &str) -> Result<Option<PathBuf>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::install::Install;
     use crate::quarters::Quarters;
 
     const INSTALL: &str = r"C:\Conan";
-
-    fn quarters(name: &str) -> (PathBuf, Quarters) {
-        let root = std::env::temp_dir().join(format!("mosaic-ledger-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let quarters = Quarters::at(&root, &Install::at_final_path(PathBuf::from(INSTALL))).expect("quarters");
-        (root, quarters)
-    }
 
     fn run() -> RecordedRun {
         RecordedRun {
@@ -245,7 +260,7 @@ mod tests {
 
     #[test]
     fn a_written_ledger_reads_back_and_a_missing_one_is_missing() {
-        let (root, quarters) = quarters("round-trip");
+        let (root, quarters) = Quarters::scratch("ledger-round-trip");
         assert_eq!(read(quarters.dir(), INSTALL), Read::Missing);
         let ledger = Ledger { run: Some(run()), ..Ledger::new(INSTALL.into()) };
         write(quarters.dir(), &ledger).expect("write");
@@ -255,7 +270,7 @@ mod tests {
 
     #[test]
     fn a_staged_ledger_does_not_make_a_missing_target_readable() {
-        let (root, quarters) = quarters("stranded-stage");
+        let (root, quarters) = Quarters::scratch("ledger-stranded-stage");
         let staged = quarters.path("ledger.json.new");
         fs::write(&staged, serde_json::to_vec(&Ledger::new(INSTALL.into())).expect("json")).expect("stage");
         assert_eq!(read(quarters.dir(), INSTALL), Read::Missing, "a failed replace must not silently promote unconfirmed intent");
@@ -265,7 +280,7 @@ mod tests {
 
     #[test]
     fn a_torn_garbage_unknown_or_foreign_ledger_is_unreadable_never_empty() {
-        let (root, quarters) = quarters("torn");
+        let (root, quarters) = Quarters::scratch("ledger-torn");
         let written = serde_json::to_string(&Ledger { run: Some(run()), ..Ledger::new(INSTALL.into()) }).expect("json");
         for planted in [
             written[..written.len() / 2].to_string(),
@@ -278,14 +293,14 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":6,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(6));
+        fs::write(quarters.path(FILE), r#"{"format":7,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(7));
         fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]
-    fn a_format_1_ledger_reads_as_one_with_no_exit_and_is_written_back_as_format_5() {
-        let (root, quarters) = quarters("format-1");
+    fn a_format_1_ledger_reads_as_one_with_no_exit_and_is_written_back_as_the_current_format() {
+        let (root, quarters) = Quarters::scratch("ledger-format-1");
         let run = serde_json::to_value(run()).expect("run");
         fs::write(quarters.path(FILE), serde_json::json!({"format": 1, "install": INSTALL, "run": run}).to_string()).expect("plant");
         let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-1 ledger reads") };
@@ -304,29 +319,42 @@ mod tests {
         let next = Ledger { run: None, last_exit: Some(Box::new(exit)), ..ledger };
         write(quarters.dir(), &next).expect("write");
         let written: Value = serde_json::from_slice(&fs::read(quarters.path(FILE)).expect("read")).expect("json");
-        assert_eq!(written["format"], 5);
+        assert_eq!(written["format"], FORMAT);
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_5_ledger_has_no_footprint_and_a_footprint_reads_back() {
+        let (root, quarters) = Quarters::scratch("ledger-footprint");
+        fs::write(quarters.path(FILE), serde_json::json!({"format": 5, "install": INSTALL}).to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-5 ledger reads") };
+        assert_eq!((ledger.format, ledger.footprint.as_ref()), (FORMAT, None));
+        let footprint = Footprint { pid: 7364, created: 134_000_000_000_000_000, peak_working_set: 9_000_000_000, peak_commit: 11_000_000_000, observed: 134_000_000_100_000_000 };
+        let next = Ledger { footprint: Some(Box::new(footprint)), ..ledger };
+        write(quarters.dir(), &next).expect("write");
         assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
         fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]
     fn a_format_2_stop_reads_as_never_posted_or_forced() {
-        let (root, quarters) = quarters("format-2");
+        let (root, quarters) = Quarters::scratch("ledger-format-2");
         let run = serde_json::to_value(run()).expect("run");
         let stop = serde_json::json!({"op_id": "stop-1", "requested_at": "2026-10-25T00:00:00.0000000Z", "acknowledged": true});
         let planted = serde_json::json!({"format": 2, "install": INSTALL, "run": run, "stop": stop});
         fs::write(quarters.path(FILE), planted.to_string()).expect("plant");
         let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-2 ledger reads") };
         let expected = StopRecord { acknowledged: true, ..StopRecord::new("stop-1".into(), "2026-10-25T00:00:00.0000000Z".into()) };
-        assert_eq!((ledger.format, ledger.stop), (FORMAT, Some(expected)));
+        assert_eq!((ledger.format, ledger.stop), (FORMAT, Some(Box::new(expected))));
         fs::remove_dir_all(root).expect("clean up");
     }
 
     #[test]
     fn a_format_3_stop_has_no_confirmed_post_on_recovery() {
-        let (root, quarters) = quarters("format-3-stop");
+        let (root, quarters) = Quarters::scratch("ledger-format-3-stop");
         let mut legacy = serde_json::to_value(Ledger {
-            stop: Some(StopRecord { reposted: true, ..StopRecord::new("stop-1".into(), "2026-10-26T00:00:00Z".into()) }),
+            stop: Some(Box::new(StopRecord { reposted: true, ..StopRecord::new("stop-1".into(), "2026-10-26T00:00:00Z".into()) })),
             ..Ledger::new(INSTALL.into())
         })
         .expect("legacy ledger");
@@ -341,10 +369,10 @@ mod tests {
 
     #[test]
     fn older_force_records_are_pending_because_the_old_writer_recorded_before_the_os_call() {
-        let (root, quarters) = quarters("legacy-force");
+        let (root, quarters) = Quarters::scratch("ledger-legacy-force");
         for format in [3, 4] {
             let mut legacy = serde_json::to_value(Ledger {
-                stop: Some(StopRecord { forced: Some("2026-10-26T00:01:00Z".into()), ..StopRecord::new("force-1".into(), "2026-10-26T00:00:00Z".into()) }),
+                stop: Some(Box::new(StopRecord { forced: Some("2026-10-26T00:01:00Z".into()), ..StopRecord::new("force-1".into(), "2026-10-26T00:00:00Z".into()) })),
                 ..Ledger::new(INSTALL.into())
             })
             .expect("legacy ledger");
@@ -361,7 +389,7 @@ mod tests {
 
     #[test]
     fn discard_sets_the_old_ledger_aside_and_starts_fresh() {
-        let (root, quarters) = quarters("discard");
+        let (root, quarters) = Quarters::scratch("ledger-discard");
         fs::write(quarters.path(FILE), "torn{").expect("plant");
         let aside = discard(quarters.dir(), INSTALL).expect("discard").expect("set aside");
         assert_eq!(fs::read_to_string(&aside).expect("kept"), "torn{", "never deleted");

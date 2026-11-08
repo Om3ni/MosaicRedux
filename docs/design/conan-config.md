@@ -114,3 +114,18 @@ The proposal must state which differences it suppresses and which edits it could
 hide. Unknown settings retain their bytes and receive no guessed numeric tolerance.
 Do not implement exact equality as a supposedly finished noise solution or choose
 a blanket rounding rule to fill this gap. Existing writer fidelity still applies.
+
+## Amendment — user decision, 2026-11-01: the manager's own settings file (slice 4.1)
+
+§1 item 2's "own config file" is `settings.json` in the install's quarters
+(`%LOCALAPPDATA%\Mosaic\conan\<install id>\`, `conan-recovery.md` §1.1), never in the game's
+folders. Slice 4.1 gives it its first keys, the instance's ports, which the lifecycle
+amendment of the same date makes Mosaic's own setting:
+
+```json
+{ "format": 1, "ports": { "game": 7777, "query": 27015 } }
+```
+
+No file means those values. A file that can't be read, isn't this shape, holds an unknown
+key, a zero port, or the same port twice is an error that refuses Start; it never reads as the
+defaults (`CLAUDE.md` §4). Until a GUI writes it (Phase 5 onward), it is edited by hand.

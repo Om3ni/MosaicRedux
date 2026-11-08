@@ -7,6 +7,7 @@ use mosaic_core::conduit::{Error, ManagerMessage, Method, NoParams, Role, code a
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::assay::Assay;
 use crate::calendar::Ticks;
 use crate::census;
 use crate::ledger::{ExitRecord, Origin, StopRecord};
@@ -44,6 +45,10 @@ pub struct Methods {
     /// Stalled, or has no control window to stop it through. Always ends unverified
     /// (lifecycle amendment of 2026-10-26, item 4).
     pub force_stop: Method<ForceStopParams, StopRequested>,
+    /// The start preflight: what would refuse a Start now, and what it would go ahead
+    /// despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
+    /// the world into the manager's own folder to check it.
+    pub preflight: Method<NoParams, Preflight>,
 }
 
 pub const METHODS: Methods = Methods {
@@ -53,6 +58,7 @@ pub const METHODS: Methods = Methods {
     adopt_ledger: Method::NEW,
     stop: Method::NEW,
     force_stop: Method::NEW,
+    preflight: Method::NEW,
 };
 
 /// The codes this manager's methods and `can` flags add to the conduit's.
@@ -92,6 +98,29 @@ pub mod code {
     /// A recorded stop reached nothing: its automatic re-post failed, or was spent with the
     /// control window still standing. The stop is withdrawn; asking again posts anew.
     pub const STOP_NOT_DELIVERED: &str = "stop_not_delivered";
+
+    // The preflight's refusals. `settings_unreadable` and `modlist_unreadable` are the
+    // manager's own error codes (`error::Code`).
+    /// A process of any kind runs from the install folder.
+    pub const INSTALL_IN_USE: &str = "install_in_use";
+    /// A process named like the server's programs can't be inspected: it may run from here.
+    pub const CENSUS_INCOMPLETE: &str = "census_incomplete";
+    /// Another process holds the instance's game or query port.
+    pub const PORT_IN_USE: &str = "port_in_use";
+    pub const MOD_PATH_NOT_ABSOLUTE: &str = "mod_path_not_absolute";
+    pub const MOD_MISSING: &str = "mod_missing";
+    pub const MOD_UNREADABLE: &str = "mod_unreadable";
+
+    // The preflight's warnings.
+    /// The last exit left `-wal`/`-shm` behind; the world's check on a copy passed.
+    pub const LAST_EXIT_UNCLEAN: &str = "last_exit_unclean";
+    /// The last exit was unclean, and the world failed its check on a copy.
+    pub const WORLD_DAMAGED: &str = "world_damaged";
+    /// The last exit was unclean, and the world couldn't be checked.
+    pub const WORLD_UNASSAYABLE: &str = "world_unassayable";
+    /// Less memory is free than the last run needed at its peak.
+    pub const MEMORY_SHORT: &str = "memory_short";
+    pub const MEMORY_UNREADABLE: &str = "memory_unreadable";
 }
 
 /// What the manager sends without being asked. TypeScript calls it `ManagerEvent` so it never
@@ -176,9 +205,11 @@ pub struct Snapshot {
     pub activity: Option<Activity>,
     /// How the last run this manager knew of ended.
     pub last_exit: Option<ExitFacts>,
-    /// `game_0.db-wal` or `-shm` with no server running: the last exit was unclean
-    /// (saves §7). The integrity check on a copy belongs to the saves slice.
-    pub unclean_world: bool,
+    /// With no server running, `game_0.db-wal` or `-shm` beside the world: the last exit was
+    /// unclean (saves §7). What `integrity_check` found on a copy of the world with its
+    /// `-wal`; a passing check doesn't prove the game state is complete. Null when the world
+    /// is clean, or a server runs.
+    pub unclean_world: Option<AssayFacts>,
     pub ledger: LedgerFacts,
     /// Data folders of moved installs that this one could take over (D1).
     pub orphans: Vec<OrphanFacts>,
@@ -306,6 +337,103 @@ impl From<&ExitRecord> for ExitFacts {
             crash_record: record.crash_record.clone(),
         }
     }
+}
+
+/// What an integrity check on a copy of the world found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct AssayFacts {
+    pub result: AssayResult,
+    /// What the check listed when it failed, or why it couldn't be made; empty when sound.
+    pub detail: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum AssayResult {
+    /// `integrity_check` answered `ok`.
+    Sound,
+    /// The check ran and found the database damaged, or not a database.
+    Failed,
+    /// The copy or the check couldn't be made.
+    Unreadable,
+    /// A server from the install ran (or may have) around the copy, or the world changed
+    /// while it was copied.
+    WorldInUse,
+}
+
+impl AssayResult {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AssayResult::Sound => "sound",
+            AssayResult::Failed => "failed",
+            AssayResult::Unreadable => "unreadable",
+            AssayResult::WorldInUse => "world_in_use",
+        }
+    }
+}
+
+impl From<&Assay> for AssayFacts {
+    fn from(assay: &Assay) -> AssayFacts {
+        let (result, detail) = match assay {
+            Assay::Sound => (AssayResult::Sound, Vec::new()),
+            Assay::Failed(found) => (AssayResult::Failed, found.clone()),
+            Assay::Unreadable(why) => (AssayResult::Unreadable, vec![why.clone()]),
+            Assay::WorldInUse => (AssayResult::WorldInUse, Vec::new()),
+        };
+        AssayFacts { result, detail }
+    }
+}
+
+/// The start preflight's report (`conan-lifecycle.md` §3, amendment of 2026-11-01).
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Preflight {
+    /// Nothing refuses: a Start would go ahead, with any warnings said.
+    pub clear: bool,
+    /// What would refuse a Start, each as the typed error the Start would give.
+    pub refusals: Vec<Error>,
+    /// What a Start would go ahead despite, each with its code and the facts behind it.
+    pub warnings: Vec<Error>,
+    /// The ports checked; null when the install's settings couldn't be read.
+    pub ports: Option<PortFacts>,
+    /// The world's check, when the last exit left it unclean and no server runs.
+    pub unclean_world: Option<AssayFacts>,
+    /// The mods `modlist.txt` names, in order; null when there's no list, or it can't be read.
+    pub mods: Option<Vec<String>>,
+    pub memory: MemoryFacts,
+}
+
+/// The instance's UDP ports, from its settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct PortFacts {
+    pub game: u16,
+    pub query: u16,
+}
+
+/// Memory free now, in bytes, and what the last watched run needed at its peaks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct MemoryFacts {
+    /// Null when the machine's memory couldn't be read (a warning says so).
+    pub available_physical: Option<u64>,
+    pub available_commit: Option<u64>,
+    /// Null until a run has been watched to its exit, or while the ledger that records it
+    /// can't be read (a refusal says so).
+    pub last_run: Option<FootprintFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct FootprintFacts {
+    pub pid: u32,
+    pub created: String,
+    pub peak_working_set: u64,
+    pub peak_commit: u64,
+    /// When the peaks were read, at the run's exit.
+    pub observed: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -443,7 +571,7 @@ impl Snapshot {
             stop: None,
             activity: None,
             last_exit: None,
-            unclean_world: false,
+            unclean_world: None,
             ledger: LedgerFacts { status: LedgerStatus::Fine, detail: None },
             orphans: Vec::new(),
             orphan_problems: Vec::new(),
@@ -487,6 +615,10 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "force_stop" => {
             let params = METHODS.force_stop.params(method, params)?;
             METHODS.force_stop.result(method, orders.force_stop(params).await?)
+        }
+        "preflight" => {
+            let NoParams {} = METHODS.preflight.params(method, params)?;
+            METHODS.preflight.result(method, orders.preflight().await?)
         }
         _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This manager has no method {method:?}")).with("method", method)),
     }
@@ -537,7 +669,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 6);
+        assert_eq!(names.len(), 7);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
@@ -557,7 +689,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_observer_cannot_command() {
-        for method in ["adopt", "discard_ledger", "adopt_ledger", "stop", "force_stop", "no_such_method"] {
+        for method in ["adopt", "discard_ledger", "adopt_ledger", "stop", "force_stop", "preflight", "no_such_method"] {
             let error = ask(Role::Observer, method, Value::Null).await.expect_err("refused");
             assert_eq!(error.code, conduit_code::OBSERVER_CANNOT_COMMAND, "{method}");
         }

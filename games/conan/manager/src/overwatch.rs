@@ -2,8 +2,8 @@
 //! the ledger and the world (`conan-recovery.md` §3); from then on it keeps the state true. It
 //! watches the run it knows (its process handle, control window, ports and log) and re-takes
 //! the census while it knows of none. It carries out the commands that change the record or
-//! the server (Adopt, Discard, Adopt-ledger, Stop, Force), publishes every change as a
-//! snapshot, and journals every decision with its reason.
+//! the server (Adopt, Discard, Adopt-ledger, Stop, Force) and answers the start preflight. It
+//! publishes every change as a snapshot, and journals every decision with its reason.
 //!
 //! It runs on its own thread, the watchkeeper, because every observation is a blocking
 //! Windows call. Its one clock is how often it looks (`TICK`). No transition is triggered by
@@ -22,7 +22,7 @@ use mosaic_core::conduit::Error as WireError;
 use serde_json::json;
 use tokio::sync::oneshot;
 
-use crate::assay::{self, Assay};
+use crate::assay;
 use crate::bulletin::Bulletin;
 use crate::calendar::Ticks;
 use crate::census::{self, Resident, Role};
@@ -31,16 +31,17 @@ use crate::identity::{self, CreationTime, ProcessIdentity, Recheck};
 use crate::inquest::{self, Inquiry, LastSeen};
 use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::journal::Journal;
-use crate::ledger::{self, ExitRecord, Ledger, Origin, Read as LedgerRead, RecordedRun, StopRecord};
+use crate::ledger::{self, ExitRecord, Footprint, Ledger, Origin, Read as LedgerRead, RecordedRun, StopRecord};
 use crate::memoir::Memoir;
+use crate::muster;
 use crate::os::endpoint::{self, Protocol};
-use crate::os::process::Process;
+use crate::os::process::{Peaks, Process};
 use crate::os::terminate::{self, Termination};
 use crate::os::window::{self, Closing};
 use crate::protocol::{
-    Activity, AdoptLedgerParams, AdoptParams, Adopted, Can, Discarded, Event, ExitFacts, ForceStopParams, LedgerAdopted,
-    LedgerFacts, LedgerStatus, OpDone, OpKind, OpProgress, OrphanFacts, Permission, ServerFacts, State, StopFacts,
-    StopOutcome, StopRequested, code,
+    Activity, AdoptLedgerParams, AdoptParams, Adopted, AssayFacts, AssayResult, Can, Discarded, Event, ExitFacts,
+    ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpProgress, OrphanFacts, Permission,
+    Preflight, ServerFacts, State, StopFacts, StopOutcome, StopRequested, code,
 };
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
@@ -63,6 +64,7 @@ enum Order {
     AdoptLedger(AdoptLedgerParams, Reply<LedgerAdopted>),
     Stop(Reply<StopRequested>),
     ForceStop(ForceStopParams, Reply<StopRequested>),
+    Preflight(Reply<Preflight>),
     /// Wakes it to see the stop flag.
     Wake,
 }
@@ -100,6 +102,10 @@ impl Orders {
 
     pub async fn force_stop(&self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
         self.ask(|reply| Order::ForceStop(params, reply)).await
+    }
+
+    pub async fn preflight(&self) -> std::result::Result<Preflight, WireError> {
+        self.ask(Order::Preflight).await
     }
 
     async fn ask<T>(&self, order: impl FnOnce(Reply<T>) -> Order) -> std::result::Result<T, WireError> {
@@ -172,6 +178,13 @@ struct Watched {
     sighting: Sighting,
 }
 
+/// An unclean world's check, and the files it was made of. None: they couldn't be read, or
+/// the check was cut short by a server, so it's made again at the next look.
+struct Unclean {
+    files: Option<assay::WorldFiles>,
+    facts: AssayFacts,
+}
+
 struct Watchkeeper {
     install: Install,
     quarters: Quarters,
@@ -187,6 +200,8 @@ struct Watchkeeper {
     sightings: Vec<Sighting>,
     said: Option<Said>,
     wal: bool,
+    /// The world an unclean exit left, as last checked.
+    unclean: Option<Unclean>,
     orphans: Vec<Orphan>,
     /// What the last look for moved installs couldn't check: while any, `orphans` may be short.
     orphan_problems: Vec<String>,
@@ -226,6 +241,7 @@ impl Watchkeeper {
             sightings: Vec::new(),
             said: None,
             wal: false,
+            unclean: None,
             orphans: Vec::new(),
             orphan_problems: Vec::new(),
             journal_failure: None,
@@ -334,6 +350,15 @@ impl Watchkeeper {
             // later look, and the code is never lost.
             let code = watched.process.exit_code()?;
             let seen = LastSeen::take(&watched.sighting, &watched.process);
+            // Only for the preflight's memory warning: peaks that can't be read leave the
+            // last footprint standing, and never hold the exit back.
+            let peaks = match watched.process.peaks() {
+                Ok(peaks) => Some(peaks),
+                Err(error) => {
+                    self.memoir.note(format!("overwatch: run {}'s memory peaks can't be read: {error}", watched.run.pid));
+                    None
+                }
+            };
             let run = watched.run.clone();
             if !self.hear(&run)? {
                 return Ok(reading_back());
@@ -345,8 +370,8 @@ impl Watchkeeper {
             // A server from the install may have started since this one exited: it would
             // hold the world, and the files then say nothing about this run.
             let wal = if census::world_occupied(&self.install)? { None } else { Some(assay::wal_present(&self.install)?) };
-            let exit = reckoning::classify_exit(&run, stop.as_ref(), self.said, wal, Some(code));
-            if let Err(error) = self.end_run(&run, exit, "run_exited", Some(seen)) {
+            let exit = reckoning::classify_exit(&run, stop.as_deref(), self.said, wal, Some(code));
+            if let Err(error) = self.end_run(&run, exit, "run_exited", Some(seen), peaks) {
                 return Ok(self.unwritable(error));
             }
             self.watched = None;
@@ -391,6 +416,11 @@ impl Watchkeeper {
             None => self.said = None,
         }
         self.wal = assay::wal_present(&self.install)?;
+        if self.wal && !occupied {
+            self.unclean_world();
+        } else {
+            self.unclean = None;
+        }
         let wal = (!occupied).then_some(self.wal);
         let world = World { sightings: self.sightings.clone(), blind, said: self.said, wal, ..self.world_of_run() };
         Ok(reckoning::reckon(&self.ledger, &world))
@@ -440,7 +470,7 @@ impl Watchkeeper {
                     _ => return Ok(()),
                 };
                 if let Some(exit) = reckoning.exit {
-                    self.end_run(&run, exit, "run_exited_unwatched", None)?;
+                    self.end_run(&run, exit, "run_exited_unwatched", None, None)?;
                 }
             }
             Change::AcknowledgeStop => {
@@ -485,7 +515,7 @@ impl Watchkeeper {
         if stop.op_id != *posted || stop.posted || stop.forced.is_some() {
             return Ok(());
         }
-        self.keep(Ledger { stop: Some(StopRecord { posted: true, ..stop.clone() }), ..ledger.clone() })
+        self.keep(Ledger { stop: Some(Box::new(StopRecord { posted: true, ..(**stop).clone() })), ..ledger.clone() })
     }
 
     /// Persist the OS result before a look may classify this run's exit.
@@ -497,7 +527,7 @@ impl Watchkeeper {
         }
         if !stop.force_pending { return Ok(()) }
         self.keep(Ledger {
-            stop: Some(StopRecord { force_pending: false, forced: Some(at.clone()), ..stop.clone() }),
+            stop: Some(Box::new(StopRecord { force_pending: false, forced: Some(at.clone()), ..(**stop).clone() })),
             ..ledger.clone()
         })
     }
@@ -506,8 +536,9 @@ impl Watchkeeper {
     /// same write. A clean stop of Mosaic's is assayed first, and stays verified only if the
     /// world passes. Then a dead run's crash record, then the ledger, then the journal, so
     /// neither the journal nor the snapshot ever holds what the ledger doesn't. The stop's
-    /// `op_done` is announced once the snapshot holding the same outcome is published.
-    fn end_run(&mut self, run: &RecordedRun, exit: Exit, event: &str, last_seen: Option<LastSeen>) -> Result<()> {
+    /// `op_done` is announced once the snapshot holding the same outcome is published. A
+    /// watched run's memory peaks become the install's footprint in the same write.
+    fn end_run(&mut self, run: &RecordedRun, exit: Exit, event: &str, last_seen: Option<LastSeen>, peaks: Option<Peaks>) -> Result<()> {
         let stop = match &self.ledger {
             LedgerRead::Fine(ledger) => ledger.stop.clone(),
             _ => None,
@@ -530,8 +561,16 @@ impl Watchkeeper {
             crash_record,
         };
         let facts = ExitFacts::from(&record);
+        let footprint = peaks.map(|peaks| Box::new(Footprint {
+            pid: run.pid,
+            created: run.created,
+            peak_working_set: peaks.working_set,
+            peak_commit: peaks.commit,
+            observed: record.observed,
+        }));
         if let LedgerRead::Fine(ledger) = &self.ledger {
-            self.keep(Ledger { run: None, stop: None, last_exit: Some(Box::new(record)), ..ledger.clone() })?;
+            let footprint = footprint.or_else(|| ledger.footprint.clone());
+            self.keep(Ledger { run: None, stop: None, last_exit: Some(Box::new(record)), footprint, ..ledger.clone() })?;
         }
         let why = exit.reason.map(|reason| format!(" ({reason})")).unwrap_or_default();
         self.memoir.note(format!("overwatch: run {} ended: {:?}{why}", run.pid, exit.class));
@@ -555,14 +594,36 @@ impl Watchkeeper {
         for problem in &assayed.problems {
             self.memoir.note(format!("overwatch: {problem}"));
         }
-        let (result, detail) = match &assayed.assay {
-            Assay::Sound => ("sound", json!(null)),
-            Assay::Failed(found) => ("failed", json!(found)),
-            Assay::Unreadable(why) => ("unreadable", json!(why)),
-            Assay::WorldInUse => ("world_in_use", json!(null)),
-        };
-        self.record("world_assayed", json!({"op_id": op_id, "result": result, "detail": detail}));
+        let facts = AssayFacts::from(&assayed.assay);
+        self.record("world_assayed", json!({"op_id": op_id, "result": facts.result, "detail": facts.detail}));
         reckoning::verify(exit, &assayed.assay)
+    }
+
+    /// The world an unclean exit left, checked on a copy with its `-wal` (lifecycle §3 and
+    /// its amendment of 2026-11-01, item 3). Checked again only when the world's files have
+    /// changed since, so a world left standing is copied once, not at every look. Called only
+    /// while no server from the install runs; the check asks again around its copy.
+    fn unclean_world(&mut self) -> AssayFacts {
+        let files = assay::WorldFiles::read(&self.install.world());
+        if let (Ok(files), Some(last)) = (&files, &self.unclean)
+            && last.files.as_ref() == Some(files)
+        {
+            return last.facts.clone();
+        }
+        let install = &self.install;
+        let name = format!("unclean-{}", Ticks::now().0);
+        let assayed = assay::world_as_left(install, &self.quarters, &name, || census::world_occupied(install));
+        for problem in &assayed.problems {
+            self.memoir.note(format!("overwatch: {problem}"));
+        }
+        let facts = AssayFacts::from(&assayed.assay);
+        if self.unclean.as_ref().map(|last| &last.facts) != Some(&facts) {
+            self.record("unclean_world_assayed", json!({"result": facts.result, "detail": facts.detail}));
+        }
+        // Files that couldn't be read are in the result already (the copy reads them too).
+        let files = files.ok().filter(|_| facts.result != AssayResult::WorldInUse);
+        self.unclean = Some(Unclean { files, facts: facts.clone() });
+        facts
     }
 
     /// Writes the crash record (`conan-recovery.md` §4.10). One that can't be written is
@@ -660,10 +721,13 @@ impl Watchkeeper {
         let failures = self.memoir.failure().into_iter().chain(self.journal_failure.clone());
         let failures = failures.chain(self.inquest_failure.clone()).chain(self.ledger_failure.clone());
         let failures: Vec<String> = failures.collect();
-        let unclean_world = self.wal && self.verdict == Verdict::Stopped;
+        let unclean_world = match &self.unclean {
+            Some(unclean) if self.wal && self.verdict == Verdict::Stopped => Some(unclean.facts.clone()),
+            _ => None,
+        };
         let (last_exit, stop) = match &self.ledger {
             LedgerRead::Fine(ledger) => {
-                let stop = ledger.run.as_ref().and(ledger.stop.as_ref()).map(StopFacts::from);
+                let stop = ledger.run.as_ref().and(ledger.stop.as_deref()).map(StopFacts::from);
                 (ledger.last_exit.as_deref().map(ExitFacts::from), stop)
             }
             _ => (None, None),
@@ -824,6 +888,9 @@ impl Watchkeeper {
             Order::ForceStop(params, reply) => {
                 let _ = reply.send(self.force_stop(params));
             }
+            Order::Preflight(reply) => {
+                let _ = reply.send(self.preflight());
+            }
             Order::Wake => {}
         }
     }
@@ -844,7 +911,7 @@ impl Watchkeeper {
         let op_id = new_op_id();
         let record = StopRecord::new(op_id.clone(), Ticks::now().to_string());
         // Write before act: if the stop can't be recorded, nothing is posted (§1.3).
-        self.keep(Ledger { stop: Some(record), ..current.clone() }).map_err(|error| error.wire().clone())?;
+        self.keep(Ledger { stop: Some(Box::new(record)), ..current.clone() }).map_err(|error| error.wire().clone())?;
         let refused = match window::close(pid, CONTROL_WINDOW_CLASS) {
             Ok(Closing::Posted) => {
                 self.stop_posted = Some(op_id.clone());
@@ -895,11 +962,11 @@ impl Watchkeeper {
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
         let requested_at = Ticks::now().to_string();
         let (record, joined) = match &current.stop {
-            Some(stop) => (StopRecord { force_pending: true, ..stop.clone() }, true),
+            Some(stop) => (StopRecord { force_pending: true, ..(**stop).clone() }, true),
             None => (StopRecord { force_pending: true, ..StopRecord::new(new_op_id(), requested_at) }, false),
         };
         let op_id = record.op_id.clone();
-        if let Err(error) = self.keep(Ledger { stop: Some(record), ..current.clone() }) {
+        if let Err(error) = self.keep(Ledger { stop: Some(Box::new(record)), ..current.clone() }) {
             // A reported replace failure may still have left the intent on disk. No OS
             // call has been made, so try to remove that record while its origin is known.
             if matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.stop.as_ref().is_some_and(|stop| stop.op_id == op_id && stop.force_pending))
@@ -946,6 +1013,24 @@ impl Watchkeeper {
         };
         self.record("force_not_delivered", json!({"op_id": op_id, "pid": pid, "code": refused.code}));
         Err(refused)
+    }
+
+    /// The start preflight (lifecycle §3, amendment of 2026-11-01): read every fact, judge
+    /// them, journal the outcome. Changes nothing of the server's or the world's. Facts that
+    /// can't be read fail it: what they'd have said isn't known.
+    fn preflight(&mut self) -> std::result::Result<Preflight, WireError> {
+        let wire = |error: Error| error.wire().clone();
+        let unclean_world = if assay::wal_present(&self.install).map_err(wire)? && !census::world_occupied(&self.install).map_err(wire)? {
+            Some(self.unclean_world())
+        } else {
+            None
+        };
+        let footprint = ledger_fine(&self.ledger).map(|ledger| ledger.footprint.as_deref().cloned()).map_err(refusal);
+        let facts = muster::gather(&self.install, &self.quarters, unclean_world, footprint).map_err(wire)?;
+        let preflight = muster::judge(facts);
+        let codes = |found: &[WireError]| found.iter().map(|error| error.code.clone()).collect::<Vec<String>>();
+        self.record("preflight", json!({"clear": preflight.clear, "refusals": codes(&preflight.refusals), "warnings": codes(&preflight.warnings)}));
+        Ok(preflight)
     }
 
     fn adopt(&mut self, params: AdoptParams) -> std::result::Result<Adopted, WireError> {
@@ -1047,7 +1132,8 @@ impl Watchkeeper {
         let LedgerRead::Fine(current) = &self.ledger else { return Err(refusal(code::LEDGER_IN_USE)) };
         // The moved install's history comes with it; of two recorded exits, the later stands.
         let last_exit = [current.last_exit.clone(), old.last_exit].into_iter().flatten().max_by_key(|exit| exit.observed);
-        let next = Ledger { run: old.run, stop: old.stop, last_exit, ..current.clone() };
+        let footprint = [current.footprint.clone(), old.footprint].into_iter().flatten().max_by_key(|footprint| footprint.observed);
+        let next = Ledger { run: old.run, stop: old.stop, last_exit, footprint, ..current.clone() };
         self.keep(next).map_err(|error| error.wire().clone())?;
         let retired_as = match self.quarters.retire(&dir) {
             Ok(path) => Some(path.display().to_string()),
