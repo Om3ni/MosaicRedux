@@ -515,14 +515,7 @@ impl Watchkeeper {
     /// Reads the recorded run's log on, into `said` (None: no file carries its stamp). False
     /// while a long log is still being read back, when nothing may be concluded from it.
     fn hear(&mut self, run: &RecordedRun) -> Result<bool> {
-        let Some(stamp) = &run.log_open_stamp else {
-            self.said = None;
-            return Ok(true);
-        };
-        if self.tail.as_ref().is_none_or(|tail| tail.stamp() != stamp) {
-            self.tail = Tail::find(&self.install, stamp, run.log_offset.unwrap_or(0))?;
-        }
-        let Some(tail) = &mut self.tail else {
+        let Some(tail) = tail_of(&mut self.tail, &self.install, run)? else {
             self.said = None;
             return Ok(true);
         };
@@ -537,6 +530,22 @@ impl Watchkeeper {
         Ok(true)
     }
 
+    /// How long the recorded run's log is as its stop is recorded: the stop's `log_mark`. A
+    /// stop never waits on the log. With no log bound, or one that can't be read now, it has
+    /// no mark, and only its window's going will acknowledge it; a failed read is said here.
+    fn log_mark(&mut self, run: Option<&RecordedRun>) -> Option<u64> {
+        let run = run?;
+        let read = match tail_of(&mut self.tail, &self.install, run) {
+            Ok(Some(tail)) => tail.extent(&self.install),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
+        };
+        read.unwrap_or_else(|error| {
+            self.memoir.note(format!("overwatch: run {}'s log can't be read as its stop is recorded; only its window's going will acknowledge the stop: {error}", run.pid));
+            None
+        })
+    }
+
     fn apply(&mut self, reckoning: &Reckoning) -> Result<()> {
         match &reckoning.change {
             Change::None => {}
@@ -549,14 +558,14 @@ impl Watchkeeper {
                     self.end_run(&run, exit, "run_exited_unwatched", None, None)?;
                 }
             }
-            Change::AcknowledgeStop => {
+            Change::AcknowledgeStop(how) => {
                 let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
                 let mut next = ledger.clone();
                 if let Some(stop) = &mut next.stop {
                     stop.acknowledged = true;
                     let op_id = stop.op_id.clone();
                     self.keep(next)?;
-                    self.record("stop_acknowledged", json!({"op_id": op_id, "fact": "control window gone"}));
+                    self.record("stop_acknowledged", json!({"op_id": op_id, "fact": how.fact()}));
                 }
             }
             Change::WithdrawStop => self.withdraw_stop()?,
@@ -1320,7 +1329,8 @@ impl Watchkeeper {
         let pid = self.may_stop().map_err(refusal)?;
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
         let op_id = new_op_id("stop");
-        let record = StopRecord::new(op_id.clone(), Ticks::now().to_string());
+        let log_mark = self.log_mark(current.run.as_ref());
+        let record = StopRecord { log_mark, ..StopRecord::new(op_id.clone(), Ticks::now().to_string()) };
         // A stop takes the place of a start still under way: one operation at a time (§4).
         let abandoned = current.operation.as_deref().cloned();
         // Write before act: if the stop can't be recorded, nothing is posted (§1.3).
@@ -1329,7 +1339,7 @@ impl Watchkeeper {
             Ok(Closing::Posted) => {
                 self.stop_posted = Some(op_id.clone());
                 self.memoir.note(format!("overwatch: stop {op_id}: WM_CLOSE posted to run {pid}'s control window"));
-                self.record("stop_requested", json!({"op_id": op_id, "pid": pid, "fact": "WM_CLOSE posted to the control window"}));
+                self.record("stop_requested", json!({"op_id": op_id, "pid": pid, "fact": "WM_CLOSE posted to the control window", "log_mark": log_mark}));
                 if let Err(error) = self.confirm_posted() {
                     // WM_CLOSE already reached the process. The ledger write is retried at
                     // each look; reporting a failed stop here would contradict that fact.
@@ -1601,6 +1611,16 @@ fn first_sighting(resident: &Resident<Process>) -> Sighting {
 /// The verdict while a long log is still being read back: the manager hasn't finished looking.
 fn reading_back() -> Reckoning {
     Reckoning::just(Verdict::Unknown(Unknown::Reconciling))
+}
+
+/// The recorded run's log reader, found by the run's stamp when it isn't the one held. None
+/// when the run has no log bound or no file carries its stamp.
+fn tail_of<'a>(tail: &'a mut Option<Tail>, install: &Install, run: &RecordedRun) -> Result<Option<&'a mut Tail>> {
+    let Some(stamp) = &run.log_open_stamp else { return Ok(None) };
+    if tail.as_ref().is_none_or(|tail| tail.stamp() != stamp) {
+        *tail = Tail::find(install, stamp, run.log_offset.unwrap_or(0))?;
+    }
+    Ok(tail.as_mut())
 }
 
 /// Why the watchkeeper is looking. Only tick looks feed the pulse: they are at least a tick

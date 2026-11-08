@@ -5,7 +5,7 @@
 //! (`CLAUDE.md` §4).
 //!
 //! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`;
-//! slice 4.2, `operation` for a Start. The other fields of §1.2 (`countdown`, …) arrive with
+//! slice 4.2, `operation` for a Start, and the stop's `log_mark`. The other fields of §1.2 (`countdown`, …) arrive with
 //! the slices that write them; a field this manager doesn't know makes the ledger unreadable,
 //! never silently dropped.
 
@@ -27,10 +27,10 @@ use crate::standing_orders::Ports;
 /// amendment of 2026-10-26, item 5). Format 4 records confirmed WM_CLOSE delivery.
 /// Format 5 separates force intent from confirmed termination. Format 6 adds `footprint`
 /// (`conan-recovery.md`, amendment of 2026-11-01). Format 7 adds `operation`, for a Start
-/// (amendment of 2026-11-08).
-pub const FORMAT: u32 = 7;
-/// Every format this manager reads: its own, and the six before it.
-const READS: [u32; 7] = [1, 2, 3, 4, 5, 6, FORMAT];
+/// (amendment of 2026-11-08). Format 8 adds `stop.log_mark` (amendment of 2026-11-08, later).
+pub const FORMAT: u32 = 8;
+/// Every format this manager reads: its own, and the seven before it.
+const READS: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,8 +205,15 @@ pub enum Origin {
 pub struct StopRecord {
     pub op_id: String,
     pub requested_at: String,
-    /// The control window was seen gone: the stop was delivered.
+    /// The server was seen taking the stop: its control window gone, or `Engine exit requested`
+    /// in the run's log at or after `log_mark` (lifecycle §4.2).
     pub acknowledged: bool,
+    /// How long the run's log was when the stop was recorded, before `WM_CLOSE` was posted: an
+    /// exit request beginning there or later was written after it. None when the run has no
+    /// log bound, its log couldn't be read then, or the record predates format 8; only the
+    /// window's going acknowledges such a stop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_mark: Option<u64>,
     /// Legacy format-3 evidence of a re-post. Read so an old ledger is never discarded;
     /// recovery no longer posts on its own (2026-10-29 amendment).
     #[serde(default)]
@@ -226,7 +233,7 @@ pub struct StopRecord {
 
 impl StopRecord {
     pub fn new(op_id: String, requested_at: String) -> StopRecord {
-        StopRecord { op_id, requested_at, acknowledged: false, reposted: false, posted: false, force_pending: false, forced: None }
+        StopRecord { op_id, requested_at, acknowledged: false, log_mark: None, reposted: false, posted: false, force_pending: false, forced: None }
     }
 }
 
@@ -365,8 +372,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":8,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(8));
+        fs::write(quarters.path(FILE), r#"{"format":9,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(9));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -414,6 +421,23 @@ mod tests {
         write(quarters.dir(), &next).expect("write");
         let text = fs::read_to_string(quarters.path(FILE)).expect("read");
         assert!(text.contains(r#""stage": "spawned""#) && text.contains(r#""kind": "start""#), "{text}");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_7_stop_has_no_log_mark_and_a_mark_reads_back() {
+        let (root, quarters) = Quarters::scratch("ledger-log-mark");
+        let run = serde_json::to_value(run()).expect("run");
+        let stop = serde_json::json!({"op_id": "stop-1", "requested_at": "2026-11-08T00:00:00.0000000Z", "acknowledged": false, "posted": true});
+        let planted = serde_json::json!({"format": 7, "install": INSTALL, "run": run, "stop": stop});
+        fs::write(quarters.path(FILE), planted.to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-7 ledger reads") };
+        let stop = ledger.stop.clone().expect("stop");
+        assert_eq!((ledger.format, stop.log_mark, stop.posted), (FORMAT, None, true));
+        let next = Ledger { stop: Some(Box::new(StopRecord { log_mark: Some(18_446), ..*stop })), ..ledger };
+        write(quarters.dir(), &next).expect("write");
+        assert!(fs::read_to_string(quarters.path(FILE)).expect("read").contains(r#""log_mark": 18446"#));
         assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
         fs::remove_dir_all(root).expect("clean up");
     }

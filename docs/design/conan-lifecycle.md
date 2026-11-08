@@ -396,3 +396,31 @@ Recommended by the engineer, decided by the user, before slice 4.1. They settle 
    the start's `op_done` and the journal say what happened.
 8. **A start the preflight refuses** answers with the preflight's first refusal as its typed
    error, naming any others in the param `also`.
+
+## Amendment — user decision, 2026-11-08, later: what acknowledges a stop
+
+1. **Either fact acknowledges a stop, as §4 step 2 says, and the log's fact is now read.** A
+   stop is acknowledged when its control window has gone, or when `Engine exit requested`
+   appears in the run's own log after the stop was asked for. Until now only the window was
+   read. Why: the first server Mosaic started logged the request 0.43 s after `WM_CLOSE` but
+   kept its window for 65 s, so the progress said "waiting for the server to take the stop"
+   for a minute while the server's log said it had (`docs/evidence/conan-start-2026-11-08.md`,
+   finding 6, and its update of the same day). A timer on the window was considered and
+   rejected: it would make elapsed time trigger a transition (`CLAUDE.md` §2).
+
+**Build choices within it (engineer, 2026-11-08), for the user's review:**
+
+2. **"After the stop was asked for" is a place in the log, not a time.** When a stop is
+   recorded, before `WM_CLOSE` is posted, the manager reads how long the run's log is and keeps
+   that in the stop's record (`log_mark`; `conan-recovery.md`, amendment of the same date). An
+   `Engine exit requested` line that begins there or later was written after it. The line's
+   reason, `Win RequestExit`, doesn't say who asked (`conan-official-launcher-shutdown.md`), and
+   the log's timestamps are never compared with the manager's clock.
+3. **The stop never waits on the log.** With no log bound to the run, or a log that can't be
+   read at that moment, the stop is recorded with no mark (the memoir says why) and posted as
+   before; only its window's going will acknowledge it.
+4. **Acknowledgement changes only what's reported.** It's journaled once (`stop_acknowledged`,
+   with the fact that made it) and sets `acknowledged` in the snapshot and `op_progress`. No
+   transition, guard or force rule reads it, and the exit is classified and verified as before.
+   An exit request doesn't promise a clean stop: the Steam server of 2026-09-28 died 3.5 s
+   after one (`conan-official-launcher-shutdown.md`). The exit checks (§4 step 5) still decide.

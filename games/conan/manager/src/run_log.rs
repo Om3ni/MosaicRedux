@@ -20,6 +20,10 @@ const GAME_DRIVER: &str = "Name:GameNetDriver ";
 const GAME_PORT: &str = "IpNetDriver listening on port ";
 const STARTUP_REPORT: &str = "LogServerStats: Startup report.";
 const QUERY_PORT: &str = " QueryPort=";
+/// The server taking an exit request: within 3 to 430 ms of `WM_CLOSE` in every observed stop
+/// (`docs/evidence/conan-official-launcher-shutdown.md`, `conan-start-2026-11-08.md` §2). Its
+/// reason, `Win RequestExit`, doesn't name who asked, so where it lies in the log decides.
+const EXIT_REQUESTED: &str = "]LogCore: Engine exit requested";
 /// The server's own id for a run, written by Unreal's crash handler early in boot:
 /// `Session CrashGUID >   UECC-Windows-<32 hex>` between two banner lines
 /// (`docs/evidence/conan-run-identity.md`, crash reporting, update of 2026-10-25).
@@ -58,6 +62,9 @@ pub struct Said {
     pub query_port: Option<u16>,
     /// `Log file closed` appeared after the binding's offset (never before it: §2.5).
     pub closed: bool,
+    /// Where the latest `Engine exit requested` line at or after the binding's offset begins,
+    /// as a byte position in the log. A stop counts it only at or after its own `log_mark`.
+    pub exit_requested: Option<u64>,
 }
 
 /// Every `ConanSandbox*.log` with a readable open stamp, as (path, stamp text).
@@ -217,6 +224,14 @@ impl Tail {
         Ok(if self.cursor < length { Heard::Behind } else { Heard::Said(self.said) })
     }
 
+    /// How long the run's log is now, read from the file, not from how far it has been heard:
+    /// every line beginning at or after it was written after this call. None when no file
+    /// carries the run's stamp.
+    pub fn extent(&mut self, install: &Install) -> Result<Option<u64>> {
+        let Some(file) = self.open(install)? else { return Ok(None) };
+        Ok(Some(file.metadata().map_err(|error| unreadable(&self.path, &error))?.len()))
+    }
+
     /// The run's log, checked by its stamp at every open. A later boot renames it to a
     /// `-backup-` and writes a new `ConanSandbox.log` in its place: the same bytes under
     /// another name, found again by the stamp.
@@ -259,6 +274,9 @@ impl Tail {
     fn hear(&mut self, line: &str, at: u64) {
         if line.contains(CLOSED) && at >= self.offset {
             self.said.closed = true;
+        }
+        if line.contains(EXIT_REQUESTED) && at >= self.offset {
+            self.said.exit_requested = Some(at);
         }
         if self.crash_guid.is_none()
             && let Some((_, rest)) = line.split_once(CRASH_GUID)
@@ -337,14 +355,39 @@ mod tests {
         let path = install.logs().join("ConanSandbox.log");
         fs::write(&path, BOOT).expect("boot");
         let mut tail = Tail::find(&install, STAMP, 0).expect("find").expect("found");
-        assert_eq!(tail.advance(&install).expect("read"), Heard::Said(Said { game_port: Some(7777), query_port: Some(27015), closed: false }));
+        assert_eq!(tail.advance(&install).expect("read"), Heard::Said(Said { game_port: Some(7777), query_port: Some(27015), closed: false, exit_requested: None }));
         append(&path, CLOSE);
         assert!(said(&mut tail, &install).closed);
 
         // The same file read with an offset past the close: the close is stale (§2.5).
         let length = fs::metadata(&path).expect("meta").len();
         let mut late = Tail::find(&install, STAMP, length).expect("find").expect("found");
-        assert_eq!(late.advance(&install).expect("read"), Heard::Said(Said { game_port: Some(7777), query_port: Some(27015), closed: false }));
+        assert_eq!(late.advance(&install).expect("read"), Heard::Said(Said { game_port: Some(7777), query_port: Some(27015), closed: false, exit_requested: None }));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    /// Real lines from the stop of 2026-11-08 (`conan-start-2026-11-08.md` §2).
+    const EXIT_REQUEST: &str = "[2026.11.08-15.52.24:373][  2]LogCore: Engine exit requested (reason: Win RequestExit)\r\n\
+        [2026.11.08-15.52.24:373][  3]LogCore: Engine exit requested (reason: EngineExit() was called; note: exit was already requested)\r\n";
+
+    #[test]
+    fn hears_where_the_latest_exit_request_begins_and_reads_how_long_the_log_is() {
+        let (root, install) = install("exit");
+        let path = install.logs().join("ConanSandbox.log");
+        fs::write(&path, BOOT).expect("boot");
+        let mut tail = Tail::find(&install, STAMP, 0).expect("find").expect("found");
+        let mark = tail.extent(&install).expect("extent").expect("the log");
+        assert_eq!(mark, BOOT.len() as u64, "the file's length, before anything has been heard");
+        assert_eq!(said(&mut tail, &install).exit_requested, None);
+        append(&path, EXIT_REQUEST);
+        let second = mark + EXIT_REQUEST.find("\r\n").expect("two lines") as u64 + 2;
+        assert_eq!(said(&mut tail, &install).exit_requested, Some(second), "the latest of the two");
+        // Bound after the request (an adoption, say): the request isn't this binding's.
+        let length = fs::metadata(&path).expect("meta").len();
+        let mut late = Tail::find(&install, STAMP, length).expect("find").expect("found");
+        assert_eq!(said(&mut late, &install).exit_requested, None);
+        fs::remove_file(&path).expect("delete");
+        assert_eq!(tail.extent(&install).expect("extent"), None, "no file carries the stamp");
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -377,7 +420,7 @@ mod tests {
             assert!(tail.partial.len() <= MAX_LINE, "an overlong line is held only to its start");
         };
         assert!(behind > 10, "read over many looks, never whole: {behind}");
-        assert_eq!(heard, Heard::Said(Said { game_port: Some(7777), query_port: Some(27015), closed: true }));
+        assert_eq!(heard, Heard::Said(Said { game_port: Some(7777), query_port: Some(27015), closed: true, exit_requested: None }));
         assert_eq!(tail.crash_guid(), Some("UECC-Windows-0123456789ABCDEF0123456789ABCDEF"));
         let recent: Vec<&str> = tail.recent().collect();
         assert_eq!(recent.len(), TAIL_LINES, "only the last lines are kept");

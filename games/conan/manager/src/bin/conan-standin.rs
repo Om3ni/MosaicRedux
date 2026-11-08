@@ -15,7 +15,9 @@
 //!                                         writes a byte to `Saved\standin-heartbeat` every
 //!                                         250 ms, so it's never still the way a stalled
 //!                                         server is: a real one's game loop never idles to
-//!                                         zero. Then it exits cleanly:
+//!                                         zero. WM_CLOSE is answered as the real server
+//!                                         answers it: `Engine exit requested` in the log,
+//!                                         then the window goes. Then it exits cleanly:
 //!                                         `LogExit: Exiting.`, `Log file closed`, the `-wal`
 //!                                         and `-shm` removed, exit code 0.
 //!   conan-standin idle                    runs until its stdin closes
@@ -31,7 +33,13 @@
 //!   STANDIN_NO_QUERY_PORT=1    never announce the query port, so it never looks ready
 //!   STANDIN_NO_WINDOW=1        never open the control window; idle, using no CPU, until
 //!                              ended from outside
-//!   STANDIN_IGNORE_CLOSE=1     keep the window when WM_CLOSE arrives, as a hung server would
+//!   STANDIN_IGNORE_CLOSE=1     keep the window when WM_CLOSE arrives, as a hung server would,
+//!                              and log nothing
+//!   STANDIN_WINDOW_LINGERS=1   take WM_CLOSE (`Engine exit requested` in the log) but keep
+//!                              the window until `Saved\standin-release` exists, then go on
+//!                              as usual: the server Mosaic started on 2026-11-08, which kept
+//!                              its window for 65 s (`docs/evidence/conan-start-2026-11-08.md`,
+//!                              finding 6)
 //!   STANDIN_TEARDOWN_MS=<n>    after the window goes, spend n ms at one busy core with no
 //!                              I/O and no log line before the clean exit: the long silent
 //!                              teardown (`docs/evidence/conan-official-launcher-shutdown.md`)
@@ -59,6 +67,7 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -69,7 +78,7 @@ use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, MSG,
+    CW_USEDEFAULT, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, MSG,
     PostQuitMessage, RegisterClassW, SetTimer, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
@@ -239,7 +248,7 @@ fn serve(asked: Asked) -> Result<ExitCode, Box<dyn Error>> {
     if variation("STANDIN_TWO_WINDOWS") {
         create()?;
     }
-    HEARTBEAT.get_or_init(|| saved.join("standin-heartbeat"));
+    SAVED.get_or_init(|| saved.clone());
     // SAFETY: the window was just created on this thread; no timer callback, so WM_TIMER is
     // dispatched to `procedure`.
     if unsafe { SetTimer(window, 1, HEARTBEAT_MS, None) } == 0 {
@@ -248,6 +257,7 @@ fn serve(asked: Asked) -> Result<ExitCode, Box<dyn Error>> {
     // The boot: ready at once, after STANDIN_BOOT_MS, or never, dying after STANDIN_FAIL_BOOT_MS.
     // Either wait runs on its own thread, so the window's heartbeat goes on meanwhile.
     let log = Arc::new(Mutex::new(log));
+    LOG.get_or_init(|| Arc::clone(&log));
     if let Some(ms) = number("STANDIN_FAIL_BOOT_MS") {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(u64::from(ms)));
@@ -330,16 +340,34 @@ fn number(name: &str) -> Option<u32> {
     std::env::var(name).ok()?.parse().ok()
 }
 
-/// Where the heartbeat goes, set once the window exists.
-static HEARTBEAT: OnceLock<PathBuf> = OnceLock::new();
+/// The install's `Saved` folder, where the heartbeat goes and the release is looked for; set
+/// once the window exists.
+static SAVED: OnceLock<PathBuf> = OnceLock::new();
+/// The log, for the window procedure to answer WM_CLOSE in.
+static LOG: OnceLock<Arc<Mutex<Log>>> = OnceLock::new();
+/// WM_CLOSE has been taken, and the window is kept until the release (STANDIN_WINDOW_LINGERS).
+static LINGERING: AtomicBool = AtomicBool::new(false);
 const HEARTBEAT_MS: u32 = 250;
+/// Exit code when the stand-in can't write the line a manager will look for.
+const LOG_UNWRITABLE: i32 = 4;
 
 /// One byte of I/O: progress a manager can see. A failed write only skips a beat.
 fn beat() {
-    if let Some(path) = HEARTBEAT.get()
-        && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path)
+    if let Some(saved) = SAVED.get()
+        && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(saved.join("standin-heartbeat"))
     {
         let _ = file.write_all(b".");
+    }
+}
+
+/// The server's answer to WM_CLOSE, in its log (`docs/evidence/conan-start-2026-11-08.md` §2).
+/// A stand-in that can't write it exits at once, so no test reads its silence as a fact.
+fn exit_requested() {
+    let written = LOG.get().is_some_and(|log| {
+        log.lock().is_ok_and(|mut log| log.line("LogCore: Engine exit requested (reason: Win RequestExit)").is_ok())
+    });
+    if !written {
+        std::process::exit(LOG_UNWRITABLE);
     }
 }
 
@@ -347,8 +375,20 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
     if message == WM_CLOSE && variation("STANDIN_IGNORE_CLOSE") {
         return 0;
     }
+    if message == WM_CLOSE {
+        exit_requested();
+        if variation("STANDIN_WINDOW_LINGERS") {
+            LINGERING.store(true, Ordering::SeqCst);
+            return 0;
+        }
+    }
     if message == WM_TIMER {
         beat();
+        if LINGERING.load(Ordering::SeqCst) && SAVED.get().is_some_and(|saved| saved.join("standin-release").exists()) {
+            LINGERING.store(false, Ordering::SeqCst);
+            // SAFETY: the window this procedure serves, on its own thread.
+            unsafe { DestroyWindow(window) };
+        }
         return 0;
     }
     if message == WM_DESTROY {

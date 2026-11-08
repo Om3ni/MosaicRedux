@@ -170,8 +170,8 @@ pub struct OpProgress {
     pub kind: OpKind,
     /// What moved at this tick; null until two samples exist or this tick's sample failed.
     pub activity: Option<Activity>,
-    /// A stop's: the control window has gone, so the server took the stop. Always false for
-    /// a start.
+    /// A stop's: the server took the stop (its control window has gone, or its log says its
+    /// exit was requested after the stop was asked for). Always false for a start.
     pub acknowledged: bool,
     /// A start's: how far it has proven itself. Null for a stop.
     pub stage: Option<StartStage>,
@@ -317,7 +317,8 @@ pub struct StopFacts {
     pub op_id: String,
     /// When it was asked for, ISO 8601 UTC.
     pub requested_at: String,
-    /// The control window has gone: the server took the stop.
+    /// The server took the stop: its control window has gone, or its log says its exit was
+    /// requested after the stop was asked for.
     pub acknowledged: bool,
     /// When Windows accepted a force request; null while its outcome is unconfirmed.
     pub forced: Option<String>,

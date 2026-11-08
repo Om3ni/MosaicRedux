@@ -28,7 +28,7 @@ mod tests {
     const ASKED: Ports = Ports { game: 7787, query: 27025 };
 
     fn said(game: Option<u16>, query: Option<u16>) -> Option<Said> {
-        Some(Said { game_port: game, query_port: query, closed: false })
+        Some(Said { game_port: game, query_port: query, ..Said::default() })
     }
 
     #[test]

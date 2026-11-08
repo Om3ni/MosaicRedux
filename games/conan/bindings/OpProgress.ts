@@ -9,8 +9,8 @@ export type OpProgress = { op_id: string, kind: OpKind,
  */
 activity: Activity | null, 
 /**
- * A stop's: the control window has gone, so the server took the stop. Always false for
- * a start.
+ * A stop's: the server took the stop (its control window has gone, or its log says its
+ * exit was requested after the stop was asked for). Always false for a start.
  */
 acknowledged: boolean, 
 /**

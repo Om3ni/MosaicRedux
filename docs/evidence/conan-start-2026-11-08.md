@@ -113,3 +113,31 @@ CLI; independent reads; kill the manager; a new manager; `stop` through the CLI;
   spawn: the stand-in only.
 - CPU affinity and priority: deferred (lifecycle amendment of 2026-11-08, item 2).
 - A Stalled reading on a long idle run: this run was idle for under a minute.
+
+## Update 2026-11-08, later: how Funcom's launcher shows the programs it starts
+
+Read-only, timeboxed, to test one explanation for finding 6: that the window lingered because
+Mosaic starts the stub without saying how to show its window. Funcom's launcher
+(`DedicatedServerLauncher11000.exe`) was read with `tools/Evidence/pespawn.py` and
+`pecallees.py`; it was never run.
+
+- **Its one `CreateProcessA` (call at RVA `0x11bb07`) is its SteamCMD runner:** `dwCreationFlags`
+  `0x10` (`CREATE_NEW_CONSOLE`), inheritable handles, `STARTUPINFO.dwFlags` `0x101`
+  (`STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES`) with output captured in an inheritable
+  temporary file. Its only caller is a function among the SteamCMD strings.
+- **Every `ShellExecuteA` passes `nShowCmd` 10 (`SW_SHOWDEFAULT`),** and its `ShellExecuteExA`
+  (RVA `0x2b37a`) sets `fMask` `0x440` (`SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI`), which
+  keeps the process handle, with a show value of 5 (`SW_SHOW`) stored beside it (attributed by
+  offset, not proven).
+- **Which call starts the server isn't settled statically:** the function that builds the
+  launch line (`Starting the game server`, ` -useallavailablecores`, ` -MaxPlayers=`, RVA
+  `0x4e4f0`) reaches the spawn indirectly, not by a direct call.
+
+**What it shows:** every way the launcher starts a program shows the window normally. Mosaic
+passes no show flag, which Windows treats as the program's own default, the same as
+`SW_SHOWDEFAULT`. So how the window was shown is an unlikely explanation for finding 6, though
+not ruled out. The other candidate: the server had barely run when the close arrived (its log's
+frame counter read 2 to 3 between `Startup report` and the exit request, seven seconds apart).
+*Verify* at the next stop of a server Mosaic started and left running longer (slice 4.3's
+live restart). Whatever the cause, the window's disappearance is not a dependable early sign
+that a stop was taken; `Engine exit requested` in the run's log was.

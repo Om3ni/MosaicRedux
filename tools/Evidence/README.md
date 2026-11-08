@@ -37,3 +37,11 @@ independent of `mosaic-conan`: WMI for PID, parent, creation time, path, CPU and
 `EnumWindows` for windows. Use it to check `mosaic-conan status` against Windows. It's
 read-only and safe against a running server:
 `powershell -NoProfile -ExecutionPolicy Bypass -File tools\Evidence\compare-process-facts.ps1 -Install <folder>`.
+
+`pespawn.py` and `pecallees.py` (2026-11-08) read a binary's process-creation calls:
+`pespawn.py <binary>` lists each `CreateProcess*`/`ShellExecute*` call site with the constants
+stored on the stack just before it (creation flags, `STARTUPINFO` fields, show values);
+`pecallees.py <binary> <from_rva> <to_rva>` lists the direct calls in a range of code and
+marks the ones that reach those sites' functions. Pattern matching, not disassembly: a
+constant is attributed to a field by its offset, and that attribution is stated as such. They
+read only. Used for `docs/evidence/conan-start-2026-11-08.md`, update of the same date.

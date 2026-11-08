@@ -617,3 +617,22 @@ user's review.
 5. **`op_status`** (§5, slice 4.3) must answer for a start too: until then, a client that
    missed a start's `op_done` finds a ready server in the snapshot, and a failed or abandoned
    start only in the journal (`TODO.md`).
+
+## Amendment (2026-11-08, later: stop acknowledgement)
+
+Build choices within the lifecycle amendment of the same date (the user's decision that either
+fact acknowledges a stop), for the user's review.
+
+1. **The ledger's `format` becomes 8: `stop.log_mark`,** the length of the run's log when the
+   stop was recorded, before `WM_CLOSE` was posted. A format-1 to format-7 stop reads with no
+   mark, and only its window's going acknowledges it.
+2. **`acknowledged` is set by either fact** (§1.2, table 2, §4.2): the control window gone, or
+   `Engine exit requested` in the run's log beginning at or after `log_mark`. A posted stop
+   whose window still stands is Stopping, as before; the log's fact only acknowledges it
+   sooner. The journal's `stop_acknowledged` names the fact.
+3. **A prepared stop is unchanged.** One whose post was never confirmed is withdrawn while its
+   window stands (amendment of 2026-10-29), whatever its log says. With a window that can
+   outlive the request by a minute, a manager lost between the post and its confirmation
+   would withdraw a stop the server had taken, show the run Running while it tears down, and
+   class its exit as outside Mosaic. Whether the log's fact should confirm delivery is the
+   user's decision (`TODO.md`).

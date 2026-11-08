@@ -6,7 +6,8 @@ export type StopFacts = { op_id: string,
  */
 requested_at: string, 
 /**
- * The control window has gone: the server took the stop.
+ * The server took the stop: its control window has gone, or its log says its exit was
+ * requested after the stop was asked for.
  */
 acknowledged: boolean, 
 /**

@@ -97,8 +97,9 @@ async fn a_stop_is_verified_by_the_clean_exit_and_the_assay() {
     assert_eq!((ledger["run"].clone(), ledger["stop"].clone()), (Value::Null, Value::Null));
     assert_eq!((ledger["format"].clone(), ledger["last_exit"]["op_id"].clone()), (json!(mosaic_conan::ledger::FORMAT), op_id.clone()));
     let events = journal_events(&stage.root);
-    // This stand-in exits the moment its window goes, so no look sees it alive without one:
-    // there's no separate acknowledgement to journal (the long teardown below has one).
+    // This stand-in exits the moment its window goes, so whether a look catches the stop
+    // acknowledged before the exit is chance: it isn't asserted here (the long teardown and
+    // the lingering window below have one each).
     for event in ["stop_requested", "world_assayed", "run_exited"] {
         assert!(events.iter().any(|seen| seen == event), "{event} not journaled: {events:?}");
     }
@@ -152,6 +153,39 @@ async fn a_long_silent_teardown_is_seen_through_without_a_clock() {
     assert!(progress.iter().all(|seen| seen["op_id"] == op_id && seen["kind"] == json!("stop") && seen["acknowledged"] == json!(true)));
     assert!(progress.iter().any(|seen| seen["activity"] == json!({"cpu": true, "io": false})), "{progress:?}");
     assert_eq!(journal_events(&stage.root).iter().filter(|event| *event == "stop_requested").count(), 1);
+    drop(manager);
+}
+
+#[tokio::test]
+async fn a_stop_is_acknowledged_by_the_server_s_log_while_its_window_stays() {
+    // The server Mosaic started on 2026-11-08 logged `Engine exit requested` 0.43 s after
+    // WM_CLOSE and kept its control window for 65 s more (`docs/evidence/conan-start-2026-11-08.md`,
+    // finding 6).
+    let stage = stage_with_world(&[("STANDIN_WINDOW_LINGERS", "1")]);
+    let (manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let op_id = requested["op_id"].clone();
+    let mark = ledger(&stage.root)["stop"]["log_mark"].as_u64().expect("the log's length, recorded with the stop");
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let taken = settle(&mut client, snapshot, |seen| seen["stop"]["acknowledged"] == json!(true)).await;
+    assert_eq!(taken["state"], json!("stopping"));
+    assert_eq!(taken["server"]["control_window"], json!(true), "taken by the log, with the window still there");
+    let entries = journal(&stage.root);
+    let asked = entries.iter().find(|entry| entry["event"] == json!("stop_requested")).expect("requested");
+    assert_eq!(asked["log_mark"], json!(mark));
+    let acknowledged: Vec<&Value> = entries.iter().filter(|entry| entry["event"] == json!("stop_acknowledged")).collect();
+    assert_eq!(acknowledged.len(), 1, "{acknowledged:?}");
+    assert_eq!((&acknowledged[0]["op_id"], &acknowledged[0]["fact"]), (&op_id, &json!("Engine exit requested in the run's log")));
+    let log = fs::read(stage.root.join(r"ConanSandbox\Saved\Logs\ConanSandbox.log")).expect("the run's log");
+    let needle = b"LogCore: Engine exit requested";
+    let at = log.windows(needle.len()).position(|window| window == needle).expect("the request is logged");
+    assert!(at as u64 >= mark, "the request was written after the mark: {at} < {mark}");
+
+    // Released, the server lets its window go and exits cleanly. The window's going asks for no
+    // second acknowledgement, and the stop is verified as any is.
+    fs::write(stage.root.join(r"ConanSandbox\Saved\standin-release"), b"").expect("release the window");
+    let outcome = op_done(&mut client, &op_id).await;
+    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
+    assert_eq!(journal_events(&stage.root).iter().filter(|event| *event == "stop_acknowledged").count(), 1);
     drop(manager);
 }
 

@@ -201,8 +201,8 @@ pub enum Change {
     None,
     /// The recorded run is gone and classified; forget it and its stop.
     ClearRun,
-    /// A recorded stop's window has gone: the stop was delivered.
-    AcknowledgeStop,
+    /// The server was seen taking a recorded, posted stop.
+    AcknowledgeStop(Acknowledgement),
     /// A stop was prepared but its post was never confirmed; with the window still there,
     /// withdraw it. Recovery never posts a stop by itself (2026-10-29 amendment).
     WithdrawStop,
@@ -216,6 +216,27 @@ pub enum Change {
     /// A start recorded as `spawning`, with no stub on record: the manager stopped between that
     /// record and `CreateProcess`'s answer. Abandoned, never retried (§4.1).
     AbandonStart,
+}
+
+/// What showed that the server took a stop. Lifecycle §4.2: either fact counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Acknowledgement {
+    /// The control window has gone: the process-level fact.
+    WindowGone,
+    /// `Engine exit requested` in the run's log, at or after the stop's `log_mark`. A server
+    /// Mosaic started kept its window for 65 s after this line
+    /// (`docs/evidence/conan-start-2026-11-08.md`, finding 6).
+    ExitRequested,
+}
+
+impl Acknowledgement {
+    /// The fact, as the journal records it.
+    pub fn fact(self) -> &'static str {
+        match self {
+            Acknowledgement::WindowGone => "control window gone",
+            Acknowledgement::ExitRequested => "Engine exit requested in the run's log",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -331,12 +352,20 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &S
         // A confirmed post remains under way across manager restarts. A prepared request
         // without confirmation is never posted by recovery; if the window still stands it
         // is withdrawn, and if the window went away its delivery remains unknown.
-        (Some(stop), true) if world.stop_posted_here || stop.posted => Reckoning::just(Verdict::Stopping),
+        (Some(stop), true) if world.stop_posted_here || stop.posted => Reckoning {
+            verdict: Verdict::Stopping,
+            exit: None,
+            change: if !stop.acknowledged && exit_requested_since(stop, world.said) {
+                Change::AcknowledgeStop(Acknowledgement::ExitRequested)
+            } else {
+                Change::None
+            },
+        },
         (Some(_), true) => Reckoning { change: Change::WithdrawStop, ..living(run, None, starting, seen, world) },
         (Some(stop), false) if world.stop_posted_here || stop.posted => Reckoning {
             verdict: Verdict::Stopping,
             exit: None,
-            change: if stop.acknowledged { Change::None } else { Change::AcknowledgeStop },
+            change: if stop.acknowledged { Change::None } else { Change::AcknowledgeStop(Acknowledgement::WindowGone) },
         },
         (Some(_), false) => Reckoning::just(Verdict::Unknown(Unknown::StopDeliveryUnconfirmed)),
         // A run its own start is booting has no window for its first seconds (boot evidence,
@@ -357,6 +386,13 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &S
             })
         }
     }
+}
+
+/// The run's log says its exit was requested at or after where the log stood when `stop` was
+/// recorded, so after the stop was asked for (lifecycle §4.2, amendment of 2026-11-08, later).
+/// A stop with no mark has only its window to go by.
+fn exit_requested_since(stop: &StopRecord, said: Option<Said>) -> bool {
+    matches!((stop.log_mark, said.and_then(|said| said.exit_requested)), (Some(mark), Some(at)) if at >= mark)
 }
 
 fn owns(seen: &Sighting, port: Option<u16>) -> bool {
@@ -473,8 +509,8 @@ mod tests {
         StopRecord { forced: Some("2026-10-25T00:01:00Z".into()), ..stop(false) }
     }
 
-    const READY: Said = Said { game_port: Some(7777), query_port: Some(27015), closed: false };
-    const CLOSED: Said = Said { game_port: Some(7777), query_port: Some(27015), closed: true };
+    const READY: Said = Said { game_port: Some(7777), query_port: Some(27015), closed: false, exit_requested: None };
+    const CLOSED: Said = Said { game_port: Some(7777), query_port: Some(27015), closed: true, exit_requested: None };
 
     fn world(sightings: Vec<Sighting>, said: Option<Said>) -> World {
         // No -wal/-shm beside the world, as a look with no server running finds it.
@@ -535,7 +571,7 @@ mod tests {
         windowless.control_window = false;
         assert_eq!(reckon(&adopted, &world(vec![windowless.clone()], Some(READY))).verdict, Verdict::Unknown(Unknown::AliveNoControlWindow));
         let stopping = reckon(&ledger(Some(recorded(7, Origin::Adopted)), Some(stop(false))), &world(vec![windowless.clone()], Some(READY)));
-        assert_eq!((stopping.verdict, stopping.change), (Verdict::Stopping, Change::AcknowledgeStop));
+        assert_eq!((stopping.verdict, stopping.change), (Verdict::Stopping, Change::AcknowledgeStop(Acknowledgement::WindowGone)));
         let acknowledged = reckon(&ledger(Some(recorded(7, Origin::Adopted)), Some(stop(true))), &world(vec![windowless], Some(READY)));
         assert_eq!((acknowledged.verdict, acknowledged.change), (Verdict::Stopping, Change::None));
     }
@@ -642,6 +678,34 @@ mod tests {
     }
 
     #[test]
+    fn a_posted_stop_is_acknowledged_by_an_exit_request_after_its_mark_while_the_window_stays() {
+        let run = Some(recorded(7, Origin::Spawned));
+        let marked = StopRecord { log_mark: Some(500), ..stop(false) };
+        let asked = |at| world(vec![server(7)], Some(Said { exit_requested: at, ..READY }));
+        let taken = reckon(&ledger(run.clone(), Some(marked.clone())), &asked(Some(500)));
+        assert_eq!((taken.verdict, taken.change), (Verdict::Stopping, Change::AcknowledgeStop(Acknowledgement::ExitRequested)));
+        let still = World { stalled: true, ..asked(Some(640)) };
+        let stalled = reckon(&ledger(run.clone(), Some(marked.clone())), &still);
+        assert_eq!(stalled.change, Change::AcknowledgeStop(Acknowledgement::ExitRequested), "recorded while Stalled too");
+        // Acknowledged once: neither fact asks for it again, the window's going included.
+        let held = StopRecord { acknowledged: true, ..marked.clone() };
+        assert_eq!(reckon(&ledger(run.clone(), Some(held.clone())), &asked(Some(900))).change, Change::None);
+        let gone = World { sightings: vec![Sighting { control_window: false, ..server(7) }], ..asked(Some(900)) };
+        assert_eq!(reckon(&ledger(run.clone(), Some(held)), &gone).change, Change::None);
+        // A request before the mark came before the stop was asked for: not this stop's.
+        assert_eq!(reckon(&ledger(run.clone(), Some(marked.clone())), &asked(Some(499))).change, Change::None);
+        assert_eq!(reckon(&ledger(run.clone(), Some(marked.clone())), &asked(None)).change, Change::None);
+        let unread = world(vec![server(7)], None);
+        assert_eq!(reckon(&ledger(run.clone(), Some(marked)), &unread).change, Change::None, "no log heard");
+        // No mark (a format-7 record, or no log when it was recorded): only the window counts.
+        assert_eq!(reckon(&ledger(run.clone(), Some(stop(false))), &asked(Some(900))).change, Change::None);
+        // A prepared stop whose post was never confirmed is withdrawn while its window stands,
+        // whatever the log says: recovery's rule for it is the 2026-10-29 amendment's.
+        let prepared = StopRecord { log_mark: Some(500), ..StopRecord::new("op-1".into(), "2026-10-25T00:00:00Z".into()) };
+        assert_eq!(reckon(&ledger(run, Some(prepared)), &asked(Some(900))).change, Change::WithdrawStop);
+    }
+
+    #[test]
     fn pending_force_is_never_repeated_withdrawn_or_attributed_as_confirmed() {
         let run = recorded(7, Origin::Spawned);
         let pending = StopRecord {
@@ -671,7 +735,7 @@ mod tests {
         windowless.control_window = false;
         let stopping = reckon(&ledger(run.clone(), Some(stop(false))), &World { sightings: vec![windowless.clone()], ..still.clone() });
         assert_eq!(stopping.verdict, Verdict::Stalled(Box::new(Verdict::Stopping)));
-        assert_eq!(stopping.change, Change::AcknowledgeStop, "the window's going is still recorded");
+        assert_eq!(stopping.change, Change::AcknowledgeStop(Acknowledgement::WindowGone), "the window's going is still recorded");
         let hung = reckon(&ledger(run, None), &World { sightings: vec![windowless], ..still });
         assert_eq!(hung.verdict.activity(), "alive_no_control_window");
         // A run that has exited isn't Stalled, whatever the last readings said.
