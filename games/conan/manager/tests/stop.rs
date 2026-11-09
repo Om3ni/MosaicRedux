@@ -358,6 +358,46 @@ async fn a_prepared_stop_is_withdrawn_without_an_automatic_post() {
 }
 
 #[tokio::test]
+async fn a_prepared_stop_the_server_took_is_delivered_by_its_log_not_withdrawn() {
+    // A manager lost between WM_CLOSE and writing its confirmation leaves the stop prepared.
+    // The server took it: its log says so after the stop's mark while its window stays, as the
+    // server Mosaic started on 2026-11-08 kept its window for 65 s
+    // (`docs/evidence/conan-start-2026-11-08.md`, finding 6).
+    let stage = stage_with_world(&[("STANDIN_WINDOW_LINGERS", "1")]);
+    let (mut manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let op_id = requested["op_id"].clone();
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, |seen| seen["stop"]["acknowledged"] == json!(true)).await;
+    manager.kill();
+    let mut planted = ledger(&stage.root);
+    planted["stop"]["posted"] = json!(false);
+    planted["stop"]["acknowledged"] = json!(false);
+    fs::write(quarters(&stage.root).join("ledger.json"), planted.to_string()).expect("lose the confirmation");
+
+    let manager = Manager::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&manager).await;
+    let taken = |seen: &Value| seen["state"] == json!("stopping") && seen["stop"]["acknowledged"] == json!(true);
+    let stopping = settle(&mut client, snapshot, taken).await;
+    assert_eq!(stopping["stop"]["op_id"], op_id, "the same stop, from the record");
+    assert_eq!(stopping["server"]["control_window"], json!(true), "delivered by the log, with the window still there");
+    let stop = ledger(&stage.root)["stop"].clone();
+    assert_eq!((stop["posted"].clone(), stop["acknowledged"].clone()), (json!(true), json!(true)));
+    let entries = journal(&stage.root);
+    let delivered: Vec<&Value> = entries.iter().filter(|entry| entry["event"] == json!("stop_delivery_confirmed")).collect();
+    assert_eq!(delivered.len(), 1, "{delivered:?}");
+    assert_eq!((&delivered[0]["op_id"], &delivered[0]["log_mark"]), (&op_id, &stop["log_mark"]));
+    assert_eq!(delivered[0]["fact"], json!("Engine exit requested in the run's log"));
+    assert!(!entries.iter().any(|entry| entry["event"] == json!("stop_not_delivered")), "never withdrawn");
+
+    // Released, it exits cleanly, and the stop is verified as a posted one is.
+    fs::write(stage.root.join(r"ConanSandbox\Saved\standin-release"), b"").expect("release the window");
+    let outcome = op_done(&mut client, &op_id).await;
+    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
+    assert_eq!(outcome["exit_code"], json!(0), "the new manager watched the exit by its handle");
+    drop(manager);
+}
+
+#[tokio::test]
 async fn a_confirmed_post_stays_in_flight_across_a_manager_restart() {
     let stage = stage_with_world(&[("STANDIN_IGNORE_CLOSE", "1")]);
     let (mut manager, _client, requested) = adopt_and_stop(&stage, state_is("running")).await;

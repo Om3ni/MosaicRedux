@@ -203,9 +203,14 @@ pub enum Change {
     ClearRun,
     /// The server was seen taking a recorded, posted stop.
     AcknowledgeStop(Acknowledgement),
-    /// A stop was prepared but its post was never confirmed; with the window still there,
-    /// withdraw it. Recovery never posts a stop by itself (2026-10-29 amendment).
+    /// A stop was prepared but its post was never confirmed, and the run's log doesn't show it
+    /// delivered; with the window still there, withdraw it. Recovery never posts a stop by
+    /// itself (2026-10-29 amendment).
     WithdrawStop,
+    /// A stop was prepared but its post was never confirmed, and the run's log shows its exit
+    /// requested at or after the stop's `log_mark`: it was delivered and taken. Record it posted
+    /// and acknowledged (`conan-recovery.md`, amendment of 2026-11-08, delivery by the log).
+    ConfirmDelivery,
     /// The start's server has appeared as its recorded stub's child: record it as the run
     /// (`conan-recovery.md` §4.1, `identifying`).
     Identify(Box<Sighting>),
@@ -350,8 +355,13 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &S
         // Do not withdraw its evidence, repeat the call, or claim the run is stopping.
         (Some(stop), _) if stop.force_pending => Reckoning::just(Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed)),
         // A confirmed post remains under way across manager restarts. A prepared request
-        // without confirmation is never posted by recovery; if the window still stands it
-        // is withdrawn, and if the window went away its delivery remains unknown.
+        // without confirmation is never posted by recovery. The run's log showing its exit
+        // requested after the stop's mark proves it delivered, window or none; otherwise, if
+        // the window still stands it is withdrawn, and if the window went away its delivery
+        // remains unknown.
+        (Some(stop), _) if !(world.stop_posted_here || stop.posted) && exit_requested_since(stop, world.said) => {
+            Reckoning { verdict: Verdict::Stopping, exit: None, change: Change::ConfirmDelivery }
+        }
         (Some(stop), true) if world.stop_posted_here || stop.posted => Reckoning {
             verdict: Verdict::Stopping,
             exit: None,
@@ -390,7 +400,9 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &S
 
 /// The run's log says its exit was requested at or after where the log stood when `stop` was
 /// recorded, so after the stop was asked for (lifecycle §4.2, amendment of 2026-11-08, later).
-/// A stop with no mark has only its window to go by.
+/// It acknowledges a posted stop, and proves a prepared one delivered (`conan-recovery.md`,
+/// amendment of 2026-11-08, delivery by the log). A stop with no mark has only its window to
+/// go by.
 fn exit_requested_since(stop: &StopRecord, said: Option<Said>) -> bool {
     matches!((stop.log_mark, said.and_then(|said| said.exit_requested)), (Some(mark), Some(at)) if at >= mark)
 }
@@ -403,6 +415,8 @@ fn owns(seen: &Sighting, port: Option<u16>) -> bool {
 /// amendment (a watched exit), with the recorded stop deciding first (`conan-recovery.md`,
 /// amendment of 2026-10-26, item 1):
 /// - a confirmed force ends unverified, `forced`; pending force is unconfirmed
+/// - a prepared stop is unconfirmed, unless the run's log shows its exit requested after the
+///   stop's mark: then it was delivered, and is classed as a posted one
 /// - a recorded stop is never Crashed: non-zero code or no `Log file closed` is unverified
 /// - with no stop, a non-zero exit code is a crash, whatever the log and the world say.
 ///
@@ -429,7 +443,7 @@ pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<
     if stop.is_some_and(|stop| stop.force_pending) {
         return exit(ExitClass::StoppedUnverified, Some("force_outcome_unconfirmed"));
     }
-    if stop.is_some_and(|stop| !stop.posted) {
+    if stop.is_some_and(|stop| !stop.posted && !exit_requested_since(stop, said)) {
         return exit(ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed"));
     }
     if exit_code.is_some_and(|code| code != 0) {
@@ -698,11 +712,46 @@ mod tests {
         let unread = world(vec![server(7)], None);
         assert_eq!(reckon(&ledger(run.clone(), Some(marked)), &unread).change, Change::None, "no log heard");
         // No mark (a format-7 record, or no log when it was recorded): only the window counts.
-        assert_eq!(reckon(&ledger(run.clone(), Some(stop(false))), &asked(Some(900))).change, Change::None);
-        // A prepared stop whose post was never confirmed is withdrawn while its window stands,
-        // whatever the log says: recovery's rule for it is the 2026-10-29 amendment's.
+        assert_eq!(reckon(&ledger(run, Some(stop(false))), &asked(Some(900))).change, Change::None);
+    }
+
+    #[test]
+    fn a_prepared_stop_is_delivered_when_the_log_shows_its_exit_requested_after_its_mark() {
+        let spawned = recorded(7, Origin::Spawned);
+        let run = Some(spawned.clone());
         let prepared = StopRecord { log_mark: Some(500), ..StopRecord::new("op-1".into(), "2026-10-25T00:00:00Z".into()) };
-        assert_eq!(reckon(&ledger(run, Some(prepared)), &asked(Some(900))).change, Change::WithdrawStop);
+        let asked = |at, control_window| {
+            world(vec![Sighting { control_window, ..server(7) }], Some(Said { exit_requested: at, ..READY }))
+        };
+        let delivered = Reckoning { verdict: Verdict::Stopping, exit: None, change: Change::ConfirmDelivery };
+        // Its window still there (the lingering one of 2026-11-08), or already gone.
+        assert_eq!(reckon(&ledger(run.clone(), Some(prepared.clone())), &asked(Some(500), true)), delivered);
+        assert_eq!(reckon(&ledger(run.clone(), Some(prepared.clone())), &asked(Some(900), false)), delivered);
+        let still = World { stalled: true, ..asked(Some(900), true) };
+        let stalled = reckon(&ledger(run.clone(), Some(prepared.clone())), &still);
+        assert_eq!((stalled.verdict, stalled.change), (Verdict::Stalled(Box::new(Verdict::Stopping)), Change::ConfirmDelivery));
+        // Nothing in the log after the mark: the 2026-10-29 rule stands.
+        for nothing in [world(vec![server(7)], None), asked(None, true), asked(Some(499), true)] {
+            assert_eq!(reckon(&ledger(run.clone(), Some(prepared.clone())), &nothing).change, Change::WithdrawStop);
+        }
+        let gone = reckon(&ledger(run.clone(), Some(prepared.clone())), &asked(Some(499), false));
+        assert_eq!(gone.verdict, Verdict::Unknown(Unknown::StopDeliveryUnconfirmed));
+        // A prepared stop with no mark has no log to prove it by.
+        let unmarked = StopRecord { log_mark: None, ..prepared.clone() };
+        assert_eq!(reckon(&ledger(run.clone(), Some(unmarked)), &asked(Some(900), true)).change, Change::WithdrawStop);
+        // A pending force is still never resolved by anything but its own record.
+        let pending = StopRecord { force_pending: true, ..prepared.clone() };
+        assert_eq!(reckon(&ledger(run.clone(), Some(pending)), &asked(Some(900), true)).verdict, Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed));
+
+        // Exited while no manager ran: classed as a posted stop is, from its log and files.
+        let ended = |said| {
+            let exit = classify_exit(&spawned, Some(&prepared), Some(said), Some(false), None);
+            (exit.class, exit.reason)
+        };
+        assert_eq!(ended(Said { exit_requested: Some(900), ..CLOSED }), (ExitClass::StoppedByMosaic, None));
+        assert_eq!(ended(Said { exit_requested: Some(900), ..READY }), (ExitClass::StoppedUnverified, Some("exit_unclean")));
+        assert_eq!(ended(Said { exit_requested: Some(499), ..CLOSED }), (ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed")));
+        assert_eq!(ended(CLOSED), (ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed")));
     }
 
     #[test]

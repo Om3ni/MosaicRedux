@@ -424,3 +424,10 @@ Recommended by the engineer, decided by the user, before slice 4.1. They settle 
    transition, guard or force rule reads it, and the exit is classified and verified as before.
    An exit request doesn't promise a clean stop: the Steam server of 2026-09-28 died 3.5 s
    after one (`conan-official-launcher-shutdown.md`). The exit checks (§4 step 5) still decide.
+
+## Amendment — user decision, 2026-11-08, later: a prepared stop delivered by the log
+
+The 2026-10-29 rule above is narrowed by the amendment of the same date to `conan-recovery.md`
+(delivery by the log). A prepared stop is delivered, never withdrawn, when the run's log shows
+`Engine exit requested` at or after the stop's mark, whether its control window stands or has
+gone. Recovery still never posts `WM_CLOSE`.

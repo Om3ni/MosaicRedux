@@ -51,7 +51,7 @@ use crate::protocol::{
 };
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
-use crate::reckoning::{self, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
+use crate::reckoning::{self, Acknowledgement, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
 use crate::reveille;
 use crate::run_log::{self, Heard, Said, Tail};
 use crate::standing_orders::Ports;
@@ -569,6 +569,7 @@ impl Watchkeeper {
                 }
             }
             Change::WithdrawStop => self.withdraw_stop()?,
+            Change::ConfirmDelivery => self.confirm_delivery()?,
             Change::Identify(server) => self.identify(server)?,
             Change::StubGone => self.stub_gone()?,
             Change::CompleteStart => self.complete_start()?,
@@ -728,6 +729,23 @@ impl Watchkeeper {
         self.memoir.note(format!("overwatch: stop {op_id} withdrawn: {why}"));
         self.record("stop_not_delivered", json!({"op_id": op_id, "pid": pid, "code": code::STOP_NOT_DELIVERED, "why": why}));
         self.done.push(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Err(error) });
+        Ok(())
+    }
+
+    /// A prepared stop whose post was never confirmed, delivered all the same: the run's log
+    /// shows its exit requested at or after the stop's mark (`conan-recovery.md`, amendment of
+    /// 2026-11-08, delivery by the log). Recorded posted and acknowledged in one write, then
+    /// said; a write that fails leaves the record prepared, and the next look reckons it again.
+    fn confirm_delivery(&mut self) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let Some(stop) = &ledger.stop else { return Ok(()) };
+        let (op_id, log_mark) = (stop.op_id.clone(), stop.log_mark);
+        let delivered = StopRecord { posted: true, acknowledged: true, ..(**stop).clone() };
+        self.keep(Ledger { stop: Some(Box::new(delivered)), ..ledger.clone() })?;
+        let fact = Acknowledgement::ExitRequested.fact();
+        self.memoir.note(format!("overwatch: stop {op_id}: its post was never confirmed, but the run's log shows its exit requested after its mark: delivered"));
+        self.record("stop_delivery_confirmed", json!({"op_id": op_id, "log_mark": log_mark, "fact": fact}));
+        self.record("stop_acknowledged", json!({"op_id": op_id, "fact": fact}));
         Ok(())
     }
 

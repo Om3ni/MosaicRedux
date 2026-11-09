@@ -636,3 +636,34 @@ fact acknowledges a stop), for the user's review.
    would withdraw a stop the server had taken, show the run Running while it tears down, and
    class its exit as outside Mosaic. Whether the log's fact should confirm delivery is the
    user's decision (`TODO.md`).
+
+## Amendment (user, 2026-11-08, delivery by the log)
+
+1. **The run's log proves a prepared stop delivered** (amends item 1 of the 2026-10-29
+   amendment, and item 3 of the amendment of 2026-11-08, later). A stop whose post was never
+   confirmed was delivered when the run's log shows `Engine exit requested` beginning at or
+   after the stop's `log_mark`, whether its control window still stands or has gone. Recovery
+   records it posted and acknowledged in one write, journals `stop_delivery_confirmed` (with
+   the mark and the fact) and `stop_acknowledged`, and the run is Stopping; its window and its
+   exit are then observed as any posted stop's are. An exit nobody watched is classed as a
+   posted stop's would be. Recovery still never posts `WM_CLOSE`. With no such line after the
+   mark (no mark, no log heard, or a request before it), the 2026-10-29 rule stands: withdrawn
+   while the window stands, `stop_delivery_unconfirmed` once it has gone. Why: the server
+   Mosaic started on 2026-11-08 kept its window for 65 s after the request
+   (`docs/evidence/conan-start-2026-11-08.md`, finding 6), so a manager lost between its post
+   and the post's confirmation would have withdrawn a stop the server had taken, shown the run
+   Running while it tore down, and classed its exit as outside Mosaic.
+
+**Build choices within it (engineer, 2026-11-08), for the user's review:**
+
+2. **`stop.posted` now means delivered,** with no format change. It's true after a confirmed
+   post, or after delivery proven by the log; the journal's `stop_delivery_confirmed` says
+   which. A new field only to tell the two apart wasn't added: nothing decides differently on
+   it.
+3. **What the mark can't tell.** `Win RequestExit` doesn't name who asked
+   (`conan-official-launcher-shutdown.md`). An exit asked for by someone else after the stop
+   was recorded, when Mosaic's own post never happened, is counted as Mosaic's delivery. That
+   needs a manager lost between the record and the post, and someone closing the server before
+   a manager returns. Mosaic had been asked to stop it, and it stopped either way; what's lost
+   is the attribution (`stopped_by_mosaic` rather than `stopped_outside_mosaic`). An unclean
+   end is Stopped (unverified), as any recorded stop's is, never Crashed.

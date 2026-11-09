@@ -205,7 +205,8 @@ progress.
 
 Conan server (evidence in `docs/evidence/`):
 - **Stop = `WM_CLOSE`** to the `Conan Exiles Control Window` owned by
-  `ConanSandboxServer-Win64-Shipping.exe`. The window vanishes within 0.18 s. RCON is only for
+  `ConanSandboxServer-Win64-Shipping.exe`. The window usually vanishes within a second; a
+  server Mosaic started kept it for 65 s after `Engine exit requested`. RCON is only for
   warnings. **Never pass `-log`:** both exes are GUI programs, and the vendor never adds a
   console.
 - **The save lands within seconds, but counts only at clean exit.** The teardown after it is

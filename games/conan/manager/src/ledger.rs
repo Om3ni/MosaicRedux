@@ -218,8 +218,11 @@ pub struct StopRecord {
     /// recovery no longer posts on its own (2026-10-29 amendment).
     #[serde(default)]
     pub reposted: bool,
-    /// `WM_CLOSE` returned Posted. False for a prepared request or an older ledger whose
-    /// delivery cannot be proven; recovery never infers success from its mere presence.
+    /// The stop was delivered: `WM_CLOSE` returned Posted, or, for a prepared request recovery
+    /// found, the run's log shows its exit requested at or after `log_mark` (the journal's
+    /// `stop_delivery_confirmed` says which; `conan-recovery.md`, amendment of 2026-11-08,
+    /// delivery by the log). False for a prepared request or an older ledger whose delivery
+    /// cannot be proven; recovery never infers success from the record's mere presence.
     #[serde(default)]
     pub posted: bool,
     /// Durable intent, written before calling TerminateProcess. This does not prove that
