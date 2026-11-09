@@ -22,8 +22,10 @@ export type Snapshot = { revision: number,
  */
 install: string, manager: ManagerInfo, state: State, 
 /**
- * Why the state is Unknown, or what a Stalled server was doing (`running`, `stopping`,
- * `starting`, or an Unknown reason); null otherwise.
+ * Why the state is Unknown; for Stopping, `stopping_outside_mosaic` when the server's own
+ * log shows its exit requested and Mosaic didn't ask; what a Stalled server was doing
+ * (`running`, `stopping`, `stopping_outside_mosaic`, `starting`, or an Unknown reason);
+ * null otherwise.
  */
 reason: string | null, 
 /**

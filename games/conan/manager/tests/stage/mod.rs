@@ -113,12 +113,17 @@ impl Stage {
         self.stub.wait().expect("the stub exits when its server does");
     }
 
-    /// Closes the server as Funcom's launcher does, with WM_CLOSE to its control window, and
-    /// waits for the clean exit.
-    pub fn close_server(&mut self) {
+    /// Asks the server to exit as Funcom's launcher does, with WM_CLOSE to its control window,
+    /// and returns at once: an exit requested outside Mosaic.
+    pub fn ask_server_to_exit(&self) {
         let window = window_of(self.server_pid).expect("the stand-in's control window");
         // SAFETY: a window handle just enumerated; posting is harmless if it's gone.
         assert_ne!(unsafe { PostMessageW(window, WM_CLOSE, 0, 0) }, 0, "post WM_CLOSE");
+    }
+
+    /// Closes the server as Funcom's launcher does, and waits for the clean exit.
+    pub fn close_server(&mut self) {
+        self.ask_server_to_exit();
         let status = self.stub.wait().expect("the stub exits when its server does");
         assert_eq!(status.code(), Some(0), "the stand-in exits cleanly");
     }

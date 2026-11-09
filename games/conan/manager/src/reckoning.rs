@@ -56,7 +56,13 @@ pub enum Verdict {
     Foreign(Sighting),
     Starting,
     Running,
+    /// A stop of Mosaic's is under way.
     Stopping,
+    /// The recorded run is shutting down and Mosaic didn't ask: its own log shows its exit
+    /// requested, and no stop of Mosaic's is on record (`conan-recovery.md`, amendment of
+    /// 2026-11-08, an exit requested outside Mosaic). Its state is Stopping; there's no stop
+    /// to join.
+    StoppingOutsideMosaic,
     /// The recorded run is alive and its counters stand still; what it was doing is inside
     /// (`conan-lifecycle.md`, amendment of 2026-10-26, item 3). Reported, never acted on.
     Stalled(Box<Verdict>),
@@ -72,6 +78,7 @@ impl Verdict {
             Verdict::Starting => "starting",
             Verdict::Running => "running",
             Verdict::Stopping => "stopping",
+            Verdict::StoppingOutsideMosaic => "stopping_outside_mosaic",
             Verdict::Stalled(was) => was.activity(),
         }
     }
@@ -148,9 +155,11 @@ pub enum ExitClass {
     StoppedByMosaic,
     /// It stopped, but a fact contradicts or is missing (`reason` says which). A stop Mosaic
     /// requested that died on the way out is here too, never Crashed (lifecycle amendment of
-    /// 2026-10-26, item 1).
+    /// 2026-10-26, item 1), and so is one whose exit the run's log shows requested outside
+    /// Mosaic (`conan-recovery.md`, amendment of 2026-11-08, an exit requested outside Mosaic).
     StoppedUnverified,
-    /// It exited without the clean sequence, and nobody asked it to stop.
+    /// It exited without the clean sequence, and nobody asked it to stop: neither Mosaic's
+    /// record nor the run's log says anyone did.
     Crashed,
 }
 
@@ -175,8 +184,12 @@ pub struct Exit {
     /// amendment of 2026-10-26, item 2).
     pub recoverable: bool,
     /// The facts the class was drawn from, for the record (`conan-recovery.md` §4.10).
+    /// `stop_requested`: a stop of Mosaic's was on record.
     pub stop_requested: bool,
     pub forced: bool,
+    /// `Engine exit requested` after the binding, whoever asked; None when the run's log
+    /// wasn't found.
+    pub exit_requested: Option<bool>,
     /// `Log file closed` after the binding; None when the run's log wasn't found.
     pub log_closed: Option<bool>,
     /// `-wal`/`-shm` beside the world; None when the world may be open.
@@ -378,13 +391,22 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &S
             change: if stop.acknowledged { Change::None } else { Change::AcknowledgeStop(Acknowledgement::WindowGone) },
         },
         (Some(_), false) => Reckoning::just(Verdict::Unknown(Unknown::StopDeliveryUnconfirmed)),
+        // Its own log shows its exit requested, and Mosaic asked for no stop: someone else
+        // asked, and it's shutting down, window or none (`conan-recovery.md`, amendment of
+        // 2026-11-08, an exit requested outside Mosaic). D3 is for a run whose log says nothing
+        // of the kind. A start whose server is ready is done all the same.
+        (None, _) if exit_requested(world.said) => Reckoning {
+            verdict: Verdict::StoppingOutsideMosaic,
+            exit: None,
+            change: if starting && is_ready(seen, world.said) { Change::CompleteStart } else { Change::None },
+        },
         // A run its own start is booting has no window for its first seconds (boot evidence,
         // finding 4): Starting. D3 is for a run Mosaic hasn't just spawned.
         (None, false) if starting => Reckoning::just(Verdict::Starting),
         (None, false) => Reckoning::just(Verdict::Unknown(Unknown::AliveNoControlWindow)),
         (None, true) => {
             let said = world.said;
-            let ready = said.is_some_and(|said| owns(seen, said.game_port) && owns(seen, said.query_port));
+            let ready = is_ready(seen, said);
             if ready && starting {
                 return Reckoning { verdict: Verdict::Running, exit: None, change: Change::CompleteStart };
             }
@@ -407,6 +429,16 @@ fn exit_requested_since(stop: &StopRecord, said: Option<Said>) -> bool {
     matches!((stop.log_mark, said.and_then(|said| said.exit_requested)), (Some(mark), Some(at)) if at >= mark)
 }
 
+/// The run's log says its exit was requested after its binding, whoever asked.
+fn exit_requested(said: Option<Said>) -> bool {
+    said.is_some_and(|said| said.exit_requested.is_some())
+}
+
+/// Ready: the run owns the game and query ports its log announced (`CLAUDE.md` §2).
+fn is_ready(seen: &Sighting, said: Option<Said>) -> bool {
+    said.is_some_and(|said| owns(seen, said.game_port) && owns(seen, said.query_port))
+}
+
 fn owns(seen: &Sighting, port: Option<u16>) -> bool {
     port.is_some_and(|port| seen.udp_ports.contains(&port))
 }
@@ -418,7 +450,11 @@ fn owns(seen: &Sighting, port: Option<u16>) -> bool {
 /// - a prepared stop is unconfirmed, unless the run's log shows its exit requested after the
 ///   stop's mark: then it was delivered, and is classed as a posted one
 /// - a recorded stop is never Crashed: non-zero code or no `Log file closed` is unverified
-/// - with no stop, a non-zero exit code is a crash, whatever the log and the world say.
+/// - nor is an exit the run's log shows requested outside Mosaic: it died while stopping, as
+///   someone had asked, and isn't restarted (`conan-recovery.md`, amendment of 2026-11-08, an
+///   exit requested outside Mosaic)
+/// - with no stop and no exit requested, a non-zero exit code is a crash, whatever the log
+///   and the world say.
 ///
 /// `wal` is None when it can't be known (the world may be open, `Census::world_occupied`). A
 /// clean log alone is then not the full clean sequence, and the stop stays unverified. A
@@ -433,10 +469,13 @@ pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<
         recoverable: class == ExitClass::Crashed && run.origin == Origin::Spawned,
         stop_requested: stop.is_some(),
         forced,
+        exit_requested: said.map(|said| said.exit_requested.is_some()),
         log_closed: said.map(|said| said.closed),
         world_files_left: wal,
     };
-    let died = if stop.is_some() { ExitClass::StoppedUnverified } else { ExitClass::Crashed };
+    // Someone asked it to stop: Mosaic, by its record, or anyone, by the run's log.
+    let asked = stop.is_some() || exit_requested(said);
+    let died = if asked { ExitClass::StoppedUnverified } else { ExitClass::Crashed };
     if forced {
         return exit(ExitClass::StoppedUnverified, Some("forced"));
     }
@@ -453,7 +492,7 @@ pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<
         return exit(ExitClass::StoppedUnverified, Some("log_missing"));
     };
     match (said.closed, wal) {
-        (false, _) if stop.is_some() => exit(died, Some(EXIT_UNCLEAN)),
+        (false, _) if asked => exit(died, Some(EXIT_UNCLEAN)),
         (false, _) => exit(died, None),
         (true, None) => exit(ExitClass::StoppedUnverified, Some("world_in_use")),
         (true, Some(true)) => exit(ExitClass::StoppedUnverified, Some("wal_left_behind")),
@@ -752,6 +791,45 @@ mod tests {
         assert_eq!(ended(Said { exit_requested: Some(900), ..READY }), (ExitClass::StoppedUnverified, Some("exit_unclean")));
         assert_eq!(ended(Said { exit_requested: Some(499), ..CLOSED }), (ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed")));
         assert_eq!(ended(CLOSED), (ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed")));
+    }
+
+    #[test]
+    fn an_exit_requested_outside_mosaic_is_stopping_window_or_none_and_never_a_crash() {
+        let adopted = ledger(Some(recorded(7, Origin::Adopted)), None);
+        let asked = Said { exit_requested: Some(900), ..READY };
+        let outside = Reckoning::just(Verdict::StoppingOutsideMosaic);
+        // Its window still there (the lingering one of 2026-11-08), or gone: no longer D3.
+        assert_eq!(reckon(&adopted, &world(vec![server(7)], Some(asked))), outside);
+        let windowless = Sighting { control_window: false, ..server(7) };
+        assert_eq!(reckon(&adopted, &world(vec![windowless.clone()], Some(asked))), outside);
+        let still = World { stalled: true, ..world(vec![windowless], Some(asked)) };
+        let stalled = reckon(&adopted, &still).verdict;
+        assert_eq!((stalled.activity(), stalled.beneath()), ("stopping_outside_mosaic", &Verdict::StoppingOutsideMosaic));
+        // A start's server: done if it's ready, and stopping either way.
+        let record = starting(Some(recorded(7, Origin::Spawned)), start(StartStage::Starting, Some(6)));
+        let ready = reckon(&record, &world(vec![server(7)], Some(asked)));
+        assert_eq!((ready.verdict, ready.change), (Verdict::StoppingOutsideMosaic, Change::CompleteStart));
+        let booting = Sighting { udp_ports: vec![7777], ..server(7) };
+        assert_eq!(reckon(&record, &world(vec![booting], Some(asked))), outside);
+        // A stop of Mosaic's on record decides first.
+        let ours = reckon(&ledger(Some(recorded(7, Origin::Adopted)), Some(stop(false))), &world(vec![server(7)], Some(asked)));
+        assert_eq!(ours.verdict, Verdict::Stopping);
+
+        // Its exit: clean is Stopped outside Mosaic. Dying on the way out is unverified, never
+        // a crash, so never recovered, and a crash record is due.
+        let spawned = recorded(7, Origin::Spawned);
+        let class = |said, wal, code| {
+            let exit = classify_exit(&spawned, None, Some(said), wal, code);
+            (exit.class, exit.reason, exit.recoverable, exit.died(), exit.exit_requested)
+        };
+        let closed = Said { exit_requested: Some(900), ..CLOSED };
+        let unverified = ExitClass::StoppedUnverified;
+        assert_eq!(class(closed, Some(false), Some(0)), (ExitClass::StoppedOutsideMosaic, None, false, false, Some(true)));
+        assert_eq!(class(asked, Some(true), None), (unverified, Some("exit_unclean"), false, true, Some(true)));
+        assert_eq!(class(asked, Some(true), Some(0)), (unverified, Some("exit_unclean"), false, true, Some(true)));
+        assert_eq!(class(closed, Some(false), Some(3)), (unverified, Some("exit_code_nonzero"), false, true, Some(true)));
+        // With nothing in the log asking, it's a crash, as before.
+        assert_eq!(class(READY, Some(true), None), (ExitClass::Crashed, None, true, true, Some(false)));
     }
 
     #[test]

@@ -32,8 +32,10 @@ const LOG_TAIL: &str = "log-tail.log";
 const PARTIAL: &str = ".partial";
 /// Records kept. Older ones are pruned, and each pruning is journaled (§4.10).
 pub const KEEP: usize = 20;
-/// The format of `crash.json`, for whatever reads it later.
-const FORMAT: u32 = 1;
+/// The format of `crash.json`, for whatever reads it later. 2 adds
+/// `classification.exit_requested`: the run's log shows its exit requested, whoever asked
+/// (`conan-recovery.md`, amendment of 2026-11-08, an exit requested outside Mosaic).
+const FORMAT: u32 = 2;
 const TICKS_PER_SECOND: f64 = 10_000_000.0;
 /// A record folder's name begins with the run's creation time as `Ticks::compact` writes it
 /// (`d` is a digit), then `-` and the PID: `2026-10-26T01-36-28Z-28488`.
@@ -143,6 +145,7 @@ fn findings(inquiry: &Inquiry<'_>) -> Value {
             "reason": exit.reason,
             "recoverable": exit.recoverable,
             "stop_requested": exit.stop_requested,
+            "exit_requested": exit.exit_requested,
             "log_closed": exit.log_closed,
             "world_files_left": exit.world_files_left,
         },
@@ -263,6 +266,7 @@ mod tests {
         recoverable: false,
         stop_requested: false,
         forced: false,
+        exit_requested: Some(false),
         log_closed: Some(false),
         world_files_left: Some(true),
     };
@@ -276,6 +280,7 @@ mod tests {
         assert_eq!(written["exit"]["exit_code_hex"], json!("0xC0000005"));
         assert_eq!(written["exit"]["meaning"], json!("access violation (STATUS_ACCESS_VIOLATION)"));
         assert_eq!(written["classification"]["world_files_left"], json!(true));
+        assert_eq!((written["format"].clone(), written["classification"]["exit_requested"].clone()), (json!(2), json!(false)));
         assert_eq!(written["log_tail"], Value::Null, "no log was found, and none is invented");
         // A retry finds it in place and leaves it as written.
         let again = record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None }).expect("again");

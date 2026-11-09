@@ -96,7 +96,8 @@ pub mod code {
     pub const STOPPING: &str = "stopping";
     /// The server has no control window to stop it through; force is the remaining decision.
     pub const NO_CONTROL_WINDOW: &str = "no_control_window";
-    /// Force is only for a server that's Stalled or has no control window.
+    /// Force is only for a server that's Stalled, or has no control window while nobody has
+    /// asked it to stop.
     pub const NOT_STALLED: &str = "not_stalled";
     /// The server named for the force isn't the one running now.
     pub const FORCE_TARGET_CHANGED: &str = "force_target_changed";
@@ -228,8 +229,10 @@ pub struct Snapshot {
     pub install: String,
     pub manager: ManagerInfo,
     pub state: State,
-    /// Why the state is Unknown, or what a Stalled server was doing (`running`, `stopping`,
-    /// `starting`, or an Unknown reason); null otherwise.
+    /// Why the state is Unknown; for Stopping, `stopping_outside_mosaic` when the server's own
+    /// log shows its exit requested and Mosaic didn't ask; what a Stalled server was doing
+    /// (`running`, `stopping`, `stopping_outside_mosaic`, `starting`, or an Unknown reason);
+    /// null otherwise.
     pub reason: Option<String>,
     /// When the state (or its reason) last changed, ISO 8601 UTC: for display only.
     pub since: String,
@@ -274,7 +277,9 @@ pub enum State {
     Starting,
     /// Alive and ready: its control window, and its game and query ports owned.
     Running,
-    /// A stop Mosaic asked for is under way.
+    /// A stop Mosaic asked for is under way, or, with `reason` `stopping_outside_mosaic`, the
+    /// server's own log shows its exit requested by someone else: it's shutting down, and
+    /// there's no stop of Mosaic's to join.
     Stopping,
     /// The managed run is alive and its CPU time and I/O stand still; `reason` says what it
     /// was doing. Reported, never acted on: it makes force available.

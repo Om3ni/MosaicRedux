@@ -959,6 +959,7 @@ impl Watchkeeper {
             Verdict::Starting => (State::Starting, None),
             Verdict::Running => (State::Running, None),
             Verdict::Stopping => (State::Stopping, None),
+            outside @ Verdict::StoppingOutsideMosaic => (State::Stopping, Some(outside.activity())),
             Verdict::Stalled(was) => (State::Stalled, Some(was.activity())),
         };
         if self.journaled != Some((state, reason)) {
@@ -1089,7 +1090,9 @@ impl Watchkeeper {
     }
 
     /// The PID of the managed run a stop would close: alive, with its control window, and no
-    /// stop already under way. A stalled run may still be stopped; that's the gentler choice.
+    /// stop already under way, Mosaic's or anyone's. A stalled run may still be stopped; that's
+    /// the gentler choice. One already stopping outside Mosaic has nothing of Mosaic's to join,
+    /// and a second request would add nothing to the one it took: refused, with that reason.
     fn may_stop(&self) -> std::result::Result<u32, &'static str> {
         let ledger = ledger_fine(&self.ledger)?;
         if let Some(stop) = &ledger.stop {
@@ -1115,7 +1118,9 @@ impl Watchkeeper {
     }
 
     /// The managed run a force would end: Stalled, or alive with no control window and no
-    /// stop delivered (lifecycle amendment of 2026-10-26, item 4). Never a Foreign server.
+    /// stop delivered (lifecycle amendment of 2026-10-26, item 4). A run stopping outside
+    /// Mosaic has lost its window as any stopping run does, so it's forced only once Stalled.
+    /// Never a Foreign server.
     fn may_force(&self) -> std::result::Result<&Watched, &'static str> {
         if ledger_fine(&self.ledger)?.stop.as_ref().is_some_and(|stop| stop.force_pending) {
             return Err(code::FORCE_OUTCOME_UNCONFIRMED);
@@ -1147,6 +1152,7 @@ impl Watchkeeper {
             Verdict::Foreign(_) => Err(code::INSTALL_IN_USE),
             Verdict::Starting | Verdict::Running | Verdict::Stalled(_) => Err(code::ALREADY_RUNNING),
             Verdict::Stopping => Err(code::STOPPING),
+            outside @ Verdict::StoppingOutsideMosaic => Err(outside.activity()),
             Verdict::Unknown(why) => Err(why.code()),
         }
     }

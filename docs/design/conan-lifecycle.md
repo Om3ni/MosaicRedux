@@ -431,3 +431,11 @@ The 2026-10-29 rule above is narrowed by the amendment of the same date to `cona
 (delivery by the log). A prepared stop is delivered, never withdrawn, when the run's log shows
 `Engine exit requested` at or after the stop's mark, whether its control window stands or has
 gone. Recovery still never posts `WM_CLOSE`.
+
+## Amendment — user decision, 2026-11-08, later: an exit requested outside Mosaic
+
+A server whose own log shows `Engine exit requested`, with no stop of Mosaic's on record, is
+Stopping with reason `stopping_outside_mosaic`, window or none, until it exits. Stop is refused
+with that reason, and force waits for Stalled. If it dies on the way out it's Stopped
+(unverified), never Crashed, and never restarted. The details are in `conan-recovery.md`,
+amendment of the same date.

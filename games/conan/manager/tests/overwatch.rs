@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use common::{Manager, remove_install, scratch_folder, scratch_install};
-use helm::{adopt, adopted, connect, journal_events, ledger, quarters, reason_is, settle, state_is};
+use helm::{adopt, adopted, connect, journal, journal_events, ledger, quarters, reason_is, settle, state_is};
 use mosaic_conan::install::Install;
 use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::{Role, code as conduit_code};
@@ -189,10 +189,12 @@ type UnwatchedExit = (&'static [(&'static str, &'static str)], bool, &'static st
 
 #[tokio::test]
 async fn an_exit_while_the_manager_was_down_is_classified_from_the_log_and_the_world() {
-    let cases: [UnwatchedExit; 3] = [
+    let cases: [UnwatchedExit; 4] = [
         (&[], false, "stopped_outside_mosaic", Value::Null),
         (&[], true, "crashed", Value::Null),
         (&[("STANDIN_KEEP_WAL", "1")], false, "stopped_unverified", json!("wal_left_behind")),
+        // Asked to exit, and died on the way out: its log says someone asked, so never a crash.
+        (&[("STANDIN_DIE_ON_CLOSE", "0")], false, "stopped_unverified", json!("exit_unclean")),
     ];
     for (variations, crash, class, reason) in cases {
         let mut stage = Stage::start_with(variations);
@@ -214,6 +216,85 @@ async fn an_exit_while_the_manager_was_down_is_classified_from_the_log_and_the_w
         assert!(journal_events(&stage.root).iter().any(|event| event == "run_exited_unwatched"));
         drop(manager);
     }
+}
+
+/// The reasons the journal's state entries gave, in order.
+fn state_reasons(install: &Path) -> Vec<Value> {
+    journal(install).into_iter().filter(|entry| entry["event"] == json!("state")).map(|entry| entry["reason"].clone()).collect()
+}
+
+#[tokio::test]
+async fn an_exit_requested_outside_mosaic_is_stopping_and_a_stop_is_refused_until_it_ends() {
+    // Funcom's launcher, or a person, closes it. Its log says so while its window stays, as
+    // the server Mosaic started on 2026-11-08 kept its window for 65 s
+    // (`docs/evidence/conan-start-2026-11-08.md`, finding 6).
+    let mut stage = Stage::start_with(&[("STANDIN_WINDOW_LINGERS", "1")]);
+    let (manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    stage.ask_server_to_exit();
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let stopping = settle(&mut client, snapshot, reason_is("stopping_outside_mosaic")).await;
+    assert_eq!(stopping["state"], json!("stopping"));
+    assert_eq!(stopping["server"]["control_window"], json!(true), "told by the log, with the window still there");
+    assert_eq!(stopping["stop"], Value::Null, "no stop of Mosaic's");
+    assert_eq!(stopping["can"]["stop"]["reason"], json!("stopping_outside_mosaic"));
+    assert_eq!(stopping["can"]["start"]["reason"], json!("stopping_outside_mosaic"));
+    assert_eq!(stopping["can"]["force_stop"]["reason"], json!("not_stalled"), "a shutdown under way is never forced while it moves");
+    assert_eq!(client.call("stop", Value::Null).await.expect_err("nothing to add").code, "stopping_outside_mosaic");
+    assert_eq!(ledger(&stage.root)["stop"], Value::Null, "nothing recorded");
+    assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_requested"), "nothing posted");
+
+    fs::write(stage.root.join(r"ConanSandbox\Saved\standin-release"), b"").expect("release the window");
+    let stopped = settle(&mut client, stopping, state_is("stopped")).await;
+    let last = &stopped["last_exit"];
+    assert_eq!((last["class"].clone(), last["reason"].clone()), (json!("stopped_outside_mosaic"), Value::Null));
+    assert_eq!((last["op_id"].clone(), last["exit_code"].clone()), (Value::Null, json!(0)));
+    assert!(state_reasons(&stage.root).contains(&json!("stopping_outside_mosaic")));
+    assert_eq!(stage.stub.wait().expect("the stub exits with its server").code(), Some(0));
+    drop(manager);
+}
+
+#[tokio::test]
+async fn a_server_tearing_down_without_its_window_after_an_outside_request_is_stopping_not_unknown() {
+    // The window goes at once, then a long silent teardown at one busy core
+    // (`docs/evidence/conan-automation.md` §3): D3's Unknown, before the log was read for it.
+    let stage = Stage::start_with(&[("STANDIN_TEARDOWN_MS", "4000")]);
+    let (manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    stage.ask_server_to_exit();
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let windowless = |seen: &Value| seen["reason"] == json!("stopping_outside_mosaic") && seen["server"]["control_window"] == json!(false);
+    let stopping = settle(&mut client, snapshot, windowless).await;
+    assert_eq!(stopping["state"], json!("stopping"));
+    assert_eq!(stopping["can"]["force_stop"]["reason"], json!("not_stalled"), "a window gone in a shutdown isn't a reason to force");
+    let stopped = settle(&mut client, stopping, state_is("stopped")).await;
+    assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"));
+    let reasons = state_reasons(&stage.root);
+    assert!(!reasons.contains(&json!("alive_no_control_window")), "{reasons:?}");
+    drop(manager);
+}
+
+#[tokio::test]
+async fn an_outside_request_the_server_dies_during_is_unverified_with_a_crash_record_never_crashed() {
+    // Run 28488 was asked to exit by Funcom's launcher and died in its silent teardown
+    // (`docs/evidence/conan-crash-record-smoke-2026-10-25.md`, update of 2026-10-26).
+    let stage = Stage::start_with(&[("STANDIN_DIE_ON_CLOSE", "3")]);
+    let (manager, mut client) = adopted(&stage).await;
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    settle(&mut client, snapshot, state_is("running")).await;
+    stage.ask_server_to_exit();
+    let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
+    let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
+    let last = &stopped["last_exit"];
+    assert_eq!((last["class"].clone(), last["reason"].clone()), (json!("stopped_unverified"), json!("exit_code_nonzero")));
+    assert_eq!((last["exit_code"].clone(), last["recoverable"].clone()), (json!(3), json!(false)));
+    let record = crash_record(&stage, last);
+    assert_eq!(record["format"], json!(2));
+    let classification = &record["classification"];
+    assert_eq!((classification["exit_requested"].clone(), classification["stop_requested"].clone()), (json!(true), json!(false)), "asked, but not by Mosaic");
+    drop(manager);
 }
 
 #[tokio::test]

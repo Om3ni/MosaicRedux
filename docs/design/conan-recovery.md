@@ -667,3 +667,41 @@ fact acknowledges a stop), for the user's review.
    a manager returns. Mosaic had been asked to stop it, and it stopped either way; what's lost
    is the attribution (`stopped_by_mosaic` rather than `stopped_outside_mosaic`). An unclean
    end is Stopped (unverified), as any recorded stop's is, never Crashed.
+
+## Amendment (user, 2026-11-08, an exit requested outside Mosaic)
+
+1. **A run whose own log shows its exit requested, with no stop of Mosaic's on record, is
+   Stopping,** reason `stopping_outside_mosaic`, whether its control window still stands or
+   has gone (amends table 2: its Running row and D3). Someone else asked it to exit: Funcom's
+   launcher, a person or another program; `Win RequestExit` doesn't say who
+   (`conan-official-launcher-shutdown.md`). D3 stands for a windowless run whose log says
+   nothing of the kind. Why: a clean exit no launcher asked for took four minutes to tear down
+   on 2026-10-18 while the DSL called it running (`conan-automation.md` §3), and a server
+   Mosaic started kept its window for 65 s after the request
+   (`docs/evidence/conan-start-2026-11-08.md`, finding 6). Mosaic showed such a server Running,
+   then Unknown, while it shut down. "Terminated" was considered and rejected: the process is
+   alive, and saving, until it exits.
+2. **Such a run that dies on the way out is Stopped (unverified), never Crashed** (amends
+   table 3's "no `Log file closed`" row): reason `exit_unclean`, or `exit_code_nonzero` for a
+   watched exit; a crash record is written, and it's never recoverable, so crash recovery
+   never restarts a server someone asked to stop. Why: run 28488 was asked to exit by Funcom's
+   launcher and died in its silent teardown (`conan-crash-record-smoke-2026-10-25.md`, update
+   of 2026-10-26); as Crashed, a run Mosaic had spawned would have been restarted. A clean exit
+   is Stopped outside Mosaic, as before. A process that vanishes with nothing in its log asking
+   is still Crashed: a crash and an outside kill (`taskkill /F`) look the same.
+
+**Build choices within it (engineer, 2026-11-08), approved by the user the same day:**
+
+3. **Guards.** Stop is refused with `stopping_outside_mosaic`: there's no stop of Mosaic's to
+   join, and the server has already taken a request. Start is refused with the same reason.
+   Force follows the usual rule, only once Stalled: a window gone in a shutdown is no reason to
+   force, as it isn't for Mosaic's own acknowledged stop (`conan-lifecycle.md`, amendment of
+   2026-10-26, item 4).
+4. **A start's server** whose exit is requested is Stopping too. Its start completes if the
+   server owns its ports, and otherwise fails at the exit, as any start does.
+5. **`crash.json` format 2** adds `classification.exit_requested`: the run's log shows its exit
+   requested, whoever asked. With `stop_requested` false, the request came from outside Mosaic.
+6. **Nothing new in the ledger.** The state rests on the run's log, which is heard again at
+   every look and after a manager restart. A run with no log found is reckoned as before. No
+   `op_progress` is sent, since no operation of Mosaic's is under way; the journal's `state`
+   entry carries the reason.
