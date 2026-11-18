@@ -526,3 +526,11 @@ of four cases, each on a real install with the user's approval at the time. Cont
 | 6 Collision/duplicate launch | A second Start refused while the server runs (`already_running`); a port held by another process refused (`port_in_use`), nothing spawned (`conan-restart-2026-11-17.md`). | A start refused by a process from the install that Mosaic doesn't manage. |
 
 Every other case remains **not run**.
+
+## Amendment — user approval, 2026-11-17, later: live proof of case 3, mid-stop
+
+Slice 5.2's live proof, approved by the user for the run, adds a row to the table above.
+
+| CLAUDE §11 case | Live proof so far | Still to observe live |
+|---|---|---|
+| 3 Independent windows/truthful state | The Conan window closed while the server was stopping, then reopened: the manager and the server untouched, and the window showing Stopping, then Stopped and verified, at once (`conan-window-2026-11-17.md`). | The window closed and reopened with the server Running; a lost manager shown as Unknown under a real server, then the true state; the Hub's half (7.2). |

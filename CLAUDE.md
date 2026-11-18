@@ -236,6 +236,11 @@ Windows, Tauri, tooling:
   by `cargo run` or `cargo test` refuses to start a server (`manager_in_job`); the old app's
   fallback to a plain spawn would have tied the server to that job. Tests in which a manager
   starts a server are `#[ignore]`d and run outside cargo by `cargo-test.bat`.
+- **A Vite root spelled `c:\…` silently drops every vanilla-extract style.** Vite names modules
+  by their real paths (`C:/…`); from a lower-case working folder, which VS Code's terminal hands
+  over, the plugin compiles the class names and emits no CSS, with no warning. Each app's
+  `vite.config.ts` takes its root from `realpathSync.native`, and a page build without a
+  stylesheet fails (`docs/evidence/conan-window-2026-11-17.md` §4.5).
 
 The frozen PZ app (old repo, tag `pz-frozen`):
 - **Its Conan Stop is `taskkill /F` by image name.** It kills every Conan server on the PC.

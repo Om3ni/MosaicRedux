@@ -141,8 +141,8 @@ server only when asked to stop or force it, and never a Foreign one. A Foreign s
 is managed only after an explicit `adopt`, which records it and nothing more. `discard_ledger`
 and `adopt_ledger` are methods on the pipe; they have no CLI subcommand yet.
 
-The workspace build script (`npm run build`) will build apps when they acquire
-build scripts in their own slices.
+The workspace build script (`npm run build`) builds every app that has a build
+script: today, the Conan window's page (see below).
 
 The TypeScript under `core/bindings/` (the pipe envelope) and `games/conan/bindings/`
 (the Conan manager's snapshot, events and method table) is generated from the Rust
@@ -167,7 +167,8 @@ cargo build -p mosaic-conan-app --features tauri/custom-protocol
 target\debug\mosaic-conan-app.exe
 ```
 
-The first command bundles the window's page into `games\conan\app\dist`. The second builds
+The first command bundles the window's page into `games\conan\app\dist`, and fails if the
+page came out without its stylesheet. The second builds
 its shell with that page inside, under the real content-security policy. The window lists
 the installs the managers keep records for, in `%LOCALAPPDATA%\Mosaic\conan\`, and starts
 an install's manager when none answers. **Run it directly, never under `cargo run` or

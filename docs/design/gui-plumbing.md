@@ -333,7 +333,9 @@ Within the decisions of the same date. Each had one sound answer, or follows fro
    (`window_in_job`) and never starts one inside it. A window run as administrator starts it as
    the desktop's user through `CreateProcessWithTokenW` (`mosaic_conan::os::unelevated`), with a
    hidden console of its own. *Verify:* that the start report's pipe reaches the manager on that
-   path, with one run of the window as administrator. A `manager_already_running` refusal counts
+   path, with one run of the window as administrator. (Updated 2026-11-17: verified, the manager
+   unelevated, as the same user, and serving; `conan-window-2026-11-17.md` §6.) A
+   `manager_already_running` refusal counts
    as served. The shell's own codes: `manager_missing`, `window_in_job`, `manager_spawn_failed`,
    `manager_unreported`, `unknown_install`, `picker_closed`, `not_watching`, `courier_busy`.
 5. **The window.** Force's dialog names the process it would end, fixed when it opens, and the

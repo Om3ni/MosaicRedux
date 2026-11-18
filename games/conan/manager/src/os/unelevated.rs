@@ -4,9 +4,10 @@
 //! creates the process, so it's in no job of the caller's. Its stdout is a pipe whose read end
 //! the caller gets; it has a console of its own, hidden.
 //!
-//! *Verify* (`gui-plumbing.md`, amendment of 2026-11-17): that the pipe given in
-//! `STARTF_USESTDHANDLES` reaches the program through the secondary logon service. Observed only
-//! with a window run as administrator, which needs the user's consent.
+//! The pipe given in `STARTF_USESTDHANDLES` reaches the program through the secondary logon
+//! service: observed with the Conan window run as administrator, whose manager started
+//! unelevated, as the same user, and reported through it (`docs/evidence/conan-window-2026-11-17.md`
+//! §6).
 
 use std::ffi::OsStr;
 use std::fs::File;
