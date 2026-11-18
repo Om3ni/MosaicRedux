@@ -99,3 +99,40 @@ discovered later as missing content.
 3. **The build-identity panel:** yes.
 4. **Client:** a user toggle to point it at the local build (off by default).
 5. **The Workshop update check:** manual, or on a user-chosen schedule (topic 5).
+
+## Amendment — user approval, 2026-11-18: the window's edits wait for Restart
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17, decision 23. Approved by the user on 2026-11-18, with the points
+marked Decided. ❓ marks a point still open, with a recommendation.
+
+1. **An edit made in the window no longer starts a countdown.** §2's "queued mod edits from the
+   GUI" leaves the list of changes that do. An edit made while the server runs (add, remove,
+   reorder, switch mode) is queued as §1 says and shown as pending, on the mod list and beside
+   the status: "applies at the next restart". No countdown, no warnings, no Discord post.
+   Decision 1 above is amended to match.
+2. **When it applies:** at the next stop of any kind, as §1 already says: the user's own
+   Restart or Stop, a scheduled restart, or a countdown something else started. While Stopped,
+   an edit is written at once.
+3. **What still starts the countdown:** `modlist.txt` edited outside Mosaic, and a Workshop
+   update found by a check while the server runs. Both unchanged.
+4. **Why:** the list is edited in bursts (several mods added, then reordered). A countdown
+   armed by the first edit would restart the server before the list was finished, and the
+   person editing is the person who knows when it is.
+5. **Settings edits made in the window.** `conan-automation.md` §1 arms the countdown for
+   "queued GUI edits (config or mods)"; decision 23 names only the mod list. **Decided (user,
+   2026-11-18): the same rule for settings and ini edits, the raw view's included:** pending until
+   the next stop, no countdown. `conan-config.md` §3
+   already words it that way ("pending, applies at next stop"), and an editable raw view
+   (decision 32) that started a five-minute countdown on every save would be a trap.
+   The alternative was for settings edits to keep the countdown. `conan-automation.md` §1's
+   trigger table is amended to match (same date).
+6. **Text elsewhere in this doc that the other amendments of this date supersede:** the header's
+   and §3's "Deploy(t)" as the cook and push tool (`conan-lifecycle.md`); §4's update check,
+   which now also runs at every start and restart (`conan-automation.md`). §4's "downloaded only
+   while stopped" and "the check never downloads" are unchanged.
+7. **Decided for the window, and no reversal of this doc** (detailed when step A4 opens): no
+   profiles and no list import or export (decisions 1, 2); a mod loaded from a path (3); the
+   Workshop added by search, link or id, and only once Steam confirms it (11, 23); ordering by
+   drag or by position number (12, 31); the list as cards (13).
+
+`CLAUDE.md` §11 case 7 is unchanged: nothing is written while the server runs.

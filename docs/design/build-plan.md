@@ -534,3 +534,70 @@ Slice 5.2's live proof, approved by the user for the run, adds a row to the tabl
 | CLAUDE §11 case | Live proof so far | Still to observe live |
 |---|---|---|
 | 3 Independent windows/truthful state | The Conan window closed while the server was stopping, then reopened: the manager and the server untouched, and the window showing Stopping, then Stopped and verified, at once (`conan-window-2026-11-17.md`). | The window closed and reopened with the server Running; a lost manager shown as Unknown under a real server, then the true state; the Hub's half (7.2). |
+
+## Amendment — user approval, 2026-11-18: Milestone A is the dev loop
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17 (decisions 1–35). Approved by the user on
+2026-11-18, with the points marked Decided. The text above stays as history. ❓ marks a point
+still open, with a recommendation.
+
+1. **Milestone A is redefined.** It was "Cook → Restart → test works" after slice 5.2. The user
+   tested that against the real loop on 2026-11-17 and it falls far short. Milestone A is now
+   reached when the eleven steps below are built and proven. This supersedes Decision 3 of
+   2026-10-18 ("Saves come right after Milestone A": saves are now inside it) and the
+   2026-10-25 R7 note that the dev-workflow controls "do not silently expand the acceptance
+   milestone": the user has expanded it, explicitly. `MOSAIC-PLAN.md` §8's "proven" is
+   unchanged.
+
+2. **The order.** Existing slice numbers are kept, so the ledger and the per-slice checks above
+   still point at them; a step with no slice number is new work.
+
+   | Step | Work | Slices it carries | Decisions | Needed before it opens |
+   |---|---|---|---|---|
+   | A1 | The Overwatch rename | new | 29 | the naming proposal, and the contracts it touches (mutex, pipe, data folder) |
+   | A2 | Saves: the slot engine and the snapshot after every verified stop | 6.1, 6.2 | 24 | — |
+   | A3 | The emergency kill and its restore offer | amends 3.2; the restore list is the first piece of 6.3's screen | 27 | 🖐 a kill of a Running server on the test install |
+   | A4 | The mod list in the window; Workshop downloads at start; the update check and apply at every start and restart | 9.1, 9.2, Copy/Direct from 9.3, and the update executor R4 asked for | 3, 11, 12, 13, 23, 26, 28, 31 | Steam's image host; `modinfo.json` through the `.pak`'s index; `app_info_print` (*verify*) |
+   | A5 | The server console and the server panel | new | 5, 22 | where each reading comes from (players, FPS): *verify* |
+   | A6 | The RCON console, the RCON toggle and password | new (the RCON client 10.1 would have brought) | 4, 21, 30 | whether Conan's RCON accepts two clients at once |
+   | A7 | Settings: the fields, the editable raw view, max players | 8.1–8.3 as amended | 8, 16, 32 | R2's float rule; which max-players setting the server honours |
+   | A8 | Setting up a server: a fresh install, and copying a setup | 11.1, moved; the copy is new | 8, 33 | 🖐 SteamCMD against a new folder |
+   | A9 | Schedules, whole | 10.1, 10.2, 10.3 | 9, 34 | A2S player count (*verify*) |
+   | A10 | The Dev Kit launch, the cook guard, the build-identity panel | the rest of 9.3 | 7, 15 | — |
+   | A11 | The deploy tab: cook and push inside Mosaic | 9.4, replaced | 10, 14, 25, 35 | the DSL client test (decision 35); a recovery-contract amendment for the cook and the push |
+
+   **After Milestone A:** the Hub (7), the rest of automation (10.4–10.6), the rest of the Saves
+   screen (6.3), multihome and the map setting (decisions 17, 19), the client launch
+   (decision 6), then the installer, release and cutover (11.2–11.4).
+
+3. **Slice text this changes:**
+   - **3.2** gains the emergency kill (`conan-lifecycle.md`, amendment of the same date).
+   - **8.3**'s "read-only raw view" becomes an editable one (`conan-config.md` and
+     `gui-plumbing.md`, amendments of the same date).
+   - **9.2** also carries the update check and apply at every start and restart
+     (`conan-automation.md`, amendment of the same date). Its SteamCMD path is the per-install
+     one of the 2026-10-25 amendment (R1), not the `C:\Mosaic\Conan\steamcmd\` in the table.
+   - **9.3** is split: Copy/Direct go to A4; the Dev Kit launch, the cook guard and the
+     build-identity panel to A10; the client toggle waits for the client test's result (A11).
+   - **9.4** ("Deploy(t) as an external tool") is replaced by deployment inside Mosaic
+     (`conan-lifecycle.md`, amendment of the same date).
+   - **11.1** moves to A8.
+
+4. **What Milestone A doesn't hold, said plainly:**
+   - **Crash recovery (10.4), Discord (10.6) and the Hub** come after it. Until 10.4 a crash is
+     classified and shown, never restarted.
+   - **The restart engine arrives at A9.** Between A4 and A9, a change found while the server
+     runs (a `modlist.txt` edited outside Mosaic, an update found by a manual check) is shown
+     as pending and applied at the next stop; there's no countdown yet.
+
+5. **CPU affinity and priority aren't placed.** The 2026-11-08 amendment moved them to "the
+   slice in which a GUI first writes Mosaic's own settings", and the draft's order doesn't name
+   them. **Decided (user, 2026-11-18): after Milestone A, with multihome and the map.** The dev loop doesn't
+   need them, and their *verify* (the stub may reset the mask) needs its own live run. The
+   alternative was A7.
+
+6. **The regression ledger's owning slices** gain: case 2, A3 (an emergency kill is explicit and
+   ends unverified); case 7, A4 and A7 (pending mod edits; raw edits); case 8, A2, A3 (the
+   restore snapshots the killed world first) and A4 (the update at a start). No case's wording
+   changes. Case 3's remaining live proofs (the window closed and reopened with the server
+   Running; a lost manager shown as Unknown) are taken at the first live run a step needs.

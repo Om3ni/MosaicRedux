@@ -353,3 +353,17 @@ Within the decisions of the same date. Each had one sound answer, or follows fro
    `tidings.ts`, how an operation's end is said), tested in `games/<game>/app/tests/` on Node's
    built-in runner. The `ui-test` gate runs `ui/tests` and each game's tests folder, and fails
    when one runs no test, or a test file sits outside them.
+
+## Amendment — user approval, 2026-11-18: companion to the Milestone A amendments
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17. Each item follows from an amendment of
+this date in another doc, and was approved with it.
+
+1. **Decision 4 and §7's Q4:** the raw files become an editable view (decision 32). How a raw
+   save is queued is in `conan-config.md`.
+2. **§1's table:** the CLI is no longer called from Deploy(t); `apply-build` stays as a
+   verb (user, 2026-11-18; `conan-lifecycle.md`, item 4).
+3. **§4:** the manager may start the window when the Dev Kit closes (decision 15;
+   `conan-lifecycle.md`, item 6, as decided by the user on 2026-11-18). The shell remains a relay and nothing else.
+4. **Everything the window gains in Milestone A** (`build-plan.md`) follows §0: the manager
+   computes, the window shows. Each new command is operator-only.

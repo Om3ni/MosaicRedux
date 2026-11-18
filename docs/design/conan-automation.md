@@ -251,3 +251,55 @@ At classification the manager writes its own crash record (`conan-recovery.md` �
 That record is what the "Crashed (with the log tail)" Discord event and the GUI read. A
 vendor or Windows dump, if one ever exists, is an attachment to that record, never its basis.
 The user declined having Windows produce dumps (D10).
+
+## Amendment — user approval, 2026-11-18: an update check at every start and restart
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17, decisions 26 and 28. Approved by the user
+on 2026-11-18, with the points marked Decided. ❓ marks a point still open, with a recommendation.
+
+1. **§3's "Not Funcom's update at every start" is reversed.** Every Start and every Restart,
+   however it was asked for (the window, the CLI, a schedule, a countdown), checks the server
+   build and the Workshop mods before the server is spawned, and applies what it finds then.
+2. **The order.** Start: preflight → check → [snapshot → update] → spawn. Restart: stop
+   (verified) → check → [snapshot → update] → start. The bracketed stages run only when the
+   check found something. The snapshot is the before-update slot the saves doc already
+   requires; if it can't be made, the update doesn't start (`CLAUDE.md` §4).
+3. **What it costs, said plainly.** The reason §3 gave still holds as a cost: a Funcom patch
+   now arrives with whatever restart comes next, a mod restart included. It stays visible: the
+   Updating state, a journal entry naming the old and new build ids, and the before-update
+   slot. Every Restart in the dev loop also waits for the check; how long the build check
+   takes is measured when step A4 is built.
+4. **The check fails** (Steam unreachable). **Decided (user, 2026-11-18): the start goes ahead on the
+   installed build and mods,** with "update check failed" shown and journaled, never "up to
+   date". Otherwise a Steam outage keeps a server down through a 3 am scheduled restart.
+   Alternative: refuse the start until a check succeeds.
+5. **The snapshot fails.** The update doesn't start; that isn't in question. **Decided (user,
+   2026-11-18): the
+   server still starts on the installed build,** with the update left pending and the failure
+   reported: the snapshot protects the update, and starting the old build destroys nothing.
+   Alternative: halt and leave the server stopped.
+6. **The update fails.** Never reported as a start that worked. The recovery contract's rule
+   stands (`conan-recovery.md` §4.6): a partial download is "not the proven build", Retry is
+   offered, and a start is allowed only if the install still verifies as some complete build,
+   with the build that's running named.
+7. ❓ **Crash recovery's own start** (10.4, after Milestone A). "Every start" could be read to
+   include it. **Recommend: it checks but doesn't apply:** a crash loop shouldn't change builds
+   under the evidence. The update stays pending and arms the countdown once the server runs.
+   Decided when 10.4 opens; recorded here so it isn't read either way in silence.
+8. **Unchanged:** the check never downloads (mods §4). A check on the timer while the server
+   runs still makes a pending change and arms the countdown (§1), with Abort's suppression. One
+   SteamCMD per install. The 2026-10-25 startup amendment's checks at manager startup and
+   window open stand; an update they find while Stopped is applied by the next Start, by this
+   rule.
+9. **R4 is placed.** The update executor that had no slice is built in step A4 with 9.2
+   (`build-plan.md`, amendment of the same date). Its proofs are R4's: a failed snapshot
+   prevents the update; a failed update can't report success; a manager lost in any stage
+   follows `conan-recovery.md` §4.6. Reading the public build id without downloading
+   (`+app_info_print 443030`) is still *verify*; if it can't be done, that comes back to the
+   user before anything is built on it.
+10. **§1's trigger table,** "queued GUI edits (config or mods)": the window's mod edits leave it
+    (`conan-mods.md`, amendment of the same date, item 1), and so do its settings and ini edits
+    (item 5 there; user, 2026-11-18). Both stay pending until the next stop.
+
+`CLAUDE.md` §11 case 8 is unchanged: an update still snapshots first, and doesn't start if the
+snapshot fails.

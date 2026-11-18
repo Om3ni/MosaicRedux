@@ -129,3 +129,41 @@ amendment of the same date makes Mosaic's own setting:
 No file means those values. A file that can't be read, isn't this shape, holds an unknown
 key, a zero port, or the same port twice is an error that refuses Start; it never reads as the
 defaults (`CLAUDE.md` §4). Until a GUI writes it (Phase 5 onward), it is edited by hand.
+
+## Amendment — user approval, 2026-11-18: the raw view is editable
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17, decision 32. Approved by the user on 2026-11-18, with the points
+marked Decided. ❓ marks a point still open, with a recommendation.
+
+1. **The raw view of each file can be edited and saved,** as in the PZ app (pick a file, find
+   in it, edit, save). The read-only decision it reverses is `gui-plumbing.md`'s Decision 4
+   (§7, Q4) and build plan 8.3; both carry an amendment of this date. This doc never mentioned
+   the raw view; it gains the rule for how a raw edit is queued.
+2. **How a raw save is queued.** Decision 32 says "like the fields'". **Decided (user, 2026-11-18): the manager
+   compares the saved text with the text it sent, key by key, and turns each difference into the
+   same edit a field makes** (a changed value, an added key, a removed key), each with its base.
+   §3 then applies as written: the same writer changes only the edited lines, while Stopped;
+   edits made while the server runs are queued; a conflict is per key, with three values. The
+   window never writes a file; it sends the text to the manager.
+   - The alternative, declined (`gui-plumbing.md` Q4's): the whole file as one queued edit with a whole-file
+     conflict. The server rewrites its inis at every exit, with float noise, so a whole-file
+     edit queued while it runs would conflict nearly every time.
+3. **What a raw save can't express as per-key edits:** a comment or blank line changed, keys
+   reordered, a section moved. **Decided (user, 2026-11-18): refused where it's saved, naming
+   the line.** The alternative was a whole-file write, only while Stopped. A key that
+   appears more than once in a section is edited by its occurrence; whether the server's files
+   hold any is *verify* in 8.1.
+4. **Secrets stay masked in the raw view** (`CLAUDE.md` §8), as in the fields. A masked value
+   left as it is isn't an edit; showing one is an explicit action. A file that can't be read
+   never opens as an empty editor (§2). Mosaic's own keys are never written into these files
+   (§1).
+5. **Which files.** Decision 32 says "every `.ini` that can be edited to a purpose"; this doc
+   covers four. Any other is added by name, with evidence, when step A7 opens. Never an
+   arbitrary path.
+6. **Unchanged:** R2's float comparison is still open and still comes before 8.1; a raw edit is
+   compared by the same rule as a field's. The RCON toggle and password (decision 21) are
+   `Game.ini` keys under §3 item 4. Where max players goes (decision 16) is *verify*; if the
+   server honours only `-MaxPlayers=`, it becomes Mosaic's own setting and amends
+   `conan-lifecycle.md`'s command line (2026-11-08, item 1) when step A7 opens.
+
+`CLAUDE.md` §11 case 7 is unchanged, and now covers raw edits too.

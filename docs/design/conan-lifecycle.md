@@ -452,3 +452,115 @@ ordinary stop, then an ordinary start, with a record of its own. What it changes
   stop already under way is joined, never repeated.
 - **A manual restart whose manager was lost before its start began is never continued**
   (`conan-recovery.md` D6, extended): Start is offered instead.
+
+## Amendment — user approval, 2026-11-18: deployment moves into Mosaic; the Dev Kit launch flow
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17, decisions 10, 14, 15 and 25; the script as
+read in `docs/evidence/conan-deploy-script-2026-11-18.md`. Approved by the user
+on 2026-11-18, with the points marked Decided.
+❓ marks a point still open, with a recommendation.
+
+1. **§8's "Deploy(t).py now" and Decision 4 are replaced,** with §1's Deploy(t) row. Mosaic cooks
+   and pushes itself, reproducing what the script does. The user's scripts are never run, called
+   or edited by Mosaic. The "configured external tool" and the script calling the CLI are both
+   withdrawn.
+2. **The manager owns the cook:** the editor gate (by path, §8), the CookInfo sync, the three
+   `RunUAT BuildMod` stages, the output checks and the cook report. It's an operation with an
+   `op_id`: it carries on with the window closed, and its outcome is recorded. A stage succeeds
+   only on exit code 0 **and** `BUILD SUCCESSFUL`. No clock ends a cook; a cancel is an explicit
+   decision that ends the build tree (`CLAUDE.md` §2).
+3. **The push goes through the running Steam client** (decision 25), in a short-lived helper
+   process of Mosaic's own that the manager starts. Neither the manager nor the window loads
+   Steam's library. Never a SteamCMD login, and never the frozen app's SteamCMD (`CLAUDE.md`
+   §12). A change note is required; a push to a release item sits behind a confirm naming the
+   item, as the script's typed `YES` did.
+4. **`apply-build`.** The draft doesn't say what becomes of it. **Decided (user, 2026-11-18): the operation
+   (§5) and its CLI verb stay;** only the script's hook goes. It's the same path the deploy tab
+   and the countdown use, and a verb costs nothing to keep. The alternative was to drop the verb.
+5. **The Dev Kit launch** (decisions 7 and 15). Launching it from the window offers a choice:
+   launch only, or launch, stop the server and close the window, so the Dev Kit and Mosaic's
+   server never fight for memory.
+   - **The stop is an ordinary requested stop** (§4), asked for by the user at that moment. It
+     isn't a side effect of the window closing: closing a window still never stops anything
+     (§6, `CLAUDE.md` §3). It runs while the Dev Kit loads. If it ends unverified, that's
+     reported as for any stop.
+   - **The manager stays and is the watcher.** It watches the editor by handle (path + PID +
+     creation time). When the editor exits, the manager opens the window. The server isn't
+     started.
+6. **What that flow needs settled:**
+   - **A manager starting a window is new;** until now only the window started the manager.
+     **Decided (user, 2026-11-18): the window's request carries its own program's path; the manager checks that
+     it's the window that belongs to this build (beside the manager's own program) and starts
+     it detached and unelevated.** That's a process launch, not a code dependency, so the
+     direction in `CLAUDE.md` §6.1 holds. The alternative, a separate small watcher, is what
+     decision 15 turned down.
+   - **The reopen is recorded with the editor's identity.** A manager restarted while the
+     editor runs keeps watching. If the editor has gone by then, the reopen is dropped and
+     journaled (*the engineer's default*): hours may have passed.
+   - **A Dev Kit started outside Mosaic** is still seen by path and still blocks a cook; nothing
+     reopens when it closes.
+   - **The Dev Kit root is per user, a manager is per install.** The cook guard and "a cook is
+     running" are process facts about the Dev Kit root, so two installs' managers can't cook the
+     same tree at once. The manager whose window asked runs the cook.
+   - **The Hub,** when it exists: whether it closes too is decided in Phase 7.
+7. **Before step A11 is built:** a `conan-recovery.md` amendment for the cook and the push (their
+   stages; a manager lost mid-cook or mid-upload); which copy of Steam's library the helper
+   loads (the script uses the game client's own; *verify*), a new dependency for the user to
+   approve then; and the client test (decision 35).
+8. **Text elsewhere this supersedes:** `conan-mods.md`'s header and §3; `gui-plumbing.md` §1's
+   table ("`apply-build` from Deploy(t)"); build plan 9.4. `MOSAIC-PLAN.md` §3 and `AGENTS.md`
+   list "Universal Deploy(t).py" as a later phase. **Decided (user, 2026-11-18): that phase is
+   Mosaic's own deploy made general, with each game's deployment written for that game,** since
+   no two games deploy the same way. It follows `CLAUDE.md` §5: the mechanism is shared only
+   where two games really share it, and each game's steps stay in that game. `CLAUDE.md` §8 ("External tools (Deploy(t))
+   run with validated arguments") and §13 (the script "is an external tool") describe the
+   arrangement this retires. No rule there weakens: the webview still gets no shell, `RunUAT`
+   runs with validated arguments, and the script is still never edited. The wording is the
+   user's to change.
+
+## Amendment — user approval, 2026-11-18: the emergency kill
+
+Source: `conan-dev-workflow.md`, update of 2026-11-17, decision 27. Approved by the user on 2026-11-18, with the points
+marked Decided. ❓ marks a point still open, with a recommendation.
+
+1. **Force is no longer offered only when Stalled or without a control window.** This widens §4
+   and item 4 of the 2026-10-26 amendment. An emergency kill is allowed on any live run Mosaic
+   manages, in any state: Running, Starting, Stopping or Stalled. A Foreign server is still
+   never touched without Adopt first.
+2. **Why:** a hacker duping or spawning items, identity unknown. A clean stop would save their
+   work; the server has to end at once.
+3. **One mechanism, not a second kill path.** It's the existing force: the exact process by PID
+   and creation time, `force_pending` written before `TerminateProcess` and `forced` only after
+   Windows accepts it (amendment of 2026-11-01). What differs is when it's allowed and the
+   reason it records.
+4. **Always the user's explicit decision** (`CLAUDE.md` §2): an operator request, behind a
+   confirm that names the process and says what it does. No policy, schedule or automation ever
+   issues it, and the opt-in "stalled + not answering" policy is unchanged.
+5. **How it ends:** Stopped (unverified), with its own reason (named when step A3 opens),
+   distinct from `forced`; never recoverable, no crash record, journaled with who asked. No
+   after-stop snapshot, which is for verified stops. A restart or a countdown under way gives
+   way to it, as to a force today.
+6. **What it doesn't promise,** said in the confirm and afterwards: the world is SQLite in WAL
+   mode, and what the server had committed before the kill stays and is applied when the world
+   is next opened. When Conan commits is unknown. The kill stops further saving; it doesn't undo.
+7. **The restore offer.** After an emergency kill the window lists the worlds from before it,
+   with their times: Conan's rolling backups and Mosaic's slots. A restore is the saves doc's
+   mount: the killed world is moved into a slot first (`conan-saves.md`, amendment of
+   2026-10-25), marked unverified, so it's kept as evidence and never lost. It needs its own
+   confirm, as any mount does. The offer comes from the manager's record of how the run ended,
+   so it's still there when the window is opened later.
+8. **A deviation in the contract the restore relies on.** `conan-recovery.md` D7 says a
+   before-mount slot that fails its check "refuses the mount". By then the world has already
+   been moved into that slot, and the live folder is empty. After a kill, the world being
+   replaced is the one most likely to fail. **Decided (user, 2026-11-18): the slot is kept and marked
+   failed, and the mount goes ahead on a confirm that says so.** Refusing protects nothing at that point.
+   The same applies to `conan-saves.md` §7's restore after an unclean stop. It's
+   written as dated amendments to the saves and recovery docs when step A2 opens, since 6.1
+   builds the mount.
+9. **The restore points age.** Conan makes a rolling backup at every boot and every 5 minutes
+   and shifts the rest; how many it keeps is unknown (at least 22 seen,
+   `docs/evidence/conan-saves.md`). The offer shows each one's time and stays until a restore
+   or a dismissal. Mosaic doesn't guess which one is "before the incident".
+10. **Proof:** 🖐 an emergency kill of a Running server on the test install, ending unverified,
+    then a restore, each approved at the time. `CLAUDE.md` §11 case 2 is unchanged: nothing is
+    killed on a clock, and this kill is only ever the user's.

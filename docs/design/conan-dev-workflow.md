@@ -338,3 +338,37 @@ Milestone A becomes **the dev loop**, in this order:
 After it: the Hub (7), the rest of automation (10.4–10.6), the Saves screen (6.3), multihome and
 the map setting (17, 19), the client launch (decision 6), then the installer, release and
 cutover (11.2–11.4).
+
+### The amendment package (approved by the user, 2026-11-18)
+
+The decisions above that reverse or extend a LOCKED doc are written as dated amendments, each
+at the end of its own doc. The user approved all of them on 2026-11-18, deciding the open points
+marked Decided in each:
+
+| # | Doc | Amendment | Decisions |
+|---|---|---|---|
+| 1 | `build-plan.md` | Milestone A is the dev loop; the order A1–A11 | all |
+| 2 | `conan-mods.md` | the window's edits wait for Restart | 23 |
+| 3 | `conan-automation.md` | an update check at every start and restart | 26, 28 |
+| 4 | `conan-lifecycle.md` | deployment moves into Mosaic; the Dev Kit launch flow | 10, 14, 15, 25 |
+| 5 | `conan-lifecycle.md` (and build plan 3.2) | the emergency kill | 27 |
+| 6 | `conan-config.md` (and build plan 8.3) | the raw view is editable | 32 |
+| — | `gui-plumbing.md` | companion: the raw view was locked read-only there | 32, 15 |
+
+**Open points the amendments raise** (with a recommendation, in its doc): crash recovery's start
+(3, item 7), decided when 10.4 opens.
+
+**`TODO.md`'s line "Lock the new development-workflow contracts before implementation":**
+
+| Its item | After this package |
+|---|---|
+| External-save import | **Open.** Decision 33 copies a setup without the world; importing a world from outside is still the ❓ in "Open decisions" at the top of this doc. |
+| Cook diagnostics | **Partly settled.** Progress, stage results, the output checks and the cook report are settled with the deploy tab. The memory-pressure readings and the warning and error filter are still open. |
+| Process suppression targets and recovery | **Settled for Mosaic's own processes** (decisions 7 and 15: the server is stopped and the window closed while the Dev Kit runs). Closing other programs for a cook is **dropped** (user, 2026-11-18), with the cook mode targets, force termination and restoration ❓s at the top of this doc. |
+| Funcom-launcher coexistence | **Dropped** (user, 2026-11-18): no button for Funcom's launcher and no handoff. Milestone A replaces that launcher. |
+
+The line stays in `TODO.md` for the two that remain: external-save import, and the cook's
+memory-pressure readings and warning filter.
+
+**`CLAUDE.md`:** no §11 regression case changes. §8 and §13 name Deploy(t) as an external tool,
+which amendment 4 retires; the wording is the user's to change.
