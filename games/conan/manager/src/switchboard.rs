@@ -1,4 +1,4 @@
-//! The switchboard: the manager's end of the conduit. It answers on the install's pipe,
+//! The switchboard: the Overwatch's end of the conduit. It answers on the install's pipe,
 //! greets each client, routes its requests to `protocol::answer`, and sends every client
 //! each new snapshot and each announcement (`op_done`). Everything is bounded: a capped number of clients and a capped message
 //! size. A client that stops reading delays only itself, and catches up to the latest
@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use mosaic_core::conduit::frame::{Frame, WriteError, read_frame, write_message};
 use mosaic_core::conduit::{
-    ClientMessage, Error as WireError, Hello, MAX_MESSAGE_BYTES, ManagerMessage, Outcome, PROTOCOL_VERSION, Request,
+    ClientMessage, Error as WireError, Hello, MAX_MESSAGE_BYTES, OverwatchMessage, Outcome, PROTOCOL_VERSION, Request,
     Role, code,
 };
 use serde_json::Value;
@@ -24,16 +24,16 @@ use crate::bulletin::Subscription;
 use crate::error::{Code, Error, Result};
 use crate::memoir::Memoir;
 use crate::os::security::OnlyCurrentUser;
-use crate::overwatch::Orders;
+use crate::watchkeeper::Orders;
 use crate::protocol::{self, Event, Message, Snapshot};
 
-/// Clients served at once. One more is refused as `manager_busy`.
+/// Clients served at once. One more is refused as `overwatch_busy`.
 pub const MAX_CLIENTS: usize = 16;
 /// Replies waiting for a slow client before its own requests stop being read.
 const REPLY_QUEUE: usize = 32;
 /// How long a connection may hold a client slot without completing `hello`. It decides
 /// nothing about the server: it bounds a transport resource (`CLAUDE.md` §7), so sixteen
-/// silent connections can't keep every real client out as `manager_busy`. A client sends
+/// silent connections can't keep every real client out as `overwatch_busy`. A client sends
 /// hello the moment the pipe opens; a local pipe never needs seconds for that.
 pub const HANDSHAKE_DEADLINE: Duration = Duration::from_secs(5);
 
@@ -42,7 +42,7 @@ pub struct Switchboard {
     security: OnlyCurrentUser,
     memoir: Memoir,
     /// The instance whose connection is being awaited. The first one is created by `open`,
-    /// so the name is proven ours before the manager says it's serving.
+    /// so the name is proven ours before the Overwatch says it's serving.
     listening: NamedPipeServer,
     /// A second instance, already listening, so a client arriving while `listening` is being
     /// handed over still finds one free instead of "all instances busy".
@@ -64,7 +64,7 @@ impl Switchboard {
     /// Serves until `shutdown` completes. Each connection runs on its own task. Two instances
     /// are always listening, so the pipe's name never lapses for another process to take,
     /// and a client arriving mid-handover isn't turned away.
-    /// A client beyond `MAX_CLIENTS` is accepted only to be refused as `manager_busy`.
+    /// A client beyond `MAX_CLIENTS` is accepted only to be refused as `overwatch_busy`.
     pub async fn run(
         mut self,
         bulletin: Subscription,
@@ -103,7 +103,7 @@ impl Switchboard {
 /// Refuses a client because every slot is taken.
 async fn turn_away(pipe: NamedPipeServer, memoir: &Memoir) {
     let (_, mut write) = tokio::io::split(pipe);
-    let busy = WireError::new(code::MANAGER_BUSY, "The manager is at its connection limit").with("limit", MAX_CLIENTS);
+    let busy = WireError::new(code::OVERWATCH_BUSY, "The Overwatch is at its connection limit").with("limit", MAX_CLIENTS);
     send_refusal(&mut write, busy, memoir).await;
 }
 
@@ -116,7 +116,7 @@ fn create_instance(pipe_name: &OsStr, security: &mut OnlyCurrentUser, first: boo
     // SAFETY: the attributes point at a SECURITY_ATTRIBUTES owned by `security`, alive for
     // the call.
     unsafe { options.create_with_security_attributes_raw(pipe_name, security.as_attributes()) }.map_err(|error| {
-        Error::new(Code::PipeUnavailable, format!("Can't create the manager's pipe: {error}"))
+        Error::new(Code::PipeUnavailable, format!("Can't create the Overwatch's pipe: {error}"))
             .with("pipe", pipe_name.display())
             .with("first_instance", first)
             .with_os_error(&error)
@@ -146,7 +146,7 @@ async fn converse(pipe: NamedPipeServer, subscription: Subscription, orders: Ord
             Ok(Frame::TooLarge) => refusal(too_large()),
             Ok(Frame::Closed) | Err(_) => break,
         };
-        let ends = matches!(reply, ManagerMessage::Refused { .. });
+        let ends = matches!(reply, OverwatchMessage::Refused { .. });
         if replies.send(reply).await.is_err() || ends {
             break;
         }
@@ -187,8 +187,8 @@ where
     };
     match hello {
         Some(ClientMessage::Hello(Hello { client, role, protocol_version })) if protocol_version == PROTOCOL_VERSION => {
-            let welcome = ManagerMessage::Welcome {
-                manager_version: protocol::MANAGER_VERSION.into(),
+            let welcome = OverwatchMessage::Welcome {
+                overwatch_version: protocol::OVERWATCH_VERSION.into(),
                 protocol_version: PROTOCOL_VERSION,
                 snapshot: bulletin.borrow_and_update().clone(),
             };
@@ -196,7 +196,7 @@ where
         }
         Some(ClientMessage::Hello(Hello { protocol_version, .. })) => {
             let unsupported =
-                WireError::new(code::UNSUPPORTED_PROTOCOL_VERSION, "This manager speaks a different protocol version")
+                WireError::new(code::UNSUPPORTED_PROTOCOL_VERSION, "This Overwatch speaks a different protocol version")
                     .with("requested", protocol_version)
                     .with("supported", PROTOCOL_VERSION);
             send_refusal(write, unsupported, memoir).await;
@@ -227,12 +227,12 @@ async fn deliver(
             },
             changed = bulletin.changed() => {
                 if changed.is_err() {
-                    return; // The manager is shutting down.
+                    return; // The Overwatch is shutting down.
                 }
-                ManagerMessage::Event(Event::Snapshot(Box::new(bulletin.borrow_and_update().clone())))
+                OverwatchMessage::Event(Event::Snapshot(Box::new(bulletin.borrow_and_update().clone())))
             }
             announced = announcements.recv() => match announced {
-                Ok(event) => ManagerMessage::Event(event),
+                Ok(event) => OverwatchMessage::Event(event),
                 // The client fell behind and lost the oldest; the snapshot still holds each
                 // outcome (`bulletin`), so it's said and the delivery goes on.
                 Err(RecvError::Lagged(lost)) => {
@@ -242,7 +242,7 @@ async fn deliver(
                 Err(RecvError::Closed) => return,
             }
         };
-        let ends = matches!(message, ManagerMessage::Refused { .. });
+        let ends = matches!(message, OverwatchMessage::Refused { .. });
         if !send(&mut write, &message, &memoir).await || ends {
             return;
         }
@@ -252,15 +252,15 @@ async fn deliver(
 /// The reply to one line from a greeted client: parsing and routing only.
 pub async fn respond(role: Role, line: &[u8], snapshot: &Snapshot, orders: &Orders) -> Message {
     match serde_json::from_slice::<ClientMessage>(line) {
-        Ok(ClientMessage::Request(Request { id, method, params })) => ManagerMessage::Response {
+        Ok(ClientMessage::Request(Request { id, method, params })) => OverwatchMessage::Response {
             id: Some(id),
             outcome: protocol::answer(role, &method, params, snapshot, orders).await.into(),
         },
-        Ok(ClientMessage::Hello(_)) => ManagerMessage::Response {
+        Ok(ClientMessage::Hello(_)) => OverwatchMessage::Response {
             id: None,
             outcome: Outcome::Err(WireError::new(code::MALFORMED_MESSAGE, "This connection has already said hello")),
         },
-        Err(error) => ManagerMessage::Response {
+        Err(error) => OverwatchMessage::Response {
             id: id_of(line),
             outcome: Outcome::Err(
                 WireError::new(code::MALFORMED_MESSAGE, "That isn't a valid message").with("detail", error),
@@ -280,7 +280,7 @@ fn too_large() -> WireError {
 }
 
 fn refusal(error: WireError) -> Message {
-    ManagerMessage::Refused { error }
+    OverwatchMessage::Refused { error }
 }
 
 /// Best effort by nature: the connection is ending either way.
@@ -290,7 +290,7 @@ async fn send_refusal<W: AsyncWrite + Unpin>(write: &mut W, error: WireError, me
 }
 
 /// Writes one message; false when it couldn't be, which ends the connection, and the cause is
-/// noted. A message this manager couldn't frame (too large, or not encodable) is its own
+/// noted. A message this Overwatch couldn't frame (too large, or not encodable) is its own
 /// defect, never passed off as a disconnect: nothing was written, so the client is told with
 /// an `internal` refusal before the connection closes.
 async fn send<W: AsyncWrite + Unpin>(write: &mut W, message: &Message, memoir: &Memoir) -> bool {
@@ -301,16 +301,16 @@ async fn send<W: AsyncWrite + Unpin>(write: &mut W, message: &Message, memoir: &
             return false;
         }
         Err(WriteError::TooLarge { bytes }) => {
-            WireError::new(code::INTERNAL, "The manager produced a message over the size limit; closing the connection")
+            WireError::new(code::INTERNAL, "The Overwatch produced a message over the size limit; closing the connection")
                 .with("bytes", bytes)
                 .with("limit", MAX_MESSAGE_BYTES)
         }
         Err(WriteError::Encode(error)) => {
-            WireError::new(code::INTERNAL, "The manager couldn't encode a message; closing the connection")
+            WireError::new(code::INTERNAL, "The Overwatch couldn't encode a message; closing the connection")
                 .with("detail", error)
         }
     };
-    memoir.note(format!("switchboard: refusing a client after this manager's own defect: {defect}"));
+    memoir.note(format!("switchboard: refusing a client after this Overwatch's own defect: {defect}"));
     if let Err(failure) = write_message(write, &refusal(defect)).await {
         memoir.note(format!("switchboard: the refusal couldn't be delivered: {failure}"));
     }
@@ -320,7 +320,7 @@ async fn send<W: AsyncWrite + Unpin>(write: &mut W, message: &Message, memoir: &
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mosaic_core::conduit::AnyManagerMessage;
+    use mosaic_core::conduit::AnyOverwatchMessage;
 
     fn snapshot() -> Snapshot {
         // A fixed `since`, so two snapshots built a moment apart are equal.
@@ -333,7 +333,7 @@ mod tests {
 
     fn error_of(message: Message) -> (Option<u64>, String) {
         match message {
-            ManagerMessage::Response { id, outcome: Outcome::Err(error) } => (id, error.code),
+            OverwatchMessage::Response { id, outcome: Outcome::Err(error) } => (id, error.code),
             other => panic!("expected an error response, got {other:?}"),
         }
     }
@@ -342,7 +342,7 @@ mod tests {
     async fn a_request_is_answered_with_its_id() {
         assert_eq!(
             reply(Role::Observer, br#"{"type":"request","id":9,"method":"snapshot"}"#).await,
-            ManagerMessage::Response { id: Some(9), outcome: Outcome::Ok(serde_json::to_value(snapshot()).expect("json")) }
+            OverwatchMessage::Response { id: Some(9), outcome: Outcome::Ok(serde_json::to_value(snapshot()).expect("json")) }
         );
     }
 
@@ -354,7 +354,7 @@ mod tests {
             (Some(5), code::MALFORMED_MESSAGE.into())
         );
         assert_eq!(
-            error_of(reply(Role::Operator, br#"{"type":"hello","client":"x","role":"operator","protocol_version":1}"#).await),
+            error_of(reply(Role::Operator, br#"{"type":"hello","client":"x","role":"operator","protocol_version":2}"#).await),
             (None, code::MALFORMED_MESSAGE.into())
         );
     }
@@ -370,14 +370,14 @@ mod tests {
     #[tokio::test]
     async fn an_oversized_message_of_its_own_is_refused_as_internal_not_dropped() {
         let mut written = Vec::new();
-        let oversized: Message = ManagerMessage::Response {
+        let oversized: Message = OverwatchMessage::Response {
             id: Some(1),
             outcome: Outcome::Ok(Value::String("x".repeat(MAX_MESSAGE_BYTES))),
         };
         assert!(!send(&mut written, &oversized, &Memoir::scratch("oversized")).await, "the connection ends");
-        let told: AnyManagerMessage = serde_json::from_slice(&written).expect("one refusal, framed");
+        let told: AnyOverwatchMessage = serde_json::from_slice(&written).expect("one refusal, framed");
         match told {
-            ManagerMessage::Refused { error } => {
+            OverwatchMessage::Refused { error } => {
                 assert_eq!(error.code, code::INTERNAL);
                 assert_eq!(error.params.get("limit").map(String::as_str), Some(MAX_MESSAGE_BYTES.to_string().as_str()));
             }

@@ -3,7 +3,7 @@
 //! start (`conan-lifecycle.md` §5, `conan-recovery.md` §4.3 and its amendment of 2026-11-08,
 //! slice 4.3 opening), and `op_status` (§5).
 //!
-//! As in `start.rs`, the tests in which the manager really starts a server are ignored under
+//! As in `start.rs`, the tests in which the Overwatch really starts a server are ignored under
 //! `cargo test` and run outside cargo's job by `tools/Gates/cargo-test.bat`
 //! (`tools/Gates/outside-cargo.py`). The rest run under cargo.
 
@@ -15,7 +15,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{Manager, cli};
+use common::{Overwatch, cli};
 use helm::{
     adopted, connect, in_order, journal, last_journaled, ledger, on_server, op_status, outcome_of, quarters, ready, reason_is,
     residents, settle, state_is,
@@ -37,15 +37,15 @@ fn op_dones(install: &Path) -> Vec<(Value, Value)> {
     journal(install).into_iter().filter(|entry| entry["event"] == json!("op_done")).map(|entry| (entry["op_id"].clone(), entry["kind"].clone())).collect()
 }
 
-/// A manager that has started the stand-in and seen it Running.
-async fn running(stage: &EmptyStage, vars: &[(&str, &str)]) -> (Manager, Client, Value) {
-    let (manager, mut client, _) = ready(stage, vars).await;
+/// An Overwatch that has started the stand-in and seen it Running.
+async fn running(stage: &EmptyStage, vars: &[(&str, &str)]) -> (Overwatch, Client, Value) {
+    let (overwatch, mut client, _) = ready(stage, vars).await;
     let started = client.call("start", Value::Null).await.expect("start");
     let (outcome, _) = outcome_of(&mut client, &started["op_id"]).await;
     assert!(outcome["ok"].is_object(), "{outcome}");
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let running = settle(&mut client, snapshot, state_is("running")).await;
-    (manager, client, running)
+    (overwatch, client, running)
 }
 
 /// The snapshot once the restart's stop has been taken by the server.
@@ -65,7 +65,7 @@ async fn nothing_starts(install: &Path) {
 #[tokio::test]
 async fn a_restart_that_couldnt_finish_is_refused_before_its_stop_is_sent() {
     let stage = Stage::start();
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let running = settle(&mut client, snapshot, state_is("running")).await;
     assert_eq!(running["can"]["restart"], json!({"allowed": true, "reason": null}));
@@ -84,43 +84,43 @@ async fn a_restart_that_couldnt_finish_is_refused_before_its_stop_is_sent() {
     // A run whose log can't be found: its stop could never be verified. The stand-in keeps its
     // log open as the server does, so the record is made to name a log no file carries.
     drop(client);
-    let mut manager = manager;
-    manager.kill();
+    let mut overwatch = overwatch;
+    overwatch.kill();
     let mut planted = ledger(&stage.root);
     planted["run"]["log_open_stamp"] = json!("01/01/20 00:00:00");
     fs::write(quarters(&stage.root).join("ledger.json"), planted.to_string()).expect("plant the run's record");
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let blind = settle(&mut client, snapshot, reason_is("log_missing")).await;
     assert_eq!(blind["can"]["restart"], json!({"allowed": false, "reason": "log_missing"}));
     assert_eq!(blind["can"]["stop"]["allowed"], json!(true), "a plain stop is still offered");
     let refused = client.call("restart", Value::Null).await.expect_err("refused");
     assert_eq!(refused.code, "log_missing");
     assert!(alive(stage.server_pid));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn with_nothing_running_a_restart_is_refused_and_start_is_the_way() {
     let stage = EmptyStage::new();
-    let (manager, mut client, _) = ready(&stage, &[]).await;
+    let (overwatch, mut client, _) = ready(&stage, &[]).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     assert_eq!(snapshot["can"]["restart"], json!({"allowed": false, "reason": "not_running"}));
     assert_eq!(client.call("restart", Value::Null).await.expect_err("refused").code, "not_running");
     assert_eq!(ledger(&stage.root)["restart"], Value::Null);
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_manual_restart_found_between_its_stop_and_its_start_is_never_continued() {
     let stage = EmptyStage::new();
-    let (mut manager, _client, _) = ready(&stage, &[]).await;
-    manager.kill();
+    let (mut overwatch, _client, _) = ready(&stage, &[]).await;
+    overwatch.kill();
     let mut planted = ledger(&stage.root);
     planted["restart"] = json!({"op_id": "restart-1", "requested_at": "2026-11-08T00:00:00.0000000Z", "stage": "stopped", "stop": "stop-1"});
     fs::write(quarters(&stage.root).join("ledger.json"), planted.to_string()).expect("plant the restart");
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, |seen| seen["state"] == json!("stopped") && seen["restart"].is_null()).await;
     assert_eq!(stopped["can"]["start"], json!({"allowed": true, "reason": null}), "Start is offered instead");
     assert_eq!(ledger(&stage.root)["restart"], Value::Null);
@@ -128,27 +128,27 @@ async fn a_manual_restart_found_between_its_stop_and_its_start_is_never_continue
     let error = &status["outcome"]["err"];
     assert_eq!((status["kind"].clone(), error["code"].clone(), error["params"]["stage"].clone()), (json!("restart"), json!("restart_interrupted"), json!("stopped")));
     nothing_starts(&stage.root).await;
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn op_status_says_unknown_for_an_operation_never_held_and_observers_may_ask() {
     let stage = EmptyStage::new();
-    let (manager, _client, _) = ready(&stage, &[]).await;
-    let (mut observer, _) = Client::connect(&manager.pipe, "test", Role::Observer).await.expect("connect as an observer");
+    let (overwatch, _client, _) = ready(&stage, &[]).await;
+    let (mut observer, _) = Client::connect(&overwatch.pipe, "test", Role::Observer).await.expect("connect as an observer");
     let unknown = op_status(&mut observer, &json!("stop-1")).await.expect_err("unknown");
     assert_eq!(unknown.code, "op_unknown", "{unknown:?}");
     assert_eq!(observer.call("restart", Value::Null).await.expect_err("an observer can't command").code, "observer_cannot_command");
-    drop(manager);
+    drop(overwatch);
 }
 
 // ---- outside cargo's job -----------------------------------------------------------------
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
 async fn a_restart_is_a_verified_stop_then_a_start_and_each_operation_ends_once() {
     let stage = EmptyStage::new();
-    let (manager, mut client, running) = running(&stage, &[]).await;
+    let (overwatch, mut client, running) = running(&stage, &[]).await;
     let old = running["server"]["pid"].clone();
     let output = cli(&stage.root, "restart", &[]);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
@@ -181,14 +181,14 @@ async fn a_restart_is_a_verified_stop_then_a_start_and_each_operation_ends_once(
     assert_eq!(dones.iter().filter(|(op_id, _)| *op_id == restart_id).count(), 1);
     let status = op_status(&mut client, &restart_id).await.expect("op_status");
     assert_eq!(status["outcome"]["ok"], restarted, "op_status has the same outcome");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
 async fn a_restart_whose_stop_dies_halts_with_the_server_stopped_and_records_the_restart_in_the_crash() {
     let stage = EmptyStage::new();
-    let (manager, mut client, _) = running(&stage, &[("STANDIN_DIE_ON_CLOSE", "3")]).await;
+    let (overwatch, mut client, _) = running(&stage, &[("STANDIN_DIE_ON_CLOSE", "3")]).await;
     let output = cli(&stage.root, "restart", &[]);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(3), "{stderr}");
@@ -207,14 +207,14 @@ async fn a_restart_whose_stop_dies_halts_with_the_server_stopped_and_records_the
     let status = op_status(&mut client, &requested["op_id"]).await.expect("op_status");
     assert_eq!(status["outcome"]["err"]["params"]["reason"], json!("exit_code_nonzero"));
     nothing_starts(&stage.root).await;
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
 async fn a_start_refused_after_a_verified_stop_ends_the_restart_and_a_repeat_joins_it() {
     let stage = EmptyStage::new();
-    let (manager, mut client, _) = running(&stage, &[("STANDIN_TEARDOWN_MS", "3000")]).await;
+    let (overwatch, mut client, _) = running(&stage, &[("STANDIN_TEARDOWN_MS", "3000")]).await;
     let requested = client.call("restart", Value::Null).await.expect("restart");
     assert_eq!(requested["joined"], json!(false));
     let again = client.call("restart", Value::Null).await.expect("a repeat");
@@ -233,14 +233,14 @@ async fn a_start_refused_after_a_verified_stop_ends_the_restart_and_a_repeat_joi
     assert_eq!(stopped["can"]["stop"]["reason"], json!("not_running"), "with the restart over, nothing is left to stop");
     assert_eq!(last_journaled(&stage.root, "start_refused")["restart"], requested["op_id"]);
     nothing_starts(&stage.root).await;
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
 async fn a_stop_during_a_restart_joins_its_stop_and_no_start_follows() {
     let stage = EmptyStage::new();
-    let (manager, mut client, _) = running(&stage, &[("STANDIN_TEARDOWN_MS", "4000")]).await;
+    let (overwatch, mut client, _) = running(&stage, &[("STANDIN_TEARDOWN_MS", "4000")]).await;
     let requested = client.call("restart", Value::Null).await.expect("restart");
     let taken = restart_stop_taken(&mut client).await;
     let stop_id = taken["restart"]["stop"].clone();
@@ -254,14 +254,14 @@ async fn a_stop_during_a_restart_joins_its_stop_and_no_start_follows() {
     assert_eq!(stop_outcome["ok"]["class"], json!("stopped_by_mosaic"), "{stop_outcome}");
     assert_eq!(journal(&stage.root).iter().filter(|entry| entry["event"] == json!("stop_requested")).count(), 1, "one stop was posted, never two");
     nothing_starts(&stage.root).await;
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
 async fn a_force_during_a_restart_takes_its_place() {
     let stage = EmptyStage::new();
-    let (manager, mut client, _) = running(&stage, &[("STANDIN_HANG_ON_CLOSE", "1")]).await;
+    let (overwatch, mut client, _) = running(&stage, &[("STANDIN_HANG_ON_CLOSE", "1")]).await;
     let requested = client.call("restart", Value::Null).await.expect("restart");
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let stalled = settle(&mut client, snapshot, |seen| seen["can"]["force_stop"]["allowed"] == json!(true)).await;
@@ -273,20 +273,20 @@ async fn a_force_during_a_restart_takes_its_place() {
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!((stopped["last_exit"]["reason"].clone(), stopped["restart"].clone()), (json!("forced"), Value::Null));
     nothing_starts(&stage.root).await;
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
-async fn a_manager_lost_during_a_restart_s_stop_sees_the_stop_through_and_never_starts() {
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+async fn an_overwatch_lost_during_a_restart_s_stop_sees_the_stop_through_and_never_starts() {
     let stage = EmptyStage::new();
-    let (mut manager, mut client, _) = running(&stage, &[("STANDIN_TEARDOWN_MS", "6000")]).await;
+    let (mut overwatch, mut client, _) = running(&stage, &[("STANDIN_TEARDOWN_MS", "6000")]).await;
     let requested = client.call("restart", Value::Null).await.expect("restart");
     let taken = restart_stop_taken(&mut client).await;
     let stop_id = taken["restart"]["stop"].clone();
-    manager.kill();
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    overwatch.kill();
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!((stopped["last_exit"]["class"].clone(), stopped["last_exit"]["op_id"].clone()), (json!("stopped_by_mosaic"), stop_id));
     assert_eq!((stopped["restart"].clone(), stopped["can"]["start"]["allowed"].clone()), (Value::Null, json!(true)), "Start is offered instead");
@@ -294,34 +294,34 @@ async fn a_manager_lost_during_a_restart_s_stop_sees_the_stop_through_and_never_
     let error = &status["outcome"]["err"];
     assert_eq!((error["code"].clone(), error["params"]["stage"].clone()), (json!("restart_interrupted"), json!("stopping")), "{status}");
     nothing_starts(&stage.root).await;
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
-async fn a_manager_lost_during_a_restart_s_start_is_succeeded_by_one_that_finishes_it() {
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+async fn an_overwatch_lost_during_a_restart_s_start_is_succeeded_by_one_that_finishes_it() {
     let stage = EmptyStage::new();
-    let (mut manager, mut client, _) = running(&stage, &[("STANDIN_BOOT_MS", "6000")]).await;
+    let (mut overwatch, mut client, _) = running(&stage, &[("STANDIN_BOOT_MS", "6000")]).await;
     let requested = client.call("restart", Value::Null).await.expect("restart");
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let booting = settle(&mut client, snapshot, |seen| seen["restart"]["stage"] == json!("starting") && seen["start"]["stage"] == json!("starting")).await;
     assert_eq!(booting["restart"]["start"], booting["start"]["op_id"]);
-    manager.kill();
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    overwatch.kill();
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let (outcome, _) = outcome_of(&mut client, &requested["op_id"]).await;
     assert_eq!(outcome["ok"]["stopped"]["class"], json!("stopped_by_mosaic"), "{outcome}");
     assert_eq!(outcome["ok"]["started"]["pid"], booting["server"]["pid"]);
     let running = settle(&mut client, snapshot, |seen| seen["state"] == json!("running") && seen["restart"].is_null()).await;
     assert_eq!(running["server"]["origin"], json!("spawned"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-#[ignore = "the manager spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
+#[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
 async fn a_restart_during_a_start_takes_the_start_s_place_and_sees_its_own_through() {
     let stage = EmptyStage::new();
-    let (manager, mut client, _) = ready(&stage, &[("STANDIN_BOOT_MS", "5000")]).await;
+    let (overwatch, mut client, _) = ready(&stage, &[("STANDIN_BOOT_MS", "5000")]).await;
     let started = client.call("start", Value::Null).await.expect("start");
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let booting = settle(&mut client, snapshot, |seen| {
@@ -336,5 +336,5 @@ async fn a_restart_during_a_start_takes_the_start_s_place_and_sees_its_own_throu
     assert_eq!((start_outcome["err"]["code"].clone(), start_outcome["err"]["params"]["by"].clone()), (json!("start_abandoned"), stop_id));
     let (outcome, _) = outcome_of(&mut client, &requested["op_id"]).await;
     assert_eq!(outcome["ok"]["stopped"]["class"], json!("stopped_by_mosaic"), "{outcome}");
-    drop(manager);
+    drop(overwatch);
 }

@@ -1,8 +1,8 @@
-<!-- The window's controls. Each is greyed only by the manager's `can` flag, with the flag's reason
-     on hover (`CLAUDE.md` §6.4); the manager enforces every request regardless. Force asks first,
+<!-- The window's controls. Each is greyed only by the Overwatch's `can` flag, with the flag's reason
+     on hover (`CLAUDE.md` §6.4); the Overwatch enforces every request regardless. Force asks first,
      naming the exact process it would end (`gui-plumbing.md`, amendment of 2026-11-17, item 3). -->
 <script lang="ts">
-  import type { ManagerClient } from "@mosaic/ui/client.ts";
+  import type { OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
   import Confirm from "@mosaic/ui/components/Confirm.svelte";
   import { codeWords } from "@mosaic/ui/format.ts";
@@ -14,7 +14,7 @@
   import type { Snapshot } from "../../bindings/Snapshot";
 
   type Props = {
-    client: ManagerClient<Methods, Snapshot>;
+    client: OverwatchClient<Methods, Snapshot>;
     snapshot: Snapshot;
     /** Told each operation this window asked for, so its outcome can be said when it ends. */
     asked: (opId: string) => void;
@@ -22,7 +22,7 @@
 
   let { client, snapshot, asked }: Props = $props();
   /** The process the force dialog names, fixed when it opens: the request names that one, and
-   * the manager refuses it if the server running by then is another (`force_target_changed`). */
+   * the Overwatch refuses it if the server running by then is another (`force_target_changed`). */
   let target = $state<{ pid: number; created: string } | undefined>();
 
   const why = (permission: Permission) => (permission.allowed ? undefined : codeWords(permission.reason ?? "denied"));

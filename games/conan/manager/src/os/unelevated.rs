@@ -5,7 +5,7 @@
 //! the caller gets; it has a console of its own, hidden.
 //!
 //! The pipe given in `STARTF_USESTDHANDLES` reaches the program through the secondary logon
-//! service: observed with the Conan window run as administrator, whose manager started
+//! service: observed with the Conan window run as administrator, whose Overwatch started
 //! unelevated, as the same user, and reported through it (`docs/evidence/conan-window-2026-11-17.md`
 //! §6).
 
@@ -176,7 +176,7 @@ mod tests {
         assert_eq!(quoted(r"C:\Install\"), r#""C:\Install\\""#, "a trailing backslash would escape the closing quote");
         assert_eq!(quoted(r#"say "hi""#), r#""say \"hi\"""#);
         assert_eq!(quoted(r#"a\"b"#), r#""a\\\"b""#);
-        let line = command_line(OsStr::new(r"C:\Mosaic\mosaic-conan.exe"), &[OsStr::new("serve"), OsStr::new("--install"), OsStr::new(r"D:\Conan Server")]);
-        assert_eq!(line, r#""C:\Mosaic\mosaic-conan.exe" "serve" "--install" "D:\Conan Server""#);
+        let line = command_line(OsStr::new(r"C:\Mosaic\DLO.exe"), &[OsStr::new("serve"), OsStr::new("--install"), OsStr::new(r"D:\Conan Server")]);
+        assert_eq!(line, r#""C:\Mosaic\DLO.exe" "serve" "--install" "D:\Conan Server""#);
     }
 }

@@ -1,6 +1,6 @@
-//! Ending a process: the manager's one way to do it, used only by an explicit force
+//! Ending a process: the Overwatch's one way to do it, used only by an explicit force
 //! (`conan-lifecycle.md` §4 and its amendment of 2026-10-26, item 4). Nothing else in the
-//! manager holds the terminate right: `process` opens query-only handles.
+//! Overwatch holds the terminate right: `process` opens query-only handles.
 //!
 //! The process is named by its whole identity (`CLAUDE.md` §2), and checked through the same
 //! handle that terminates it. An open handle keeps its process from being replaced, so the

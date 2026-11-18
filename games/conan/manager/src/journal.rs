@@ -1,4 +1,4 @@
-//! The journal: every decision the manager makes about its install, with its reason and
+//! The journal: every decision the Overwatch makes about its install, with its reason and
 //! facts, as append-only JSON lines (`conan-automation.md` §6, `conan-recovery.md` §3 step
 //! 5). It answers "why is my server shown as Foreign?" and, later, "why did it restart at
 //! 3 am?". It's the history the GUI shows; the memoir (`memoir.rs`) is the diagnostics.

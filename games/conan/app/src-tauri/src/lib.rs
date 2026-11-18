@@ -1,7 +1,7 @@
 //! The Conan window's shell (`gui-plumbing.md` §4): a relay between the window and the install's
-//! manager, and nothing more. It finds the installs the managers keep records for (`roster`),
-//! starts a manager when none answers (`summons`), and carries requests and events between the
-//! window and the manager's pipe (`courier`). No rule about the server lives here, and closing
+//! Overwatch, and nothing more. It finds the installs the Overwatches keep records for (`roster`),
+//! starts an Overwatch when none answers (`summons`), and carries requests and events between the
+//! window and the Overwatch's pipe (`courier`). No rule about the server lives here, and closing
 //! the window affects nothing but the window (`CLAUDE.md` §3).
 
 mod courier;

@@ -1,4 +1,4 @@
-//! A manager's methods, each declared once with its params and result. The manager answers a
+//! An Overwatch's methods, each declared once with its params and result. The Overwatch answers a
 //! request only through its method's `Method::answer`, so the router can't disagree with the
 //! generated TypeScript, where a client indexes `Method`'s `params` and `result` to type
 //! its call.
@@ -45,7 +45,7 @@ impl<P: DeserializeOwned, R: Serialize> Method<P, R> {
     /// Encodes a handler's `R` as the method's result.
     pub fn result(&self, name: &str, result: R) -> Result<Value, Error> {
         serde_json::to_value(result).map_err(|error| {
-            Error::new(code::INTERNAL, format!("The manager couldn't encode the result of {name}"))
+            Error::new(code::INTERNAL, format!("The Overwatch couldn't encode the result of {name}"))
                 .with("method", name)
                 .with("detail", error)
         })

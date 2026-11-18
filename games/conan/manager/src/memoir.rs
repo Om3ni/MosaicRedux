@@ -1,9 +1,9 @@
-//! The memoir: the manager's own account of what it did, line by line as it happens. Which
+//! The memoir: the Overwatch's own account of what it did, line by line as it happens. Which
 //! pipe it opened, which client it refused and why, what it reconciled, what failed. It's
 //! diagnostics, for whoever investigates. The journal (`journal.rs`) is the other record:
 //! the decision history the GUI shows. Kept in the install's quarters, bounded to five files
-//! of 1 MiB (user decision, 2026-10-25), so a manager with no window open is still observable.
-//! When the manager has a console, each line is copied there too.
+//! of 1 MiB (user decision, 2026-10-25), so an Overwatch with no window open is still observable.
+//! When the Overwatch has a console, each line is copied there too.
 
 use std::fmt::Display;
 use std::io::Write;
@@ -32,7 +32,7 @@ struct Inner {
 impl Memoir {
     pub fn open(quarters: &Quarters) -> Result<Memoir> {
         let file = Rolling::open(quarters.dir(), "memoir", "log", MAX_BYTES, KEEP).map_err(|error| {
-            Error::new(Code::DataFolder, format!("Can't open the manager's memoir in {}: {error}", quarters.dir().display()))
+            Error::new(Code::DataFolder, format!("Can't open the Overwatch's memoir in {}: {error}", quarters.dir().display()))
                 .with_os_error(&error)
         })?;
         Ok(Memoir { inner: Arc::new(Mutex::new(Inner { file, failure: None })) })

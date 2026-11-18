@@ -1,6 +1,6 @@
 #![cfg(test)]
-//! Slice 2.4 through the real CLI, manager pipe and stand-in server. The CLI must never
-//! infer a server state of its own or adopt a process other than the one the manager showed.
+//! Slice 2.4 through the real CLI, Overwatch pipe and stand-in server. The CLI must never
+//! infer a server state of its own or adopt a process other than the one the Overwatch showed.
 
 mod common;
 mod stage;
@@ -9,7 +9,7 @@ use std::path::Path;
 use std::process::Output;
 use std::time::Duration;
 
-use common::{Manager, cli};
+use common::{Overwatch, cli};
 use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::Role;
 use serde_json::{Value, json};
@@ -18,7 +18,7 @@ use stage::Stage;
 fn snapshot(install: &Path) -> Value {
     let output = cli(install, "status", &[]);
     assert!(output.status.success(), "status: {}", String::from_utf8_lossy(&output.stderr));
-    serde_json::from_slice(&output.stdout).expect("the CLI prints the manager's JSON snapshot")
+    serde_json::from_slice(&output.stdout).expect("the CLI prints the Overwatch's JSON snapshot")
 }
 
 fn error(output: &Output, code: &str) {
@@ -36,17 +36,17 @@ async fn await_state(client: &mut Client, mut observed: Value, state: &str) {
         while observed["state"] != state {
             observed = client.next_event().await.expect("snapshot").1;
         }
-    }).await.expect("manager reached the requested state");
+    }).await.expect("Overwatch reached the requested state");
 }
 
 #[tokio::test]
-async fn cli_status_and_adopt_follow_the_manager_across_a_restart() {
+async fn cli_status_and_adopt_follow_the_overwatch_across_a_restart() {
     let stage = Stage::start();
-    // A running server does not make a CLI snapshot possible without its manager.
-    error(&cli(&stage.root, "status", &[]), "manager_not_running");
+    // A running server does not make a CLI snapshot possible without its Overwatch.
+    error(&cli(&stage.root, "status", &[]), "overwatch_not_running");
 
-    let mut manager = Manager::start_at(stage.root.clone());
-    let (mut client, welcome) = Client::connect(&manager.pipe, "test", Role::Observer).await.expect("connect");
+    let mut overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, welcome) = Client::connect(&overwatch.pipe, "test", Role::Observer).await.expect("connect");
     await_state(&mut client, welcome.snapshot, "foreign").await;
 
     let foreign = snapshot(&stage.root);
@@ -67,9 +67,9 @@ async fn cli_status_and_adopt_follow_the_manager_across_a_restart() {
     await_state(&mut client, foreign, "running").await;
     assert_eq!(snapshot(&stage.root)["state"], json!("running"));
 
-    manager.kill();
-    error(&cli(&stage.root, "status", &[]), "manager_not_running");
-    let restarted = Manager::start_at(stage.root.clone());
+    overwatch.kill();
+    error(&cli(&stage.root, "status", &[]), "overwatch_not_running");
+    let restarted = Overwatch::start_at(stage.root.clone());
     let (mut client, welcome) = Client::connect(&restarted.pipe, "test", Role::Observer).await.expect("reconnect");
     await_state(&mut client, welcome.snapshot, "running").await;
     let running = snapshot(&stage.root);
@@ -79,36 +79,36 @@ async fn cli_status_and_adopt_follow_the_manager_across_a_restart() {
     drop(restarted);
 }
 
-/// Starts a manager on the stage and adopts its server through the CLI, as a person would.
-async fn adopt_through_the_cli(stage: &Stage) -> Manager {
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, welcome) = Client::connect(&manager.pipe, "test", Role::Observer).await.expect("connect");
+/// Starts an Overwatch on the stage and adopts its server through the CLI, as a person would.
+async fn adopt_through_the_cli(stage: &Stage) -> Overwatch {
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, welcome) = Client::connect(&overwatch.pipe, "test", Role::Observer).await.expect("connect");
     await_state(&mut client, welcome.snapshot, "foreign").await;
     let foreign = snapshot(&stage.root);
     let (pid, created) = (stage.server_pid.to_string(), foreign["server"]["created"].as_str().expect("created").to_string());
     assert!(cli(&stage.root, "adopt", &["--pid", &pid, "--created", &created]).status.success());
     await_state(&mut client, foreign, "running").await;
-    manager
+    overwatch
 }
 
 #[tokio::test]
 async fn cli_stop_waits_for_the_outcome_and_its_exit_code_says_whether_it_was_verified() {
     let stage = Stage::start();
-    let manager = adopt_through_the_cli(&stage).await;
+    let overwatch = adopt_through_the_cli(&stage).await;
     let stopped = cli(&stage.root, "stop", &[]);
     assert_eq!(stopped.status.code(), Some(0), "stop: {}", String::from_utf8_lossy(&stopped.stderr));
     let outcome: Value = serde_json::from_slice(&stopped.stdout).expect("the stop's outcome");
     assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
-    assert_eq!(snapshot(&stage.root)["state"], json!("stopped"), "the CLI returned only once the manager saw the exit");
+    assert_eq!(snapshot(&stage.root)["state"], json!("stopped"), "the CLI returned only once the Overwatch saw the exit");
     error(&cli(&stage.root, "stop", &[]), "not_running");
-    drop(manager);
+    drop(overwatch);
     drop(stage);
 
     let unclean = Stage::start_with(&[("STANDIN_KEEP_WAL", "1")]);
-    let manager = adopt_through_the_cli(&unclean).await;
+    let overwatch = adopt_through_the_cli(&unclean).await;
     let stopped = cli(&unclean.root, "stop", &[]);
     assert_eq!(stopped.status.code(), Some(3), "stopped, but not verified");
     let outcome: Value = serde_json::from_slice(&stopped.stdout).expect("the stop's outcome");
     assert_eq!(outcome["reason"], json!("wal_left_behind"));
-    drop(manager);
+    drop(overwatch);
 }

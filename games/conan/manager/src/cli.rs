@@ -1,4 +1,4 @@
-//! The command line: `serve` runs the manager; every other command asks that manager over
+//! The command line: `serve` runs the Overwatch; every other command asks that Overwatch over
 //! its pipe. It decides nothing about the server (`gui-plumbing.md` §1–2).
 
 use std::ffi::OsString;
@@ -14,57 +14,57 @@ use crate::error::{Code, Error, Result};
 use crate::install::Install;
 
 pub const USAGE: &str = "\
-Usage: mosaic-conan status --install <folder>
-       mosaic-conan adopt --install <folder> --pid <number> --created <time>
-       mosaic-conan start --install <folder>
-       mosaic-conan stop --install <folder>
-       mosaic-conan force-stop --install <folder> --pid <number> --created <time>
-       mosaic-conan preflight --install <folder>
-       mosaic-conan restart --install <folder>
-       mosaic-conan op-status --install <folder> --op-id <id>
-       mosaic-conan serve --install <folder>
+Usage: DLO status --install <folder>
+       DLO adopt --install <folder> --pid <number> --created <time>
+       DLO start --install <folder>
+       DLO stop --install <folder>
+       DLO force-stop --install <folder> --pid <number> --created <time>
+       DLO preflight --install <folder>
+       DLO restart --install <folder>
+       DLO op-status --install <folder> --op-id <id>
+       DLO serve --install <folder>
 
-  serve       Run as this install's manager until Ctrl+C. Refused if another
-              manager already holds the install, or if run as administrator.
+  serve       Run as this install's Overwatch until Ctrl+C. Refused if another
+              Overwatch already holds the install, or if run as administrator.
               Doesn't touch the server. Prints one line of JSON on stdout:
               {\"serving\":{…,\"pipe\":…}} once clients can connect, or
               {\"refused\":{\"code\":…,\"params\":…,\"message\":…}}.
-  status      Print the running manager's current snapshot as JSON. Requires serve.
-  adopt       Ask the manager to adopt the Foreign server identified by the PID and
+  status      Print the running Overwatch's current snapshot as JSON. Requires serve.
+  adopt       Ask the Overwatch to adopt the Foreign server identified by the PID and
               creation time printed in status. Requires serve.
-  start       Ask the manager to start the server, with the ports in its
+  start       Ask the Overwatch to start the server, with the ports in its
               settings.json (7777 and 27015 when there's none), after the same
               checks as preflight; refused by any of them. Waits until the server
               is ready, however long its boot takes, and prints it as JSON; what the
               start went ahead despite is printed to stderr first. Ctrl+C stops the
-              waiting only; the start carries on in the manager. Requires serve,
+              waiting only; the start carries on in the Overwatch. Requires serve,
               started outside any job that would end the server with it (never
               under cargo).
-  stop        Ask the manager to stop the server it manages, the way Funcom's
+  stop        Ask the Overwatch to stop the server it manages, the way Funcom's
               launcher does, and wait for the outcome, however long the server
               takes to save and exit. Prints how the run ended as JSON. Ctrl+C stops
-              the waiting only; the stop carries on in the manager. Requires serve.
-  force-stop  Ask the manager to end the server it manages without letting it
+              the waiting only; the stop carries on in the Overwatch. Requires serve.
+  force-stop  Ask the Overwatch to end the server it manages without letting it
               finish, identified by the PID and creation time printed in status.
               Only for a server that's Stalled or has no control window; the world
               is never verified after it. Waits and prints as stop does.
-  preflight   Ask the manager whether a start would go ahead now: what would
+  preflight   Ask the Overwatch whether a start would go ahead now: what would
               refuse it (something running from the install, a port in use, a
               mod that can't be read) and what it would go ahead despite (an
               unclean last exit, too little memory). Prints the report as JSON.
               Changes nothing. Requires serve.
-  restart     Ask the manager to stop the server as stop does and, once that stop is
+  restart     Ask the Overwatch to stop the server as stop does and, once that stop is
               verified, start it as start does. Refused before anything is touched
               if the stop couldn't be verified, or the settings or a mod would refuse
               the start. Waits for the server to be ready again and prints how the old
               run ended and the new server, as JSON. Ctrl+C stops the waiting only.
               Requires serve, started outside any job (never under cargo).
-  op-status   Ask the manager where an operation stands, by the op_id a start,
+  op-status   Ask the Overwatch where an operation stands, by the op_id a start,
               stop or restart answered with: its record while it's under way, or
               its outcome once it has ended. Prints it as JSON. Requires serve.
 
 Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
-start and restart: the server is ready); 1 manager or install error, or a refusal;
+start and restart: the server is ready); 1 Overwatch or install error, or a refusal;
 2 usage; 3 the server stopped, but the stop couldn't be verified (stop, and restart,
 which then doesn't start it); 4 something would refuse a start (preflight only);
 5 the start failed: the server, or its stub, exited before it was ready, or a
@@ -258,7 +258,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
                         install: install.root().display().to_string(),
                         pipe: pipe.to_string_lossy().into_owned(),
                         pid: std::process::id(),
-                        version: crate::protocol::MANAGER_VERSION.into(),
+                        version: crate::protocol::OVERWATCH_VERSION.into(),
                     }
                     .say();
                 })
@@ -287,7 +287,7 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
     })
 }
 
-/// A CLI error can come from local argument/install work or from the manager's conduit.
+/// A CLI error can come from local argument/install work or from the Overwatch's conduit.
 enum CliError {
     Local(Error),
     Conduit(ConduitError),
@@ -326,7 +326,7 @@ fn ask(path: &std::path::Path, method: &str, params: Value) -> std::result::Resu
 }
 
 /// Asks for a long operation and waits for its `op_done`, however long that takes: the
-/// manager decides when it's over, never a clock here. Returns its outcome. A restart's
+/// Overwatch decides when it's over, never a clock here. Returns its outcome. A restart's
 /// progress is its stop's and its start's, followed by the `op_id`s the snapshot's `restart`
 /// names. An operation joined may have ended already, so `op_status` is asked first.
 fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::result::Result<Value, CliError> {
@@ -379,10 +379,10 @@ fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::resu
 fn finished(outcome: &Value) -> std::result::Result<Value, ConduitError> {
     if let Some(error) = outcome.get("err") {
         return Err(serde_json::from_value(error.clone()).map_err(|error| {
-            ConduitError::new(conduit_code::INTERNAL, format!("The manager's error outcome can't be read: {error}"))
+            ConduitError::new(conduit_code::INTERNAL, format!("The Overwatch's error outcome can't be read: {error}"))
         })?);
     }
-    outcome.get("ok").cloned().ok_or_else(|| ConduitError::new(conduit_code::INTERNAL, "The manager's outcome holds neither ok nor err"))
+    outcome.get("ok").cloned().ok_or_else(|| ConduitError::new(conduit_code::INTERNAL, "The Overwatch's outcome holds neither ok nor err"))
 }
 
 /// `stopping: the server took the stop; CPU moving, I/O still`, or
@@ -403,18 +403,18 @@ fn progress_line(progress: &Value) -> String {
     format!("{doing}; CPU {}, I/O {}", moving(&activity["cpu"]), moving(&activity["io"]))
 }
 
-/// Connects to the install's manager as an operator and runs `talk` on the connection.
+/// Connects to the install's Overwatch as an operator and runs `talk` on the connection.
 fn converse<F, T>(path: &std::path::Path, talk: impl FnOnce(Client) -> F) -> std::result::Result<T, CliError>
 where
     F: std::future::Future<Output = std::result::Result<T, ConduitError>>,
 {
     let install = Install::open(path).map_err(CliError::Local)?;
-    let pipe = install.manager_pipe_name().map_err(CliError::Local)?;
+    let pipe = install.overwatch_pipe_name().map_err(CliError::Local)?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| {
         CliError::Local(Error::new(Code::OsCall, format!("Can't start the CLI's runtime: {error}")))
     })?;
     runtime.block_on(async {
-        let (client, _) = Client::connect(&pipe, "mosaic-conan", Role::Operator).await?;
+        let (client, _) = Client::connect(&pipe, "DLO", Role::Operator).await?;
         talk(client).await
     }).map_err(CliError::Conduit)
 }
@@ -423,7 +423,7 @@ fn print_json(value: &Value) -> std::result::Result<(), CliError> {
     // Output is a client boundary: if encoding ever fails, report an internal error rather
     // than print a partial snapshot and claim success.
     let text = serde_json::to_string_pretty(value).map_err(|error| {
-        CliError::Conduit(ConduitError::new(conduit_code::INTERNAL, format!("Can't print the manager's reply: {error}")))
+        CliError::Conduit(ConduitError::new(conduit_code::INTERNAL, format!("Can't print the Overwatch's reply: {error}")))
     })?;
     println!("{text}");
     Ok(())

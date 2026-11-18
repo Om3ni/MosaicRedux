@@ -1,5 +1,5 @@
 <!-- One of several, chosen from a menu: which install a window shows. Choosing changes only what's
-     shown; every install's manager carries on whatever the window shows. -->
+     shown; every install's Overwatch carries on whatever the window shows. -->
 <script lang="ts" module>
   export type PickerItem = { id: string; name: string; detail: string };
 </script>

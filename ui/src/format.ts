@@ -3,7 +3,7 @@
 // `HH:MM` and readable key names arrive with the screens that need them.
 
 /** A typed error's code or a `can` flag's reason, as words: "not_running" → "not running". The
- * manager words its errors itself (`message`); a code with no message, such as a denied
+ * Overwatch words its errors itself (`message`); a code with no message, such as a denied
  * control's reason, is shown this way rather than through a second table of English here. */
 export function codeWords(code: string): string {
   return code.replaceAll("_", " ");

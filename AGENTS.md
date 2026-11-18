@@ -105,7 +105,7 @@ recommendation informs the user's decision; it doesn't replace it.
   malformed config, a read failure, a lost pipe, an unsupported protocol version, and the
   server changing a setting in-game after you queued yours.
 - **Test the three lifecycles explicitly:** close and reopen the GUI and Hub with a server
-  running; restart the manager under a running server; run schedules with every window
+  running; restart the Overwatch under a running server; run schedules with every window
   closed.
 - **A failure outside your scope gets reported** with what's responsible: the change, a test,
   or earlier work. Don't fix it without approval. Don't call it "probably pre-existing"
@@ -146,7 +146,7 @@ been drawn.**
 ## V2 priority boundary
 
 - **First: Conan and the Hub, both proven** (`MOSAIC-PLAN.md` §3 and §8).
-- **The PZ app stays frozen** until Conan is proven. PZ manager work starts only then.
+- **The PZ app stays frozen** until Conan is proven. PZ Overwatch work starts only then.
 - **Universal Deploy(t), remote providers (GPORTAL, Indifferent Broccoli) and the other
   eight games** are later phases. They aren't scoped until the user says so.
 - **The astrolabe is navigation and status,** never a reason to move game policy into the

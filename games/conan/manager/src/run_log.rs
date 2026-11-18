@@ -38,7 +38,7 @@ const BINDING_WINDOW_SECONDS: i64 = 60;
 /// Enough of a file to hold its first line.
 const FIRST_LINE_BYTES: usize = 512;
 /// The most of a log one look reads; the rest waits for the next look. A long run's log is
-/// never read whole into memory, and doesn't stall the watch, when the manager reattaches.
+/// never read whole into memory, and doesn't stall the watch, when the Overwatch reattaches.
 const READ_BUDGET: u64 = 64 * 1024 * 1024;
 /// How much of the log is read at once.
 const CHUNK: usize = 64 * 1024;

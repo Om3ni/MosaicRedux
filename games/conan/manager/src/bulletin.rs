@@ -1,4 +1,4 @@
-//! The bulletin: the manager's current snapshot, and the announcements that go with it. Each
+//! The bulletin: the Overwatch's current snapshot, and the announcements that go with it. Each
 //! change replaces the snapshot whole and raises its revision by one. Readers only ever see
 //! the latest copy, so one that falls behind skips straight to the newest instead of
 //! queueing old ones. Announcements (`op_done`) go to every client connected when they're

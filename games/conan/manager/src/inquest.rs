@@ -1,7 +1,7 @@
 //! The inquest: Mosaic's own record of a crash (`conan-recovery.md` §4.10). The server's
 //! crash reporting can't be relied on (no `Saved\Crashes\` after a real unclean exit,
 //! `docs/evidence/conan-run-identity.md` finding 6), so when a run dies (it Crashed, or a
-//! stop Mosaic asked for didn't see it out cleanly: `Exit::died`) the manager writes down
+//! stop Mosaic asked for didn't see it out cleanly: `Exit::died`) the Overwatch writes down
 //! everything it knows: the run's identity, its exit code and what it
 //! means, the facts the class was drawn from, the totals the run died with, the server's own
 //! crash id, and the run's last log lines. One folder per crash,
@@ -83,7 +83,7 @@ pub struct Inquiry<'a> {
     pub exit: &'a Exit,
     /// The run's log, if it was found.
     pub tail: Option<&'a Tail>,
-    /// Only for an exit the manager watched.
+    /// Only for an exit the Overwatch watched.
     pub last_seen: Option<LastSeen>,
     /// The operations on record when it died, `{stop, start, restart}`, as the snapshot shows
     /// them; each null when none was under way.

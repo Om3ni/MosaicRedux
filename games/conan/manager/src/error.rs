@@ -13,17 +13,17 @@ pub enum Code {
     InstallUnreadable,
     /// The folder exists but holds no Conan stub, so it isn't a Conan install.
     NotAConanInstall,
-    /// The install path is too long to name its manager mutex or pipe.
+    /// The install path is too long to name its Overwatch mutex or pipe.
     InstallPathTooLong,
-    /// Another manager already holds this install (`CLAUDE.md` §3: one manager per install).
-    ManagerAlreadyRunning,
-    /// The manager's pipe couldn't be created, e.g. because another process already owns
-    /// the name. The manager doesn't serve under a name it can't prove is its own.
+    /// Another Overwatch already holds this install (`CLAUDE.md` §3: one Overwatch per install).
+    OverwatchAlreadyRunning,
+    /// The Overwatch's pipe couldn't be created, e.g. because another process already owns
+    /// the name. The Overwatch doesn't serve under a name it can't prove is its own.
     PipeUnavailable,
-    /// The manager was started with administrator rights, which it refuses
+    /// The Overwatch was started with administrator rights, which it refuses
     /// (`conan-lifecycle.md`, amendment of 2026-10-25, elevation).
-    ManagerElevated,
-    /// The manager's data folder for this install (`quarters`) can't be found, created,
+    OverwatchElevated,
+    /// The Overwatch's data folder for this install (`quarters`) can't be found, created,
     /// read or written.
     DataFolder,
     /// The install's `settings.json` exists but can't be read, or isn't valid
@@ -34,10 +34,10 @@ pub enum Code {
     /// Windows refused to create the server's stub (`os::spawn`): the program is missing,
     /// blocked, or can't be run by this user.
     SpawnFailed,
-    /// The manager runs inside a Windows job that won't let its children leave, so a server
+    /// The Overwatch runs inside a Windows job that won't let its children leave, so a server
     /// it started would end with that job. A start is refused rather than spawned inside it
     /// (`conan-lifecycle.md`, amendment of 2026-11-08).
-    ManagerInJob,
+    OverwatchInJob,
     /// A Windows call failed for a reason the caller can't act on.
     OsCall,
 }
@@ -49,20 +49,20 @@ impl Code {
             Code::InstallUnreadable => "install_unreadable",
             Code::NotAConanInstall => "not_a_conan_install",
             Code::InstallPathTooLong => "install_path_too_long",
-            Code::ManagerAlreadyRunning => "manager_already_running",
+            Code::OverwatchAlreadyRunning => "overwatch_already_running",
             Code::PipeUnavailable => "pipe_unavailable",
-            Code::ManagerElevated => "manager_elevated",
+            Code::OverwatchElevated => "overwatch_elevated",
             Code::DataFolder => "data_folder",
             Code::SettingsUnreadable => "settings_unreadable",
             Code::ModlistUnreadable => "modlist_unreadable",
             Code::SpawnFailed => "spawn_failed",
-            Code::ManagerInJob => "manager_in_job",
+            Code::OverwatchInJob => "overwatch_in_job",
             Code::OsCall => "os_call",
         }
     }
 }
 
-/// A manager error: its `Code`, for matching in Rust, around the wire form that every
+/// An Overwatch error: its `Code`, for matching in Rust, around the wire form that every
 /// client receives (`mosaic_core::conduit::Error`), so code, params and message have one home.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error {

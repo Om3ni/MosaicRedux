@@ -1,4 +1,4 @@
-<!-- A button in the shared look. A window greys one only by the manager's `can` flag, and puts
+<!-- A button in the shared look. A window greys one only by the Overwatch's `can` flag, and puts
      the flag's reason in `title`; it never decides on its own (`CLAUDE.md` §6.4). -->
 <script lang="ts">
   import type { Snippet } from "svelte";
@@ -9,7 +9,7 @@
     variant?: ButtonVariant;
     size?: "md" | "sm";
     disabled?: boolean;
-    /** Shown on hover: for a denied control, why the manager denies it. */
+    /** Shown on hover: for a denied control, why the Overwatch denies it. */
     title?: string;
     onclick: () => void;
     children: Snippet;

@@ -2,7 +2,7 @@
 
 /**
  * A typed error on the wire (`CLAUDE.md` §6.6): a stable code, its parameters, and the
- * manager's wording for people. Clients branch on `code` only. TypeScript calls it
+ * Overwatch's wording for people. Clients branch on `code` only. TypeScript calls it
  * `ConduitError` so it never shadows the language's own `Error`.
  */
 export type ConduitError = { code: string, params: { [key in string]: string }, message: string, };

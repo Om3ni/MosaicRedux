@@ -1,4 +1,4 @@
-//! The ledger: the manager's one durable record for an install (`conan-recovery.md` §1).
+//! The ledger: the Overwatch's one durable record for an install (`conan-recovery.md` §1).
 //! What Mosaic set out to do and how far it had proven itself; never evidence of what
 //! happened, which only the world shows. One small `ledger.json`, rewritten whole and
 //! by whole-file replacement (`os::file::replace`). An unreadable ledger is never treated as an empty one
@@ -7,7 +7,7 @@
 //! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`;
 //! slice 4.2, `operation` for a Start, and the stop's `log_mark`; slice 4.3, `restart`. The
 //! other fields of §1.2 (`countdown`, …) arrive with the slices that write them; a field this
-//! manager doesn't know makes the ledger unreadable, never silently dropped.
+//! Overwatch doesn't know makes the ledger unreadable, never silently dropped.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -22,7 +22,7 @@ use crate::os::file;
 use crate::reckoning::ExitClass;
 use crate::standing_orders::Ports;
 
-/// The format this manager writes and the newest it reads. Format 2 added `last_exit`;
+/// The format this Overwatch writes and the newest it reads. Format 2 added `last_exit`;
 /// format 3 added `stop.reposted`, `stop.forced` and `last_exit.op_id` (`conan-recovery.md`,
 /// amendment of 2026-10-26, item 5). Format 4 records confirmed WM_CLOSE delivery.
 /// Format 5 separates force intent from confirmed termination. Format 6 adds `footprint`
@@ -30,7 +30,7 @@ use crate::standing_orders::Ports;
 /// (amendment of 2026-11-08). Format 8 adds `stop.log_mark` (amendment of 2026-11-08, later).
 /// Format 9 adds `restart` (amendment of 2026-11-08, slice 4.3 opening).
 pub const FORMAT: u32 = 9;
-/// Every format this manager reads: its own, and the eight before it.
+/// Every format this Overwatch reads: its own, and the eight before it.
 const READS: [u32; 9] = [1, 2, 3, 4, 5, 6, 7, 8, FORMAT];
 const FILE: &str = "ledger.json";
 
@@ -46,13 +46,13 @@ pub struct Ledger {
     /// failed read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<Box<StopRecord>>,
-    /// How the last run this install's manager knew of ended (`conan-lifecycle.md`,
+    /// How the last run this install's Overwatch knew of ended (`conan-lifecycle.md`,
     /// amendment of 2026-10-25: how a run ended is not a state). Written in the same write
-    /// that forgets the run, so it survives a manager restart or upgrade.
+    /// that forgets the run, so it survives an Overwatch restart or upgrade.
     /// Boxed so a fine ledger is no larger to pass around than a failed read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_exit: Option<Box<ExitRecord>>,
-    /// What the last run the manager watched to its exit needed of the machine, for the
+    /// What the last run the Overwatch watched to its exit needed of the machine, for the
     /// start preflight's memory check. An unwatched exit leaves it as it was. Boxed, as
     /// `last_exit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -181,7 +181,7 @@ pub struct Footprint {
     pub peak_working_set: u64,
     /// Its largest private commit, in bytes.
     pub peak_commit: u64,
-    /// When the manager read them, as FILETIME ticks.
+    /// When the Overwatch read them, as FILETIME ticks.
     pub observed: u64,
 }
 
@@ -195,11 +195,11 @@ pub struct ExitRecord {
     pub pid: u32,
     /// The run's creation time, as FILETIME ticks.
     pub created: u64,
-    /// Only for an exit the manager watched (it held the process handle).
+    /// Only for an exit the Overwatch watched (it held the process handle).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<u32>,
     pub recoverable: bool,
-    /// When the manager classified it, as FILETIME ticks.
+    /// When the Overwatch classified it, as FILETIME ticks.
     pub observed: u64,
     /// The stop the run ended under, when Mosaic had asked for one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -291,7 +291,7 @@ pub enum Read {
     Missing,
     /// It exists but can't be read or parsed, or names another install.
     Unreadable(String),
-    /// A newer manager wrote it, in a format this one doesn't know.
+    /// A newer Overwatch wrote it, in a format this one doesn't know.
     Newer(u32),
 }
 
@@ -314,7 +314,7 @@ pub fn read(dir: &Path, install: &str) -> Read {
     match value.get("format").and_then(Value::as_u64) {
         Some(format) if format > u64::from(FORMAT) => return Read::Newer(format as u32),
         Some(format) if READS.iter().any(|&known| u64::from(known) == format) => {}
-        Some(format) => return Read::Unreadable(format!("{FILE} is format {format}, which no manager writes")),
+        Some(format) => return Read::Unreadable(format!("{FILE} is format {format}, which no Overwatch writes")),
         None => return Read::Unreadable(format!("{FILE} has no format number")),
     }
     match serde_json::from_value::<Ledger>(value) {
@@ -339,7 +339,7 @@ pub fn write(dir: &Path, ledger: &Ledger) -> Result<()> {
     let bytes = serde_json::to_vec_pretty(ledger)
         .map_err(|error| Error::new(Code::DataFolder, format!("Can't encode the ledger: {error}")))?;
     file::replace(&dir.join(FILE), &bytes)
-        .map_err(|error| error.recode(Code::DataFolder, "Can't write the manager's ledger"))
+        .map_err(|error| error.recode(Code::DataFolder, "Can't write the Overwatch's ledger"))
 }
 
 /// Sets an unreadable ledger aside as `ledger.json.unreadable-<utc>`, never deleting it,

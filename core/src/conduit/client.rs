@@ -1,6 +1,6 @@
-//! The client side of the conduit: connect to a manager's pipe, say hello, then make calls
+//! The client side of the conduit: connect to an Overwatch's pipe, say hello, then make calls
 //! and receive events. Used by every game's GUI shell, its CLI and the Hub. It knows no game,
-//! so it reads payloads as JSON (`AnyManagerMessage`).
+//! so it reads payloads as JSON (`AnyOverwatchMessage`).
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -14,14 +14,14 @@ use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 use super::frame::{Frame, WriteError, read_frame, write_message};
 use super::{
-    AnyEvent, AnyManagerMessage, ClientMessage, Error, Hello, MAX_MESSAGE_BYTES, ManagerMessage, PROTOCOL_VERSION,
+    AnyEvent, AnyOverwatchMessage, ClientMessage, Error, Hello, MAX_MESSAGE_BYTES, OverwatchMessage, PROTOCOL_VERSION,
     Request, Role, code,
 };
 
-/// What the manager said in answer to `hello`.
+/// What the Overwatch said in answer to `hello`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Welcome {
-    pub manager_version: String,
+    pub overwatch_version: String,
     pub protocol_version: u32,
     pub snapshot: Value,
 }
@@ -34,13 +34,13 @@ pub const SNAPSHOT_EVENT: &str = "snapshot";
 /// bound or dropping events silently.
 pub const MAX_PENDING_EVENTS: usize = 256;
 /// How often `open_pipe` tries again while every instance of the pipe is taken, and how long
-/// it pauses between tries. A transport bound, like the manager's handshake deadline: it
+/// it pauses between tries. A transport bound, like the Overwatch's handshake deadline: it
 /// decides nothing about a server (`gui-plumbing.md`, amendment of 2026-10-25, typed payloads).
 pub const PIPE_BUSY_ATTEMPTS: u32 = 100;
 const PIPE_BUSY_PAUSE: Duration = Duration::from_millis(10);
 
-/// Opens a manager's pipe. "All pipe instances are busy" is transient: it happens while the
-/// manager hands an instance to a client that has just connected and creates the next
+/// Opens an Overwatch's pipe. "All pipe instances are busy" is transient: it happens while the
+/// Overwatch hands an instance to a client that has just connected and creates the next
 /// (`docs/evidence/manager-pipe-security.md` §7). So it's retried, as Tokio's named-pipe
 /// documentation prescribes, up to `PIPE_BUSY_ATTEMPTS` times before `pipe_busy` is returned.
 pub async fn open_pipe(pipe: &OsStr) -> Result<NamedPipeClient, Error> {
@@ -57,11 +57,11 @@ pub async fn open_pipe(pipe: &OsStr) -> Result<NamedPipeClient, Error> {
                 continue;
             }
             Some(os) if os == ERROR_PIPE_BUSY as i32 => {
-                Error::new(code::PIPE_BUSY, "Every instance of the manager's pipe stayed taken; try again")
+                Error::new(code::PIPE_BUSY, "Every instance of the Overwatch's pipe stayed taken; try again")
                     .with("attempts", attempts)
             }
             Some(os) if os == ERROR_FILE_NOT_FOUND as i32 => {
-                Error::new(code::MANAGER_NOT_RUNNING, "No manager is running for this install")
+                Error::new(code::OVERWATCH_NOT_RUNNING, "No Overwatch is running for this install")
             }
             _ => transport(&error),
         };
@@ -84,7 +84,7 @@ impl Client {
         Client::greet(open_pipe(pipe).await?, client, role).await
     }
 
-    /// Completes the handshake on a pipe `open_pipe` opened. A manager that refuses at once
+    /// Completes the handshake on a pipe `open_pipe` opened. An Overwatch that refuses at once
     /// (at its client limit, say) may close its end before the hello is written. The refusal
     /// it sent first is still read, so the caller learns why rather than seeing `transport`.
     pub async fn greet(pipe: NamedPipeClient, client: &str, role: Role) -> Result<(Client, Welcome), Error> {
@@ -98,10 +98,10 @@ impl Client {
             Err(error) => return Err(sent.err().unwrap_or(error)),
         };
         match reply {
-            ManagerMessage::Refused { error } => Err(error),
-            ManagerMessage::Welcome { manager_version, protocol_version, snapshot } => {
+            OverwatchMessage::Refused { error } => Err(error),
+            OverwatchMessage::Welcome { overwatch_version, protocol_version, snapshot } => {
                 sent?;
-                Ok((connection, Welcome { manager_version, protocol_version, snapshot }))
+                Ok((connection, Welcome { overwatch_version, protocol_version, snapshot }))
             }
             other => {
                 sent?;
@@ -112,16 +112,16 @@ impl Client {
 
     /// Sends one request and waits for its response. Events that arrive meanwhile are kept
     /// for `next_event`: only the latest snapshot, every other kind in order, at most
-    /// `MAX_PENDING_EVENTS`. The manager's own refusal comes back as its typed error.
+    /// `MAX_PENDING_EVENTS`. The Overwatch's own refusal comes back as its typed error.
     pub async fn call(&mut self, method: &str, params: Value) -> Result<Value, Error> {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&ClientMessage::Request(Request { id, method: method.into(), params })).await?;
         loop {
             match self.receive().await? {
-                ManagerMessage::Response { id: Some(answered), outcome } if answered == id => return outcome.into(),
-                ManagerMessage::Event(AnyEvent { event, data }) => admit(&mut self.events, event, data)?,
-                ManagerMessage::Refused { error } => return Err(error),
+                OverwatchMessage::Response { id: Some(answered), outcome } if answered == id => return outcome.into(),
+                OverwatchMessage::Event(AnyEvent { event, data }) => admit(&mut self.events, event, data)?,
+                OverwatchMessage::Refused { error } => return Err(error),
                 other => return Err(unexpected(&other)),
             }
         }
@@ -145,8 +145,8 @@ impl Client {
             return Ok(event);
         }
         match self.receive().await? {
-            ManagerMessage::Event(AnyEvent { event, data }) => Ok((event, data)),
-            ManagerMessage::Refused { error } => Err(error),
+            OverwatchMessage::Event(AnyEvent { event, data }) => Ok((event, data)),
+            OverwatchMessage::Refused { error } => Err(error),
             other => Err(unexpected(&other)),
         }
     }
@@ -165,15 +165,15 @@ impl Client {
         })
     }
 
-    async fn receive(&mut self) -> Result<AnyManagerMessage, Error> {
+    async fn receive(&mut self) -> Result<AnyOverwatchMessage, Error> {
         match read_frame(&mut self.reader, MAX_MESSAGE_BYTES).await.map_err(|error| transport(&error))? {
             Frame::Line(line) => serde_json::from_slice(&line).map_err(|error| {
-                Error::new(code::MALFORMED_MESSAGE, "The manager sent a message this client can't read")
+                Error::new(code::MALFORMED_MESSAGE, "The Overwatch sent a message this client can't read")
                     .with("detail", error)
             }),
-            Frame::TooLarge => Err(Error::new(code::MESSAGE_TOO_LARGE, "The manager sent an oversized message")
+            Frame::TooLarge => Err(Error::new(code::MESSAGE_TOO_LARGE, "The Overwatch sent an oversized message")
                 .with("limit", MAX_MESSAGE_BYTES)),
-            Frame::Closed => Err(Error::new(code::CONNECTION_CLOSED, "The manager closed the connection")),
+            Frame::Closed => Err(Error::new(code::CONNECTION_CLOSED, "The Overwatch closed the connection")),
         }
     }
 }
@@ -196,8 +196,8 @@ fn transport(error: &io::Error) -> Error {
     Error::new(code::TRANSPORT, format!("The pipe failed: {error}")).with_os_error(error)
 }
 
-fn unexpected(message: &AnyManagerMessage) -> Error {
-    Error::new(code::MALFORMED_MESSAGE, "The manager sent a message out of turn").with("message", format!("{message:?}"))
+fn unexpected(message: &AnyOverwatchMessage) -> Error {
+    Error::new(code::MALFORMED_MESSAGE, "The Overwatch sent a message out of turn").with("message", format!("{message:?}"))
 }
 
 #[cfg(test)]
@@ -211,7 +211,7 @@ mod tests {
         events.iter().map(|(kind, _)| kind.as_str()).collect()
     }
 
-    /// A pipe whose server has refused the client and closed its end, as a manager at its
+    /// A pipe whose server has refused the client and closed its end, as an Overwatch at its
     /// client limit does, returned once a write to it fails: the close has taken effect
     /// (`docs/evidence/manager-pipe-security.md` §9).
     async fn refused_and_closed(label: &str) -> NamedPipeClient {
@@ -219,7 +219,7 @@ mod tests {
         let mut server: NamedPipeServer = ServerOptions::new().create(&name).expect("server");
         let mut opened = open_pipe(OsStr::new(&name)).await.expect("open");
         server.connect().await.expect("accept");
-        let refusal: AnyManagerMessage = ManagerMessage::Refused { error: Error::new(code::MANAGER_BUSY, "busy") };
+        let refusal: AnyOverwatchMessage = OverwatchMessage::Refused { error: Error::new(code::OVERWATCH_BUSY, "busy") };
         write_message(&mut server, &refusal).await.expect("refuse");
         drop(server);
         for _ in 0..1_000 {
@@ -243,8 +243,8 @@ mod tests {
         let mut server: NamedPipeServer = ServerOptions::new().create(&name).expect("server");
         let opened = open_pipe(OsStr::new(&name)).await.expect("open");
         server.connect().await.expect("accept");
-        let welcome: AnyManagerMessage =
-            ManagerMessage::Welcome { manager_version: "2.0.0".into(), protocol_version: PROTOCOL_VERSION, snapshot: json!({"revision": 1}) };
+        let welcome: AnyOverwatchMessage =
+            OverwatchMessage::Welcome { overwatch_version: "2.0.0".into(), protocol_version: PROTOCOL_VERSION, snapshot: json!({"revision": 1}) };
         write_message(&mut server, &welcome).await.expect("welcome");
         let (mut client, _) = Client::greet(opened, "test", Role::Observer).await.expect("greet");
         for _ in 0..5 {
@@ -254,7 +254,7 @@ mod tests {
         // An event several times the reader's buffer, sent in pieces, with waits abandoned
         // between them: it must still come out whole.
         let note = "x".repeat(40_000);
-        let event: AnyManagerMessage = ManagerMessage::Event(AnyEvent { event: "op_progress".into(), data: json!({"note": note}) });
+        let event: AnyOverwatchMessage = OverwatchMessage::Event(AnyEvent { event: "op_progress".into(), data: json!({"note": note}) });
         let mut line = serde_json::to_vec(&event).expect("json");
         line.push(b'\n');
         for piece in line.chunks(9_000) {
@@ -269,7 +269,7 @@ mod tests {
     #[tokio::test]
     async fn a_refusal_sent_before_the_hello_arrives_is_reported_not_a_transport_error() {
         let refused = Client::greet(refused_and_closed("EarlyRefusal").await, "test", Role::Operator).await;
-        assert_eq!(refused.err().map(|error| error.code), Some(code::MANAGER_BUSY.to_string()));
+        assert_eq!(refused.err().map(|error| error.code), Some(code::OVERWATCH_BUSY.to_string()));
     }
 
     #[test]

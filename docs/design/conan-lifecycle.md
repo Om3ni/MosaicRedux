@@ -564,3 +564,32 @@ marked Decided. ❓ marks a point still open, with a recommendation.
 10. **Proof:** 🖐 an emergency kill of a Running server on the test install, ending unverified,
     then a restore, each approved at the time. `CLAUDE.md` §11 case 2 is unchanged: nothing is
     killed on a clock, and this kill is only ever the user's.
+
+## Amendment — user decisions, 2026-11-18, later: the manager is the Overwatch (step A1)
+
+Decision 29 of `conan-dev-workflow.md` (update of 2026-11-17), with the names the user chose when
+step A1 opened. The text above keeps the old names; it's history and isn't rewritten.
+
+1. **The role is the Overwatch.** What every doc above calls "the manager" is the Overwatch, for
+   Conan and for any later game. The window, `core/`, `ui/` and the wire say Overwatch.
+2. **The Conan Overwatch's program is `DLO.exe`,** for Dev Launch Overwatch (the user's name; it
+   was `mosaic-conan.exe`).
+   Its crate is `conan-dlo`. Its folder stays `games/conan/manager/`: the user chose not to move
+   it. Every `mosaic-conan <verb>` above reads `DLO <verb>`.
+3. **The module that owns the install's state is `watchkeeper.rs`** (it was `overwatch.rs`), tested
+   in `tests/watchkeeper.rs`. Its handle is `Watch`; `overwatch::TICK` above reads
+   `watchkeeper::TICK`.
+4. **The wire changed, so the protocol version is 2.** `manager_version` is `overwatch_version`,
+   the snapshot's `manager` is `overwatch`, the `manager_*` codes are `overwatch_*`
+   (`overwatch_elevated`, `overwatch_in_job`, `overwatch_not_running`, `overwatch_busy`, …), and
+   `overwatch_unavailable` is `watchkeeper_unavailable`. A build that speaks version 1 is refused
+   at the handshake with `unsupported_protocol_version`.
+5. **Two names are a contract and did not change:** the per-install mutex
+   `Global\Mosaic-Conan-Manager-<path>` and the pipe `\\.\pipe\Mosaic-Conan-Manager-<path>` (§6).
+   An older build left on the machine (`target\debug\mosaic-conan.exe` is one) names the same
+   mutex, so an old and a new Overwatch can never both claim an install (`CLAUDE.md` §3).
+   Changing either string needs the user's decision.
+6. **Nothing kept on disk changed:** the data folder `%LOCALAPPDATA%\Mosaic\conan\<id>\`, the
+   ledger, the journal, the memoir's file and `settings.json` keep their names and formats. New
+   memoir lines say "Overwatch:" and "watchkeeper:" where older lines say "manager:" and
+   "overwatch:".

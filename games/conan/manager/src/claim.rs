@@ -1,6 +1,6 @@
-//! The claim: this manager's hold on its install (`CLAUDE.md` §3, one manager per install).
+//! The claim: this Overwatch's hold on its install (`CLAUDE.md` §3, one Overwatch per install).
 //! It's the install's named mutex, held for the life of the process. Windows releases it
-//! when the process ends, a crash included, so a dead manager never blocks the next one.
+//! when the process ends, a crash included, so a dead Overwatch never blocks the next one.
 
 use std::ffi::{OsStr, OsString};
 use std::os::windows::io::OwnedHandle;
@@ -15,14 +15,14 @@ pub struct Claim {
 }
 
 impl Claim {
-    /// Claims the install, or refuses because another manager holds it.
+    /// Claims the install, or refuses because another Overwatch holds it.
     pub fn take(install: &Install) -> Result<Claim> {
-        let name = install.manager_mutex_name()?;
+        let name = install.overwatch_mutex_name()?;
         match mutex::hold(&name)? {
             Hold::Held(handle) => Ok(Claim { _mutex: handle, name }),
             Hold::Taken => Err(Error::new(
-                Code::ManagerAlreadyRunning,
-                format!("A Mosaic manager is already running for {}", install.root().display()),
+                Code::OverwatchAlreadyRunning,
+                format!("A Mosaic Overwatch is already running for {}", install.root().display()),
             )
             .with("install", install.root().display())
             .with("mutex", name.to_string_lossy())),

@@ -324,3 +324,11 @@ The user approved a **read-only SQLite save explorer and verification** (2026-10
 tables/schema, filtered rows, read-only queries and integrity checks on a working copy.
 The development draft separates structural database integrity from clean-save
 provenance. Save editing and repair are outside the approved scope.
+
+## The manager is the Overwatch — user decisions, 2026-11-18
+
+What this plan calls a game's "manager" is its Overwatch (decision 29 of
+`docs/design/conan-dev-workflow.md`). The Conan Overwatch's program is `DLO.exe`, for Dev Launch
+Overwatch. The sections
+above keep the old word as history. Details: `docs/design/conan-lifecycle.md`, amendment of
+2026-11-18, later.

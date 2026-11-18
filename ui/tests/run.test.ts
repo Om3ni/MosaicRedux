@@ -1,4 +1,4 @@
-// `run` and the toasts it speaks through: the manager's typed error in its own words, success
+// `run` and the toasts it speaks through: the Overwatch's typed error in its own words, success
 // only after the answer, a defect shown and rethrown; and only success and information fade.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -14,7 +14,7 @@ function held() {
   return { shown, pending };
 }
 
-test("success is said only once the manager has answered, with the result returned", async () => {
+test("success is said only once the Overwatch has answered, with the result returned", async () => {
   const { shown } = held();
   let answered = false;
   const result = await run(async () => {
@@ -27,7 +27,7 @@ test("success is said only once the manager has answered, with the result return
   assert.deepEqual(get(shown).map(({ tone, text }) => [tone, text]), [["ok", "Stop requested"]]);
 });
 
-test("a typed error is said in the manager's words and the result is undefined", async () => {
+test("a typed error is said in the Overwatch's words and the result is undefined", async () => {
   const { shown } = held();
   const failure = { code: "not_running", params: {}, message: "No server is running from this install" };
   const result = await run(() => Promise.reject(failure), { ok: "never said" }, shown);

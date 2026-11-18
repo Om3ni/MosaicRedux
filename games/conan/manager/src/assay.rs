@@ -169,7 +169,7 @@ fn state(path: &Path) -> Result<Option<(u64, SystemTime)>> {
     Ok(Some((meta.len(), modified)))
 }
 
-/// Opened read-write, as the saves design opens its copies: it's the manager's own copy, and
+/// Opened read-write, as the saves design opens its copies: it's the Overwatch's own copy, and
 /// SQLite may need to create its companions beside it to read a WAL-mode database.
 fn check(copy: &Path) -> Assay {
     let answers = Connection::open(copy).and_then(|connection| {

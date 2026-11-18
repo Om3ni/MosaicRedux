@@ -7,6 +7,6 @@ import type { Delivery } from "./Delivery";
  */
 export type Parcel = { 
 /**
- * The install's id, as its game's manager names it: which manager this came from.
+ * The install's id, as its game's Overwatch names it: which Overwatch this came from.
  */
 install: string, delivery: Delivery, };

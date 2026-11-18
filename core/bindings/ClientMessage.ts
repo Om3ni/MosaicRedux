@@ -3,6 +3,6 @@ import type { Hello } from "./Hello";
 import type { Request } from "./Request";
 
 /**
- * Client → manager.
+ * Client → Overwatch.
  */
 export type ClientMessage = { "type": "hello" } & Hello | { "type": "request" } & Request;

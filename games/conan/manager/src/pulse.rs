@@ -5,7 +5,7 @@
 //! (`CLAUDE.md` §2). CPU is counted as well as I/O because a healthy shutdown spends minutes
 //! at one busy core with zero disk I/O (`docs/evidence/conan-official-launcher-shutdown.md`).
 //!
-//! Pure: the overwatch feeds it one reading per tick look. A look made at once after a
+//! Pure: the watchkeeper feeds it one reading per tick look. A look made at once after a
 //! command isn't fed, so readings are at least a tick apart and a burst of commands can't
 //! make a busy run look still.
 

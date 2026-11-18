@@ -1,4 +1,4 @@
-//! The quarters: an install's own folder in the manager's data directory,
+//! The quarters: an install's own folder in the Overwatch's data directory,
 //! `%LOCALAPPDATA%\Mosaic\conan\<install id>\` (`conan-recovery.md` §1.1, D1). It holds the
 //! ledger, the journal and the memoir, with `install.json` naming the install for humans.
 //! Nothing of Mosaic's is ever written in the game's folders (`CLAUDE.md` §12).
@@ -27,12 +27,12 @@ struct InstallRecord {
 #[derive(Debug, Clone)]
 pub struct Quarters {
     dir: PathBuf,
-    /// The folder didn't exist before this manager opened it.
+    /// The folder didn't exist before this Overwatch opened it.
     fresh: bool,
 }
 
-/// An install a manager has kept records for: its quarters folder's id, and the install it
-/// names. Its manager may or may not be running.
+/// An install an Overwatch has kept records for: its quarters folder's id, and the install it
+/// names. Its Overwatch may or may not be running.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Kept {
     pub id: String,
@@ -44,7 +44,7 @@ pub struct Kept {
 /// Where every install's quarters live: `%LOCALAPPDATA%\Mosaic\conan\`.
 pub fn root() -> Result<PathBuf> {
     let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-        Error::new(Code::DataFolder, "LOCALAPPDATA isn't set, so the manager has nowhere to keep its records")
+        Error::new(Code::DataFolder, "LOCALAPPDATA isn't set, so the Overwatch has nowhere to keep its records")
     })?;
     Ok(Path::new(&local).join("Mosaic").join("conan"))
 }
@@ -52,7 +52,7 @@ pub fn root() -> Result<PathBuf> {
 /// Every install whose quarters are under `root`, retired folders aside, sorted by id: the
 /// installs a GUI knows (`gui-plumbing.md`, amendment of 2026-11-17, item 1). A folder or an
 /// entry that can't be read is named in the problems, never guessed at, never dropped unsaid.
-/// No `root` yet means no manager has ever run: none, and no problem.
+/// No `root` yet means no Overwatch has ever run: none, and no problem.
 pub fn kept(root: &Path) -> (Vec<Kept>, Vec<String>) {
     let (mut kept, mut problems) = (Vec::new(), Vec::new());
     let entries = match fs::read_dir(root) {
@@ -210,7 +210,7 @@ fn read_install_record(path: &Path) -> Result<Option<InstallRecord>> {
     }
 }
 
-/// A data-folder record, encoded for humans as well as the manager.
+/// A data-folder record, encoded for humans as well as the Overwatch.
 pub(crate) fn to_json<T: Serialize>(value: &T) -> Result<Vec<u8>> {
     serde_json::to_vec_pretty(value)
         .map_err(|error| Error::new(Code::DataFolder, format!("Can't encode a record: {error}")))
@@ -290,7 +290,7 @@ mod tests {
     #[test]
     fn every_install_with_quarters_is_kept_and_a_retired_folder_is_not() {
         let root = scratch("kept");
-        assert_eq!(kept(&root.join("no-manager-yet")), (Vec::new(), Vec::new()), "no root: none, and no problem");
+        assert_eq!(kept(&root.join("no-Overwatch-yet")), (Vec::new(), Vec::new()), "no root: none, and no problem");
         let first = Install::at_final_path(std::env::temp_dir());
         let gone = Install::at_final_path(PathBuf::from(r"C:\definitely\not\here\mosaic-install"));
         let here = Quarters::at(&root, &first).expect("first");

@@ -1,12 +1,12 @@
-//! Starting a program the way the manager starts a server's stub (`conan-lifecycle.md` §3 and
+//! Starting a program the way the Overwatch starts a server's stub (`conan-lifecycle.md` §3 and
 //! its amendment of 2026-11-08):
 //! - **created suspended,** so its identity is on record before it runs a single instruction
 //!   of its own (`conan-recovery.md` §4.1);
-//! - **outside any job,** so nothing that ends the manager, or whatever started the manager,
+//! - **outside any job,** so nothing that ends the Overwatch, or whatever started the Overwatch,
 //!   ends it. A job that won't let it leave refuses the start; it's never spawned inside it;
-//! - **inheriting none of the manager's handles,** so it never holds the manager's claim,
-//!   pipe or files open after the manager has gone;
-//! - **with no console of the manager's,** so a Ctrl+C or a closed console window never
+//! - **inheriting none of the Overwatch's handles,** so it never holds the Overwatch's claim,
+//!   pipe or files open after the Overwatch has gone;
+//! - **with no console of the Overwatch's,** so a Ctrl+C or a closed console window never
 //!   reaches it.
 //!
 //! Then it's resumed, or, when it must not run after all, ended before it ever has.
@@ -63,7 +63,7 @@ pub fn suspended(program: &Path, arguments: &[String], folder: &Path) -> Result<
     let flags = CREATE_SUSPENDED | CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
     // SAFETY: every string is null-terminated and outlives the call; `line` is writable, as
     // CreateProcessW requires; `startup` and `created` are valid for the sizes they declare.
-    // No handle is inherited (bInheritHandles = 0) and the environment is the manager's own.
+    // No handle is inherited (bInheritHandles = 0) and the environment is the Overwatch's own.
     let ok = unsafe {
         CreateProcessW(
             application.as_ptr(),
@@ -81,7 +81,7 @@ pub fn suspended(program: &Path, arguments: &[String], folder: &Path) -> Result<
     if ok == 0 {
         let error = last_error();
         // A job that doesn't allow breakaway refuses the whole call.
-        if error == ERROR_ACCESS_DENIED && manager_in_job()? {
+        if error == ERROR_ACCESS_DENIED && overwatch_in_job()? {
             return Err(job_holds_children());
         }
         let reason = std::io::Error::from_raw_os_error(error as i32);
@@ -145,7 +145,7 @@ impl Suspended {
 }
 
 /// Resumes the first thread of the recorded program `pid`, if it's still suspended: what a
-/// manager does for a start it recorded but may not have resumed before it stopped
+/// Overwatch does for a start it recorded but may not have resumed before it stopped
 /// (`conan-recovery.md` §4.1, `spawned`, and its amendment of 2026-11-08). Resuming a thread
 /// that runs changes nothing, so this is safe to repeat. The caller has proven `pid` is the
 /// recorded program (its creation time and path); the thread is proven to be its.
@@ -193,8 +193,8 @@ fn command_line(program: &Path, arguments: &[String]) -> Result<OsString> {
     Ok(line)
 }
 
-/// Whether the manager itself runs in a job.
-fn manager_in_job() -> Result<bool> {
+/// Whether the Overwatch itself runs in a job.
+fn overwatch_in_job() -> Result<bool> {
     // SAFETY: a pseudo-handle for this process, always valid.
     in_job(unsafe { GetCurrentProcess() })
 }
@@ -212,8 +212,8 @@ fn in_job(process: HANDLE) -> Result<bool> {
 /// The refusal when a job would keep the server: it would end whenever that job does.
 pub fn job_holds_children() -> Error {
     Error::new(
-        Code::ManagerInJob,
-        "The manager runs inside a Windows job that keeps the programs it starts, so a server it started could be ended with that job. Start the manager outside it",
+        Code::OverwatchInJob,
+        "The Overwatch runs inside a Windows job that keeps the programs it starts, so a server it started could be ended with that job. Start the Overwatch outside it",
     )
 }
 

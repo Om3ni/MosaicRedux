@@ -1,4 +1,4 @@
-//! Security descriptors: one that grants only the current user, for the manager's pipe, and
+//! Security descriptors: one that grants only the current user, for the Overwatch's pipe, and
 //! an object's access list read back as SDDL, so what Windows enforces can be checked. Also
 //! this process's own token: its user and whether it's elevated.
 

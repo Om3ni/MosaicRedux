@@ -42,7 +42,7 @@ pub struct World {
     pub wal: Option<bool>,
     /// The recorded run's counters have stood still for `pulse::FLAT_LOOKS` looks.
     pub stalled: bool,
-    /// This manager process posted the recorded stop, even if its confirmation couldn't
+    /// This Overwatch process posted the recorded stop, even if its confirmation couldn't
     /// yet be written to the ledger.
     pub stop_posted_here: bool,
 }
@@ -51,7 +51,7 @@ pub struct World {
 pub enum Verdict {
     Unknown(Unknown),
     Stopped,
-    /// A server (or a lone stub) runs from the install that the manager didn't start or
+    /// A server (or a lone stub) runs from the install that the Overwatch didn't start or
     /// can't verify. Reported, never touched without a decision (lifecycle §7).
     Foreign(Sighting),
     Starting,
@@ -95,7 +95,7 @@ impl Verdict {
 /// Why the state can't be said. Each is a reason code the snapshot carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unknown {
-    /// The manager hasn't observed yet, or is still reading the run's log back.
+    /// The Overwatch hasn't observed yet, or is still reading the run's log back.
     Reconciling,
     LedgerMissing,
     LedgerUnreadable,
@@ -114,11 +114,11 @@ pub enum Unknown {
     /// couldn't be read.
     FactsUnreadable,
     /// The world changed what the ledger must say, and the ledger can't be written. The
-    /// manager doesn't claim a state its own record doesn't hold (§1.3, record after proof).
+    /// Overwatch doesn't claim a state its own record doesn't hold (§1.3, record after proof).
     LedgerUnwritable,
-    /// A stop intent remains, but this manager cannot prove `WM_CLOSE` was posted.
+    /// A stop intent remains, but this Overwatch cannot prove `WM_CLOSE` was posted.
     StopDeliveryUnconfirmed,
-    /// A force intent remains, but this manager cannot prove Windows accepted it.
+    /// A force intent remains, but this Overwatch cannot prove Windows accepted it.
     ForceOutcomeUnconfirmed,
 }
 
@@ -178,7 +178,7 @@ impl ExitClass {
 pub struct Exit {
     pub class: ExitClass,
     pub reason: Option<&'static str>,
-    /// Watched exits only (§2.6): after a manager restart the code is gone.
+    /// Watched exits only (§2.6): after an Overwatch restart the code is gone.
     pub exit_code: Option<u32>,
     /// Crash recovery may apply: only to a Crashed run Mosaic spawned (table 3; lifecycle
     /// amendment of 2026-10-26, item 2).
@@ -231,7 +231,7 @@ pub enum Change {
     StubGone,
     /// The start's server is ready: the start is done.
     CompleteStart,
-    /// A start recorded as `spawning`, with no stub on record: the manager stopped between that
+    /// A start recorded as `spawning`, with no stub on record: the Overwatch stopped between that
     /// record and `CreateProcess`'s answer. Abandoned, never retried (§4.1).
     AbandonStart,
 }
@@ -364,10 +364,10 @@ fn awaiting_server(start: &Operation, world: &World) -> Reckoning {
 /// is still under way (§4.1, `starting`).
 fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &Sighting, world: &World) -> Reckoning {
     match (stop, seen.control_window) {
-        // An unconfirmed force may have been refused or accepted before the manager died.
+        // An unconfirmed force may have been refused or accepted before the Overwatch died.
         // Do not withdraw its evidence, repeat the call, or claim the run is stopping.
         (Some(stop), _) if stop.force_pending => Reckoning::just(Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed)),
-        // A confirmed post remains under way across manager restarts. A prepared request
+        // A confirmed post remains under way across Overwatch restarts. A prepared request
         // without confirmation is never posted by recovery. The run's log showing its exit
         // requested after the stop's mark proves it delivered, window or none; otherwise, if
         // the window still stands it is withdrawn, and if the window went away its delivery
@@ -714,10 +714,10 @@ mod tests {
         let still = World { stalled: true, ..present.clone() };
         let hung = reckon(&ledger(run.clone(), Some(prepared.clone())), &still);
         assert_eq!((hung.verdict, hung.change), (Verdict::Stalled(Box::new(Verdict::Running)), Change::WithdrawStop));
-        // A successful post is durable, so another manager still watches it.
+        // A successful post is durable, so another Overwatch still watches it.
         let under_way = reckon(&ledger(run.clone(), Some(stop(false))), &present);
         assert_eq!((under_way.verdict, under_way.change), (Verdict::Stopping, Change::None));
-        // This manager also knows a post succeeded while its confirmation write is retried.
+        // This Overwatch also knows a post succeeded while its confirmation write is retried.
         let ours = World { stop_posted_here: true, ..present };
         let posted = reckon(&ledger(run.clone(), Some(prepared.clone())), &ours);
         assert_eq!((posted.verdict, posted.change), (Verdict::Stopping, Change::None));
@@ -782,7 +782,7 @@ mod tests {
         let pending = StopRecord { force_pending: true, ..prepared.clone() };
         assert_eq!(reckon(&ledger(run.clone(), Some(pending)), &asked(Some(900), true)).verdict, Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed));
 
-        // Exited while no manager ran: classed as a posted stop is, from its log and files.
+        // Exited while no Overwatch ran: classed as a posted stop is, from its log and files.
         let ended = |said| {
             let exit = classify_exit(&spawned, Some(&prepared), Some(said), Some(false), None);
             (exit.class, exit.reason)

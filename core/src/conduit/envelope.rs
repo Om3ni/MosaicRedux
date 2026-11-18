@@ -1,5 +1,5 @@
 //! The envelope every message travels in, one JSON object per line. It's game-neutral: a
-//! game's manager supplies its snapshot and event types as `S` and `E`, and declares its
+//! game's Overwatch supplies its snapshot and event types as `S` and `E`, and declares its
 //! methods with `conduit::method` (`docs/design/gui-plumbing.md`, amendment of 2026-10-25,
 //! typed payloads). A payload the envelope can't know is `unknown` in TypeScript, so a
 //! client must take its type from the game's generated bindings.
@@ -10,9 +10,11 @@ use std::{fmt, io};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// The protocol version this build speaks. A client and a manager that disagree stop at the
-/// handshake with `unsupported_protocol_version`.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// The protocol version this build speaks. A client and an Overwatch that disagree stop at the
+/// handshake with `unsupported_protocol_version`. Version 2 (2026-11-18) renamed the
+/// role on the wire: `overwatch_version`, the snapshot's `overwatch`, and the `overwatch_*` and
+/// `watchkeeper_unavailable` codes.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// The largest message either side accepts, not counting its newline.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -21,7 +23,7 @@ pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 /// Windows user: the pipe admits only the current user's processes
 /// (`docs/evidence/manager-pipe-security.md` §4), and any of them could already close the
 /// server or edit its world directly, so a credential would add a step and no boundary.
-/// `Observer` is a restraint the manager enforces so a Hub defect can never command
+/// `Observer` is a restraint the Overwatch enforces so a Hub defect can never command
 /// (`gui-plumbing.md`, amendment of 2026-10-25). Remote access adds authentication at its
 /// own adapter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -30,11 +32,11 @@ pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
 pub enum Role {
     /// May send commands: a game's GUI, the CLI.
     Operator,
-    /// Status only: the Hub. The manager refuses its commands.
+    /// Status only: the Hub. The Overwatch refuses its commands.
     Observer,
 }
 
-/// Client → manager.
+/// Client → Overwatch.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export, export_to = "core/bindings/")]
@@ -65,15 +67,15 @@ pub struct Request {
     pub params: Value,
 }
 
-/// Manager → client. `S` is the manager's snapshot and `E` its events, which serialize as
+/// Overwatch → client. `S` is the Overwatch's snapshot and `E` its events, which serialize as
 /// `{"event": …, "data": …}`. A client that doesn't know the game reads both as plain JSON
-/// (`AnyManagerMessage` in Rust).
+/// (`AnyOverwatchMessage` in Rust).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export, export_to = "core/bindings/")]
-pub enum ManagerMessage<S, E> {
+pub enum OverwatchMessage<S, E> {
     /// The answer to `hello`, with the full current snapshot.
-    Welcome { manager_version: String, protocol_version: u32, snapshot: S },
+    Welcome { overwatch_version: String, protocol_version: u32, snapshot: S },
     /// The answer to one request. `id` is null only when the request was too malformed to
     /// carry one.
     Response {
@@ -83,12 +85,12 @@ pub enum ManagerMessage<S, E> {
     },
     /// Something the client didn't ask for, such as a new snapshot.
     Event(E),
-    /// The manager is ending this connection, and why.
+    /// The Overwatch is ending this connection, and why.
     Refused { error: Error },
 }
 
-/// A manager message read without knowing the game.
-pub type AnyManagerMessage = ManagerMessage<Value, AnyEvent>;
+/// An Overwatch message read without knowing the game.
+pub type AnyOverwatchMessage = OverwatchMessage<Value, AnyEvent>;
 
 /// An event read without knowing the game: its kind and its data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -125,7 +127,7 @@ impl From<Outcome> for Result<Value, Error> {
 }
 
 /// A typed error on the wire (`CLAUDE.md` §6.6): a stable code, its parameters, and the
-/// manager's wording for people. Clients branch on `code` only. TypeScript calls it
+/// Overwatch's wording for people. Clients branch on `code` only. TypeScript calls it
 /// `ConduitError` so it never shadows the language's own `Error`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[ts(export, export_to = "core/bindings/", rename = "ConduitError")]
@@ -163,7 +165,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// The codes the conduit itself produces. Each game's manager adds its own.
+/// The codes the conduit itself produces. Each game's Overwatch adds its own.
 pub mod code {
     /// A line that isn't a valid message.
     pub const MALFORMED_MESSAGE: &str = "malformed_message";
@@ -171,18 +173,18 @@ pub mod code {
     pub const MESSAGE_TOO_LARGE: &str = "message_too_large";
     /// Anything other than `hello` as a connection's first message.
     pub const HANDSHAKE_REQUIRED: &str = "handshake_required";
-    /// A connection that held a client slot without completing `hello` within the manager's
+    /// A connection that held a client slot without completing `hello` within the Overwatch's
     /// handshake deadline. The connection is closed so the slot goes back to clients that do.
     pub const HANDSHAKE_TIMED_OUT: &str = "handshake_timed_out";
     pub const UNSUPPORTED_PROTOCOL_VERSION: &str = "unsupported_protocol_version";
-    /// An observer sent a request that isn't on the manager's list of queries.
+    /// An observer sent a request that isn't on the Overwatch's list of queries.
     pub const OBSERVER_CANNOT_COMMAND: &str = "observer_cannot_command";
     pub const UNKNOWN_METHOD: &str = "unknown_method";
     pub const INVALID_PARAMS: &str = "invalid_params";
-    /// No manager's pipe exists under that name.
-    pub const MANAGER_NOT_RUNNING: &str = "manager_not_running";
-    /// The manager is at its connection limit, and said so.
-    pub const MANAGER_BUSY: &str = "manager_busy";
+    /// No Overwatch's pipe exists under that name.
+    pub const OVERWATCH_NOT_RUNNING: &str = "overwatch_not_running";
+    /// The Overwatch is at its connection limit, and said so.
+    pub const OVERWATCH_BUSY: &str = "overwatch_busy";
     /// Every instance of the pipe stayed taken through the client's bounded retry
     /// (`client::open_pipe`). Transient: try again.
     pub const PIPE_BUSY: &str = "pipe_busy";
@@ -194,7 +196,7 @@ pub mod code {
     /// filled. Events are missing, so the connection is no longer a true picture; drop it and
     /// reconnect for a fresh snapshot.
     pub const EVENT_BACKLOG: &str = "event_backlog";
-    /// The manager failed to produce its own reply, such as one over the size limit: a
+    /// The Overwatch failed to produce its own reply, such as one over the size limit: a
     /// defect, reported rather than hidden.
     pub const INTERNAL: &str = "internal";
 }
@@ -211,9 +213,9 @@ mod tests {
             serde_json::to_value(&hello).expect("hello"),
             json!({"type": "hello", "client": "cli", "role": "observer", "protocol_version": 1})
         );
-        let ok: AnyManagerMessage = ManagerMessage::Response { id: Some(7), outcome: Outcome::Ok(json!({"x": 1})) };
+        let ok: AnyOverwatchMessage = OverwatchMessage::Response { id: Some(7), outcome: Outcome::Ok(json!({"x": 1})) };
         assert_eq!(serde_json::to_value(&ok).expect("ok"), json!({"type": "response", "id": 7, "ok": {"x": 1}}));
-        let err: AnyManagerMessage = ManagerMessage::Response {
+        let err: AnyOverwatchMessage = OverwatchMessage::Response {
             id: None,
             outcome: Outcome::Err(Error::new(code::MALFORMED_MESSAGE, "bad").with("line", 1)),
         };
@@ -221,22 +223,22 @@ mod tests {
             serde_json::to_value(&err).expect("err"),
             json!({"type": "response", "id": null, "err": {"code": "malformed_message", "params": {"line": "1"}, "message": "bad"}})
         );
-        let event: AnyManagerMessage = ManagerMessage::Event(AnyEvent { event: "snapshot".into(), data: json!({"r": 1}) });
+        let event: AnyOverwatchMessage = OverwatchMessage::Event(AnyEvent { event: "snapshot".into(), data: json!({"r": 1}) });
         assert_eq!(serde_json::to_value(&event).expect("event"), json!({"type": "event", "event": "snapshot", "data": {"r": 1}}));
     }
 
     #[test]
-    fn manager_messages_round_trip() {
-        let messages: [AnyManagerMessage; 5] = [
-            ManagerMessage::Welcome { manager_version: "2.0.0".into(), protocol_version: 1, snapshot: json!({"r": 1}) },
-            ManagerMessage::Response { id: Some(1), outcome: Outcome::Ok(json!(null)) },
-            ManagerMessage::Response { id: Some(2), outcome: Outcome::Err(Error::new(code::UNKNOWN_METHOD, "no")) },
-            ManagerMessage::Event(AnyEvent { event: "notice".into(), data: json!("x") }),
-            ManagerMessage::Refused { error: Error::new(code::HANDSHAKE_REQUIRED, "hello first") },
+    fn overwatch_messages_round_trip() {
+        let messages: [AnyOverwatchMessage; 5] = [
+            OverwatchMessage::Welcome { overwatch_version: "2.0.0".into(), protocol_version: 1, snapshot: json!({"r": 1}) },
+            OverwatchMessage::Response { id: Some(1), outcome: Outcome::Ok(json!(null)) },
+            OverwatchMessage::Response { id: Some(2), outcome: Outcome::Err(Error::new(code::UNKNOWN_METHOD, "no")) },
+            OverwatchMessage::Event(AnyEvent { event: "notice".into(), data: json!("x") }),
+            OverwatchMessage::Refused { error: Error::new(code::HANDSHAKE_REQUIRED, "hello first") },
         ];
         for message in messages {
             let text = serde_json::to_string(&message).expect("serialize");
-            assert_eq!(serde_json::from_str::<AnyManagerMessage>(&text).expect("parse"), message);
+            assert_eq!(serde_json::from_str::<AnyOverwatchMessage>(&text).expect("parse"), message);
         }
     }
 

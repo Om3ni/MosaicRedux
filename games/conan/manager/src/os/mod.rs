@@ -1,9 +1,9 @@
 //! Windows mechanisms with no Conan knowledge. Each file wraps one family of calls. All of
-//! them read, except two the manager needs in order to exist (holding its mutex,
+//! them read, except two the Overwatch needs in order to exist (holding its mutex,
 //! `mutex::hold`, and securing its pipe, `security`), the start's spawn (`spawn`, which
 //! creates a program suspended and resumes it, or ends it before it has ever run), the
 //! stop's one message (`window::close`, which posts `WM_CLOSE`), the force (`terminate`), and
-//! a GUI shell's start of a manager unelevated (`unelevated`). Only this game uses them today,
+//! a GUI shell's start of an Overwatch unelevated (`unelevated`). Only this game uses them today,
 //! so they live here, written to move to `core/` as a file move when a second game needs them
 //! (`CLAUDE.md` §5).
 

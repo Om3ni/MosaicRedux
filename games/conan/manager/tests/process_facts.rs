@@ -10,11 +10,11 @@ use std::fs;
 use std::net::{IpAddr, Ipv4Addr};
 use std::process::{Command, Stdio};
 
-use mosaic_conan::census::{self, Role};
-use mosaic_conan::identity::{self, Recheck};
-use mosaic_conan::install::{CONTROL_WINDOW_CLASS, Install};
-use mosaic_conan::os::endpoint::{Endpoint, Protocol};
-use mosaic_conan::{survey, vitals};
+use conan_dlo::census::{self, Role};
+use conan_dlo::identity::{self, Recheck};
+use conan_dlo::install::{CONTROL_WINDOW_CLASS, Install};
+use conan_dlo::os::endpoint::{Endpoint, Protocol};
+use conan_dlo::{survey, vitals};
 use stage::Stage;
 
 #[test]
@@ -36,7 +36,7 @@ fn the_census_finds_the_stub_and_the_server_by_path() {
 fn the_survey_reports_the_control_window_and_the_ports() {
     let stage = Stage::start();
     let survey = survey::take(&stage.install()).expect("survey");
-    assert!(!survey.manager_present);
+    assert!(!survey.overwatch_present);
     let server = survey.residents.iter().find(|r| r.role == Role::Server).expect("the server is surveyed");
     let windows = server.windows.as_ref().expect("windows");
     let control = windows.iter().find(|w| w.class == CONTROL_WINDOW_CLASS).expect("the control window");

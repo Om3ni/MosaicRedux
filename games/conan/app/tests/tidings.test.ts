@@ -14,7 +14,7 @@ test("a stop's end says how the run ended, in that class's tone", () => {
 });
 
 test("a stop whose end can't be read is never said as success", () => {
-  for (const ok of [exit("a_class_from_a_newer_manager"), {}, null, "stopped"]) {
+  for (const ok of [exit("a_class_from_a_newer_overwatch"), {}, null, "stopped"]) {
     const told = tidings(done("stop", { ok }));
     assert.equal(told?.tone, "warn", JSON.stringify(ok));
     assert.equal(told?.text, "The stop finished, but how the run ended can't be read here");
@@ -30,7 +30,7 @@ test("a start and a restart say the server is ready", () => {
   });
 });
 
-test("a failure is said in the manager's own words", () => {
+test("a failure is said in the Overwatch's own words", () => {
   const err = { code: "restart_halted", message: "The stop wasn't verified, so the server wasn't started again", params: {} };
   for (const kind of ["start", "stop", "restart"]) {
     assert.deepEqual(tidings(done(kind, { err })), { opId: "op-1", tone: "danger", text: err.message });

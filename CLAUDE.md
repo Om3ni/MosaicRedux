@@ -1,8 +1,9 @@
 # Mosaic — engineering rules
 
 Mosaic is a personal, multi-game dedicated-server manager that can also launch game clients.
-It is not a Steam replacement. Each game ships a headless **manager** and its own **GUI**; the
-**Hub** launches GUIs and shows live status (`MOSAIC-PLAN.md` §1).
+It is not a Steam replacement. Each game ships a headless **Overwatch** (its manager process;
+Conan's is `DLO.exe`, Dev Launch Overwatch) and its own **GUI**; the **Hub** launches GUIs and
+shows live status (`MOSAIC-PLAN.md` §1).
 
 **Who owns what:**
 - **This file:** the non-negotiable invariants and the lessons that are expensive to learn
@@ -45,7 +46,7 @@ closed, operated by you at 2 am.** A server that only behaves while someone watc
 is not managed. Three questions catch most of it:
 
 - **What happens with every window closed?** If the answer needs a GUI, it's in the wrong
-  process. Managers own every behaviour; GUIs only show it.
+  process. Overwatches own every behaviour; GUIs only show it.
 - **What does 2 am-you do with this control?** Guard the state, not the widget: a greyed
   button is not a guarantee. Destructive actions take a snapshot first.
 - **Is the status true?** Unknown is not Stopped. Disconnected is not Stopped. A stale
@@ -100,13 +101,13 @@ progress.
 
 ## 3. Three lifecycles
 
-- **GUIs and the Hub, managers, and servers live independently.** Closing or crashing a GUI
-  or the Hub never stops a manager or a server. A manager's exit or crash never stops a
+- **GUIs and the Hub, Overwatches, and servers live independently.** Closing or crashing a GUI
+  or the Hub never stops an Overwatch or a server. An Overwatch's exit or crash never stops a
   server: servers are spawned detached, with no kill-on-close job.
-- **A manager restart or upgrade reattaches** by identity (§2). A server it can't verify is
+- **An Overwatch restart or upgrade reattaches** by identity (§2). A server it can't verify is
   **Foreign**: reported, never touched without a decision. **Never launch a second server
   because adoption was uncertain.**
-- **One manager per install,** enforced by a named mutex keyed on the install path.
+- **One Overwatch per install,** enforced by a named mutex keyed on the install path.
 - **Instances never share** process identity, folders, locks, ports, logs, SteamCMD or
   schedules. Restarting, updating or failing one never alters another.
 
@@ -145,7 +146,7 @@ progress.
 
 ## 6. Discipline
 
-1. **Dependency direction.** Within a game: app → manager API. Inside a manager:
+1. **Dependency direction.** Within a game: app → Overwatch API. Inside an Overwatch:
    CLI/API → service → domain → core. Nothing points upward.
 2. **One owner per concern.** A second copy of a behaviour is a bug. "Is it safe to touch the
    world?" has one answer (`lifecycle::require_stopped`); so does "where is RCON?"
@@ -153,7 +154,7 @@ progress.
 3. **Thin edges.** CLI and API handlers validate, delegate and return. Rules live in the
    domain; state and guards in the service.
 4. **The GUI computes nothing about the server.** State, countdowns, guards and validation
-   come from the manager. A GUI greys a control only by reading the manager's `can` flag, and
+   come from the Overwatch. A GUI greys a control only by reading the Overwatch's `can` flag, and
    never re-derives the rule.
 5. **Domain logic is pure where possible.** File and process work happen at the edges, so the
    rules are testable without a server.
@@ -179,7 +180,7 @@ progress.
   invariant that makes it impossible (`// invariant: …`). Clippy's `unwrap_used` and
   `expect_used` are denied to enforce it.
 - **TypeScript:** no `try/catch` outside `ui/run.ts` and the client transport. No `any`, no
-  unsafe casts, no disabled checks. Types are not runtime validation: the manager validates
+  unsafe casts, no disabled checks. Types are not runtime validation: the Overwatch validates
   every request.
 - **Every decision is observable.** Automation decisions go in the journal with their reason;
   long operations have an `op_id` and a result. Logs answer *whether it ran, what it decided
@@ -191,8 +192,8 @@ progress.
 - **Secrets are masked by default:** `ServerPassword`, `AdminPassword`, `RconPassword`, webhook
   URLs, tokens. Never printed, logged or committed. They're scrubbed from everything sent to
   Discord.
-- **The manager's pipe is local and current-user only.** The Hub connects as an observer and
-  can't send commands. Every request is validated at the manager. Remote access, when it
+- **The Overwatch's pipe is local and current-user only.** The Hub connects as an observer and
+  can't send commands. Every request is validated at the Overwatch. Remote access, when it
   comes, adds authentication.
 - **The webview gets no shell and no filesystem.** The Tauri shell is a relay. External tools
   (Deploy(t)) run with validated arguments, never an arbitrary command line. Every GUI sets a
@@ -231,10 +232,10 @@ Windows, Tauri, tooling:
 - **"os error 4551" on a fresh build is Smart App Control** blocking an unsigned exe, not a
   bug in the code. SAC is off on this machine.
 - **Rebuilding or restarting a process that owns a SteamCMD child kills the download.**
-  Don't rebuild the manager mid-download.
-- **Cargo runs everything in a kill-on-close job that forbids breakaway.** A manager started
-  by `cargo run` or `cargo test` refuses to start a server (`manager_in_job`); the old app's
-  fallback to a plain spawn would have tied the server to that job. Tests in which a manager
+  Don't rebuild the Overwatch mid-download.
+- **Cargo runs everything in a kill-on-close job that forbids breakaway.** An Overwatch started
+  by `cargo run` or `cargo test` refuses to start a server (`overwatch_in_job`); the old app's
+  fallback to a plain spawn would have tied the server to that job. Tests in which an Overwatch
   starts a server are `#[ignore]`d and run outside cargo by `cargo-test.bat`.
 - **A Vite root spelled `c:\…` silently drops every vanilla-extract style.** Vite names modules
   by their real paths (`C:/…`); from a lower-case working folder, which VS Code's terminal hands
@@ -287,11 +288,11 @@ tests\               planted-violation fixtures: every gate must fail for its ow
 1. Stop and Restart never lose a save. Proven by the clean-exit checks (§4), including with
    RCON off.
 2. No clock ever kills: a shutdown with minutes of log silence completes untouched.
-3. Closing and reopening a GUI or the Hub leaves managers and servers untouched, and the GUI
-   comes back showing the true state. A lost manager shows **Unknown**, never Stopped or a
+3. Closing and reopening a GUI or the Hub leaves Overwatches and servers untouched, and the GUI
+   comes back showing the true state. A lost Overwatch shows **Unknown**, never Stopped or a
    stale Running.
-4. A manager runs its schedules, checks, crash recovery and Discord with every window closed.
-5. A manager restart, crash or upgrade reattaches; an unverifiable server is Foreign; nothing
+4. An Overwatch runs its schedules, checks, crash recovery and Discord with every window closed.
+5. An Overwatch restart, crash or upgrade reattaches; an unverifiable server is Foreign; nothing
    is launched twice.
 6. A second launch into a running install, and a port collision, are caught before launch.
 7. Files the server owns are never written while it runs. Queued edits apply at stop, and
@@ -304,7 +305,7 @@ tests\               planted-violation fixtures: every gate must fail for its ow
 11. A failed update, failed save, lost RCON, invalid path, port collision or interrupted
     shutdown each produce an accurate, observable outcome.
 12. Instances run side by side without affecting each other. Until cutover, the frozen PZ app
-    keeps working beside the Conan manager.
+    keeps working beside the Conan Overwatch.
 
 A green test suite is not proof of any of these on a real server.
 
@@ -341,7 +342,7 @@ A green test suite is not proof of any of these on a real server.
   change.
 - **Every build stamps its git commit.** A release build refuses a working tree with
   uncommitted changes, so no two binaries ever share a version.
-- **An upgrade never touches a running server:** the installer asks the manager to exit,
+- **An upgrade never touches a running server:** the installer asks the Overwatch to exit,
   replaces the files, and restarts it to reattach.
 - **The changelog is written for the people running servers:** what changed in use, what was
   fixed, and whether anyone must change a setting or habit. File names, refactors and test

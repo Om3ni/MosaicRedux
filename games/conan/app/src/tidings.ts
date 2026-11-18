@@ -1,8 +1,8 @@
 // The tidings of an operation this window asked for: how it ended, in words, when its `op_done`
 // arrives (`gui-plumbing.md`, amendment of 2026-11-17, later, item 5). A failure is said in the
-// manager's own words; a stop's end with how the run ended, in that exit class's tone, never
+// Overwatch's own words; a stop's end with how the run ended, in that exit class's tone, never
 // "finished" alone; an outcome this window can't read is said as such, never as success. Words
-// only: the outcome itself is the manager's (`CLAUDE.md` §6.4).
+// only: the outcome itself is the Overwatch's (`CLAUDE.md` §6.4).
 
 import { isConduitError } from "@mosaic/ui/client.ts";
 import type { ToastTone } from "@mosaic/ui/theme/tones.ts";

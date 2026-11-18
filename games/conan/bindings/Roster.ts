@@ -2,7 +2,7 @@
 import type { Known } from "./Known";
 
 /**
- * The installs the managers' records name, as the window's picker lists them.
+ * The installs the Overwatches' records name, as the window's picker lists them.
  */
 export type Roster = { installs: Array<Known>, 
 /**

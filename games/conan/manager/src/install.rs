@@ -99,37 +99,42 @@ impl Install {
         SAVED_FOLDER.iter().fold(self.root.clone(), |path, part| path.join(part))
     }
 
-    /// The install's identity among the manager's data folders: the SHA-1 of its final path
+    /// The install's identity among the Overwatch's data folders: the SHA-1 of its final path
     /// in UTF-16LE, as lowercase hex (`conan-recovery.md` D1). The same final path keys the
-    /// mutex and the pipe, so one path always means one manager and one data folder.
+    /// mutex and the pipe, so one path always means one Overwatch and one data folder.
     pub fn id(&self) -> String {
         let bytes: Vec<u8> = self.root.as_os_str().encode_wide().flat_map(u16::to_le_bytes).collect();
         sha1_smol::Sha1::from(bytes).digest().to_string()
     }
 
-    /// The name of the mutex that marks this install's one manager (`CLAUDE.md` §3). It
-    /// lives in the `Global\` namespace, so managers in different logon sessions still
+    /// The name of the mutex that marks this install's one Overwatch (`CLAUDE.md` §3). It
+    /// lives in the `Global\` namespace, so Overwatches in different logon sessions still
     /// collide.
-    pub fn manager_mutex_name(&self) -> Result<OsString> {
-        self.manager_name(r"Global\", MUTEX_NAME_LIMIT)
+    pub fn overwatch_mutex_name(&self) -> Result<OsString> {
+        self.overwatch_name(r"Global\", MUTEX_NAME_LIMIT)
     }
 
-    /// The name of the manager's pipe, which every client derives from the install path
+    /// The name of the Overwatch's pipe, which every client derives from the install path
     /// (`docs/design/gui-plumbing.md` §1).
-    pub fn manager_pipe_name(&self) -> Result<OsString> {
-        self.manager_name(r"\\.\pipe\", PIPE_NAME_LIMIT)
+    pub fn overwatch_pipe_name(&self) -> Result<OsString> {
+        self.overwatch_name(r"\\.\pipe\", PIPE_NAME_LIMIT)
     }
 
     /// `<namespace>Mosaic-Conan-Manager-<final path>`. Keyed on the final path, so every
     /// spelling of the folder gives the same name. Backslashes become `/`: neither a mutex
     /// nor a pipe name may contain one after its namespace.
-    fn manager_name(&self, namespace: &str, limit: usize) -> Result<OsString> {
+    ///
+    /// The prefix is a contract, not a label: it stays `Mosaic-Conan-Manager-` although the
+    /// program is now the Overwatch (`conan-lifecycle.md`, amendment of 2026-11-18, the rename).
+    /// An older build left on the machine names the same mutex, so it and this one can never
+    /// both claim an install (`CLAUDE.md` §3). Changing it needs the user's decision.
+    fn overwatch_name(&self, namespace: &str, limit: usize) -> Result<OsString> {
         let mut name: Vec<u16> = format!("{namespace}Mosaic-Conan-Manager-").encode_utf16().collect();
         name.extend(self.root.as_os_str().encode_wide().map(|c| if c == u16::from(b'\\') { u16::from(b'/') } else { c }));
         if name.len() > limit {
             return Err(Error::new(
                 Code::InstallPathTooLong,
-                format!("The install path is too long to name its manager ({} characters)", self.root.as_os_str().len()),
+                format!("The install path is too long to name its Overwatch ({} characters)", self.root.as_os_str().len()),
             )
             .with("path", self.root.display())
             .with("limit", limit));
@@ -166,13 +171,13 @@ mod tests {
     }
 
     #[test]
-    fn the_manager_mutex_and_pipe_are_keyed_on_the_path() {
+    fn the_overwatch_mutex_and_pipe_are_keyed_on_the_path() {
         let install = Install::at_final_path(PathBuf::from(r"C:\Mosaic\Conan"));
-        assert_eq!(install.manager_mutex_name().expect("name"), OsString::from(r"Global\Mosaic-Conan-Manager-C:/Mosaic/Conan"));
-        assert_eq!(install.manager_pipe_name().expect("pipe"), OsString::from(r"\\.\pipe\Mosaic-Conan-Manager-C:/Mosaic/Conan"));
+        assert_eq!(install.overwatch_mutex_name().expect("name"), OsString::from(r"Global\Mosaic-Conan-Manager-C:/Mosaic/Conan"));
+        assert_eq!(install.overwatch_pipe_name().expect("pipe"), OsString::from(r"\\.\pipe\Mosaic-Conan-Manager-C:/Mosaic/Conan"));
         let deep = Install::at_final_path(PathBuf::from(format!(r"C:\{}", "x".repeat(300))));
-        assert_eq!(deep.manager_mutex_name().expect_err("too long").code(), Code::InstallPathTooLong);
-        assert_eq!(deep.manager_pipe_name().expect_err("too long").code(), Code::InstallPathTooLong);
+        assert_eq!(deep.overwatch_mutex_name().expect_err("too long").code(), Code::InstallPathTooLong);
+        assert_eq!(deep.overwatch_pipe_name().expect_err("too long").code(), Code::InstallPathTooLong);
     }
 
     #[test]

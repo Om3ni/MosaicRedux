@@ -175,3 +175,11 @@ The source stays unchanged. Detailed import contract is drafted in
 process that restarts it. After the files are replaced, an unelevated process restarts the
 manager, which reattaches. The mechanism is *verify* at 11.2. The upgrade still never
 touches a running server.
+
+## Amendment — user decisions, 2026-11-18, later: the manager is the Overwatch (step A1)
+
+What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.exe` (it was
+`mosaic-conan.exe`), its crate `conan-dlo`, and the module `overwatch.rs` is `watchkeeper.rs`.
+The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
+the data folder and every record on disk are unchanged. The text above keeps the old names as
+history. Details: `conan-lifecycle.md`, amendment of the same date.

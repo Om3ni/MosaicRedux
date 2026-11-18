@@ -1,5 +1,5 @@
-//! The helm: a test's hand on a running manager. Connect to it, wait for the state a step
-//! should reach, adopt the stage's server, and read the records the manager keeps in its
+//! The helm: a test's hand on a running Overwatch. Connect to it, wait for the state a step
+//! should reach, adopt the stage's server, and read the records the Overwatch keeps in its
 //! scratch `LOCALAPPDATA`. Shared by the tests that drive the real binary.
 // Each test file includes this module and uses only part of it.
 #![allow(dead_code)]
@@ -9,20 +9,20 @@ use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use mosaic_conan::census;
-use mosaic_conan::install::Install;
+use conan_dlo::census;
+use conan_dlo::install::Install;
 use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::{Error, Role};
 use serde_json::{Value, json};
 
-use crate::common::{Manager, data_root};
+use crate::common::{Overwatch, data_root};
 use crate::stage::{EmptyStage, Stage};
 
-/// How long a test waits for the manager to see a change. Its own tick is one second.
+/// How long a test waits for the Overwatch to see a change. Its own tick is one second.
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
-pub async fn connect(manager: &Manager) -> (Client, Value) {
-    let (client, welcome) = Client::connect(&manager.pipe, "test", Role::Operator).await.expect("connect");
+pub async fn connect(overwatch: &Overwatch) -> (Client, Value) {
+    let (client, welcome) = Client::connect(&overwatch.pipe, "test", Role::Operator).await.expect("connect");
     (client, welcome.snapshot)
 }
 
@@ -35,7 +35,7 @@ pub async fn settle(client: &mut Client, mut snapshot: Value, wanted: impl Fn(&V
         }
         snapshot
     });
-    waited.await.expect("the manager never reached the expected state")
+    waited.await.expect("the Overwatch never reached the expected state")
 }
 
 /// The next snapshot event.
@@ -66,16 +66,16 @@ pub async fn adopt(client: &mut Client, snapshot: &Value) -> Result<Value, Error
     on_server(client, "adopt", snapshot).await
 }
 
-/// Starts a manager on the stage, adopts its Foreign server and waits for Running.
-pub async fn adopted(stage: &Stage) -> (Manager, Client) {
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+/// Starts an Overwatch on the stage, adopts its Foreign server and waits for Running.
+pub async fn adopted(stage: &Stage) -> (Overwatch, Client) {
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
     adopt(&mut client, &foreign).await.expect("adopt");
-    (manager, client)
+    (overwatch, client)
 }
 
-/// The install's data folder in a manager's scratch `LOCALAPPDATA`.
+/// The install's data folder in an Overwatch's scratch `LOCALAPPDATA`.
 pub fn quarters(install: &Path) -> PathBuf {
     let install = Install::open(install).expect("open install");
     data_root(install.root()).join("Mosaic").join("conan").join(install.id())
@@ -129,16 +129,16 @@ pub fn name_ports(install: &Path, ports: [u16; 2]) {
     fs::write(quarters(install).join("settings.json"), orders.to_string()).expect("write settings.json");
 }
 
-/// A manager on an empty stage, with `vars` for the servers it starts, settled Stopped with a
+/// An Overwatch on an empty stage, with `vars` for the servers it starts, settled Stopped with a
 /// start allowed, and free ports named.
-pub async fn ready(stage: &EmptyStage, vars: &[(&str, &str)]) -> (Manager, Client, [u16; 2]) {
-    let manager = Manager::start_with_env(stage.root.clone(), vars);
-    let (mut client, snapshot) = connect(&manager).await;
+pub async fn ready(stage: &EmptyStage, vars: &[(&str, &str)]) -> (Overwatch, Client, [u16; 2]) {
+    let overwatch = Overwatch::start_with_env(stage.root.clone(), vars);
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(stopped["can"]["start"], json!({"allowed": true, "reason": null}));
     let ports = free_ports();
     name_ports(&stage.root, ports);
-    (manager, client, ports)
+    (overwatch, client, ports)
 }
 
 /// Reads events until the operation's `op_done`, and returns its outcome with the start stages
@@ -168,7 +168,7 @@ pub async fn outcome_of(client: &mut Client, op_id: &Value) -> (Value, Vec<Strin
     (outcome, stages)
 }
 
-/// Where an operation stands, as the manager's `op_status` says.
+/// Where an operation stands, as the Overwatch's `op_status` says.
 pub async fn op_status(client: &mut Client, op_id: &Value) -> Result<Value, Error> {
     client.call("op_status", json!({"op_id": op_id})).await
 }

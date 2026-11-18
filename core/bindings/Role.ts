@@ -5,7 +5,7 @@
  * Windows user: the pipe admits only the current user's processes
  * (`docs/evidence/manager-pipe-security.md` §4), and any of them could already close the
  * server or edit its world directly, so a credential would add a step and no boundary.
- * `Observer` is a restraint the manager enforces so a Hub defect can never command
+ * `Observer` is a restraint the Overwatch enforces so a Hub defect can never command
  * (`gui-plumbing.md`, amendment of 2026-10-25). Remote access adds authentication at its
  * own adapter.
  */

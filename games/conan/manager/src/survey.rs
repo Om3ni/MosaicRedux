@@ -16,9 +16,9 @@ use crate::vitals::{self, Vitals};
 #[derive(Debug)]
 pub struct Survey {
     pub install: PathBuf,
-    pub manager_mutex: OsString,
-    /// Whether that mutex exists. Until the manager exists (slice 2.1), nothing creates it.
-    pub manager_present: bool,
+    pub overwatch_mutex: OsString,
+    /// Whether that mutex exists. Until the Overwatch exists (slice 2.1), nothing creates it.
+    pub overwatch_present: bool,
     pub residents: Vec<Surveyed>,
     /// Uninspectable processes named like a server program (`Blind::is_suspect`).
     pub suspects: Vec<Blind>,
@@ -52,8 +52,8 @@ pub struct Surveyed {
 }
 
 pub fn take(install: &Install) -> Result<Survey> {
-    let manager_mutex = install.manager_mutex_name()?;
-    let manager_present = mutex::exists(&manager_mutex)?;
+    let overwatch_mutex = install.overwatch_mutex_name()?;
+    let overwatch_present = mutex::exists(&overwatch_mutex)?;
     let census = census::take(install)?;
     let (suspects, uninspected) = census.blind.into_iter().partition(Blind::is_suspect);
     let residents = census
@@ -71,8 +71,8 @@ pub fn take(install: &Install) -> Result<Survey> {
         .collect();
     Ok(Survey {
         install: install.root().to_path_buf(),
-        manager_mutex,
-        manager_present,
+        overwatch_mutex,
+        overwatch_present,
         residents,
         suspects,
         uninspected,

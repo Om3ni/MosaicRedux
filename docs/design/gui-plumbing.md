@@ -367,3 +367,11 @@ this date in another doc, and was approved with it.
    `conan-lifecycle.md`, item 6, as decided by the user on 2026-11-18). The shell remains a relay and nothing else.
 4. **Everything the window gains in Milestone A** (`build-plan.md`) follows §0: the manager
    computes, the window shows. Each new command is operator-only.
+
+## Amendment — user decisions, 2026-11-18, later: the manager is the Overwatch (step A1)
+
+What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.exe` (it was
+`mosaic-conan.exe`), its crate `conan-dlo`, and the module `overwatch.rs` is `watchkeeper.rs`.
+The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
+the data folder and every record on disk are unchanged. The text above keeps the old names as
+history. Details: `conan-lifecycle.md`, amendment of the same date.

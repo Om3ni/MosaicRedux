@@ -1,14 +1,14 @@
-//! The roster: the installs this window knows, which are the installs some manager has kept
+//! The roster: the installs this window knows, which are the installs some Overwatch has kept
 //! records for (`gui-plumbing.md`, amendment of 2026-11-17, item 1). The window keeps no list of
-//! its own: it reads the managers' data folders through the manager crate, and an install is
-//! added by starting its manager, which validates the folder itself.
+//! its own: it reads the Overwatches' data folders through the Overwatch crate, and an install is
+//! added by starting its Overwatch, which validates the folder itself.
 
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use mosaic_conan::install::Install;
-use mosaic_conan::quarters;
+use conan_dlo::install::Install;
+use conan_dlo::quarters;
 use mosaic_core::conduit::Error as WireError;
 use serde::Serialize;
 use tauri::AppHandle;
@@ -26,7 +26,7 @@ pub const UNKNOWN_INSTALL: &str = "unknown_install";
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum Presence {
     Present,
-    /// Gone, perhaps moved: its manager would find its records orphaned (D1).
+    /// Gone, perhaps moved: its Overwatch would find its records orphaned (D1).
     Missing,
     /// It couldn't be checked; the reason is among the roster's problems.
     Unknown,
@@ -44,7 +44,7 @@ pub struct Known {
     pub presence: Presence,
 }
 
-/// The installs the managers' records name, as the window's picker lists them.
+/// The installs the Overwatches' records name, as the window's picker lists them.
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct Roster {
@@ -53,7 +53,7 @@ pub struct Roster {
     pub problems: Vec<String>,
 }
 
-/// The installs the managers' records name.
+/// The installs the Overwatches' records name.
 pub fn read() -> Result<Roster, WireError> {
     let root = quarters::root().map_err(|error| error.wire().clone())?;
     let (kept, mut problems) = quarters::kept(&root);
@@ -81,7 +81,7 @@ pub fn read() -> Result<Roster, WireError> {
 pub fn find(id: &str) -> Result<Install, WireError> {
     let roster = read()?;
     let known = roster.installs.iter().find(|known| known.id == id).ok_or_else(|| {
-        WireError::new(UNKNOWN_INSTALL, "No manager's records name that install").with("id", id)
+        WireError::new(UNKNOWN_INSTALL, "No Overwatch's records name that install").with("id", id)
     })?;
     Install::open(Path::new(&known.install)).map_err(|error| error.wire().clone())
 }
@@ -91,7 +91,7 @@ pub fn installs() -> Result<Roster, WireError> {
     read()
 }
 
-/// Asks for a folder, then starts its manager, which validates it and keeps records for it from
+/// Asks for a folder, then starts its Overwatch, which validates it and keeps records for it from
 /// then on. Returns the new install's id, or nothing when the picker was closed.
 #[tauri::command]
 pub async fn add_install(app: AppHandle) -> Result<Option<String>, WireError> {

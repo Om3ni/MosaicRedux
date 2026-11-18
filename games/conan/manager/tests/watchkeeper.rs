@@ -1,8 +1,8 @@
 #![cfg(test)]
-//! Slice 2.3 through the real binary: the overwatch reckons an install's state from its
+//! Slice 2.3 through the real binary: the watchkeeper reckons an install's state from its
 //! ledger and the world, keeps it true, and adopts a Foreign server only when told
 //! (`docs/design/conan-recovery.md` §3, §6 proofs 1–6). The stand-in plays the server;
-//! every manager keeps its records in a scratch `LOCALAPPDATA`.
+//! every Overwatch keeps its records in a scratch `LOCALAPPDATA`.
 
 mod common;
 mod helm;
@@ -13,9 +13,9 @@ use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::{Manager, remove_install, scratch_folder, scratch_install};
+use common::{Overwatch, remove_install, scratch_folder, scratch_install};
 use helm::{adopt, adopted, connect, journal, journal_events, ledger, quarters, reason_is, settle, state_is};
-use mosaic_conan::install::Install;
+use conan_dlo::install::Install;
 use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::{Role, code as conduit_code};
 use serde_json::{Value, json};
@@ -34,10 +34,10 @@ fn shut_out_readers(log: &Path) -> fs::File {
 }
 
 #[tokio::test]
-async fn a_foreign_server_is_adopted_on_request_and_reattached_after_a_manager_restart() {
+async fn a_foreign_server_is_adopted_on_request_and_reattached_after_an_overwatch_restart() {
     let stage = Stage::start();
-    let mut manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let mut overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
 
     // Found, reported, never touched: Foreign, with its facts and Adopt allowed.
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
@@ -47,7 +47,7 @@ async fn a_foreign_server_is_adopted_on_request_and_reattached_after_a_manager_r
     assert_eq!(foreign["can"]["adopt"], json!({"allowed": true, "reason": null}));
 
     // An observer can see it but not adopt it.
-    let (mut hub, _) = Client::connect(&manager.pipe, "hub", Role::Observer).await.expect("observer");
+    let (mut hub, _) = Client::connect(&overwatch.pipe, "hub", Role::Observer).await.expect("observer");
     assert_eq!(adopt(&mut hub, &foreign).await.expect_err("refused").code, conduit_code::OBSERVER_CANNOT_COMMAND);
 
     // A stale or wrong identity is refused, and nothing changes.
@@ -66,10 +66,10 @@ async fn a_foreign_server_is_adopted_on_request_and_reattached_after_a_manager_r
     // Adopting again repeats nothing and answers the same.
     assert_eq!(adopt(&mut client, &running).await.expect("repeat")["pid"], json!(stage.server_pid));
 
-    // The manager dies; the server doesn't. A new manager reattaches by the record alone.
-    manager.kill();
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    // The Overwatch dies; the server doesn't. A new Overwatch reattaches by the record alone.
+    overwatch.kill();
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     assert_ne!(snapshot["state"], json!("stopped"), "never Stopped before reckoning");
     let again = settle(&mut client, snapshot, state_is("running")).await;
     assert_eq!(again["server"]["pid"], json!(stage.server_pid));
@@ -82,15 +82,15 @@ async fn a_foreign_server_is_adopted_on_request_and_reattached_after_a_manager_r
         assert!(events.iter().any(|seen| seen == event), "{event} not journaled: {events:?}");
     }
     let memoir = fs::read_to_string(quarters(&stage.root).join("memoir.log")).expect("memoir");
-    assert!(memoir.contains("overwatch: adopted run"), "the memoir records it too");
-    drop(manager);
+    assert!(memoir.contains("watchkeeper: adopted run"), "the memoir records it too");
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_watched_exit_is_classified_with_its_exit_code() {
     for (crash, class, code) in [(false, "stopped_outside_mosaic", 0), (true, "crashed", 1)] {
         let mut stage = Stage::start();
-        let (manager, mut client) = adopted(&stage).await;
+        let (overwatch, mut client) = adopted(&stage).await;
         let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
         settle(&mut client, snapshot, state_is("running")).await;
         if crash {
@@ -105,7 +105,7 @@ async fn a_watched_exit_is_classified_with_its_exit_code() {
         assert_eq!(stopped["last_exit"]["recoverable"], json!(false), "adopted runs are never recovered");
         let unclean = if crash { json!({"result": "sound", "detail": []}) } else { Value::Null };
         assert_eq!(stopped["unclean_world"], unclean, "a crash's -wal is checked on a copy");
-        drop(manager);
+        drop(overwatch);
     }
 }
 
@@ -122,7 +122,7 @@ const ACCESS_VIOLATION: u32 = 0xC000_0005;
 #[tokio::test]
 async fn a_watched_crash_is_recorded_with_its_code_its_totals_and_its_crash_id() {
     let mut stage = Stage::start();
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     stage.crash_server(ACCESS_VIOLATION);
@@ -141,18 +141,18 @@ async fn a_watched_crash_is_recorded_with_its_code_its_totals_and_its_crash_id()
     assert!(record["last_seen"]["cpu"]["user_seconds"].is_number(), "{}", record["last_seen"]);
     assert!(record["last_seen"]["io"]["write_bytes"].is_number(), "{}", record["last_seen"]);
     assert!(record["crash_guid"].as_str().is_some_and(|guid| guid.starts_with("UECC-Windows-")), "{}", record["crash_guid"]);
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-async fn a_crash_while_no_manager_ran_is_recorded_from_the_log_alone() {
+async fn a_crash_while_no_overwatch_ran_is_recorded_from_the_log_alone() {
     let mut stage = Stage::start();
-    let (mut manager, client) = adopted(&stage).await;
+    let (mut overwatch, client) = adopted(&stage).await;
     drop(client);
-    manager.kill();
+    overwatch.kill();
     stage.crash_server(ACCESS_VIOLATION);
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(stopped["last_exit"]["class"], json!("crashed"));
     let record = crash_record(&stage, &stopped["last_exit"]);
@@ -161,13 +161,13 @@ async fn a_crash_while_no_manager_ran_is_recorded_from_the_log_alone() {
     assert_eq!(record["last_seen"], Value::Null);
     assert_eq!(record["classification"]["log_closed"], json!(false), "classified from its log");
     assert!(record["crash_guid"].as_str().is_some_and(|guid| guid.starts_with("UECC-Windows-")));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
-async fn the_last_exit_survives_a_manager_restart() {
+async fn the_last_exit_survives_an_overwatch_restart() {
     let mut stage = Stage::start();
-    let (mut manager, mut client) = adopted(&stage).await;
+    let (mut overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     stage.kill_server();
@@ -175,20 +175,20 @@ async fn the_last_exit_survives_a_manager_restart() {
     let crashed = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(crashed["last_exit"]["class"], json!("crashed"));
     drop(client);
-    manager.kill();
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    overwatch.kill();
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let after = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(after["last_exit"], crashed["last_exit"], "a crash at 1 am still shows after an upgrade at 1:30");
     assert_eq!(after["last_exit"]["exit_code"], json!(1), "the watched code is recorded, not remembered");
-    drop(manager);
+    drop(overwatch);
 }
 
 /// (stand-in variations, killed rather than closed, expected class, expected reason)
 type UnwatchedExit = (&'static [(&'static str, &'static str)], bool, &'static str, Value);
 
 #[tokio::test]
-async fn an_exit_while_the_manager_was_down_is_classified_from_the_log_and_the_world() {
+async fn an_exit_while_the_overwatch_was_down_is_classified_from_the_log_and_the_world() {
     let cases: [UnwatchedExit; 4] = [
         (&[], false, "stopped_outside_mosaic", Value::Null),
         (&[], true, "crashed", Value::Null),
@@ -198,23 +198,23 @@ async fn an_exit_while_the_manager_was_down_is_classified_from_the_log_and_the_w
     ];
     for (variations, crash, class, reason) in cases {
         let mut stage = Stage::start_with(variations);
-        let (mut manager, client) = adopted(&stage).await;
+        let (mut overwatch, client) = adopted(&stage).await;
         drop(client);
-        manager.kill();
+        overwatch.kill();
         if crash {
             stage.kill_server();
         } else {
             stage.close_server();
         }
-        let manager = Manager::start_at(stage.root.clone());
-        let (mut client, snapshot) = connect(&manager).await;
+        let overwatch = Overwatch::start_at(stage.root.clone());
+        let (mut client, snapshot) = connect(&overwatch).await;
         let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
-        let memoir = fs::read_to_string(quarters(&stage.root).join("memoir.log")).expect("manager diagnostics");
+        let memoir = fs::read_to_string(quarters(&stage.root).join("memoir.log")).expect("Overwatch diagnostics");
         assert_eq!(stopped["last_exit"]["class"], json!(class), "{variations:?} crash={crash}; exit={}; memoir={memoir}", stopped["last_exit"]);
         assert_eq!(stopped["last_exit"]["reason"], reason);
         assert_eq!(stopped["last_exit"]["exit_code"], Value::Null, "nobody watched it, so the code is gone");
         assert!(journal_events(&stage.root).iter().any(|event| event == "run_exited_unwatched"));
-        drop(manager);
+        drop(overwatch);
     }
 }
 
@@ -229,7 +229,7 @@ async fn an_exit_requested_outside_mosaic_is_stopping_and_a_stop_is_refused_unti
     // the server Mosaic started on 2026-11-08 kept its window for 65 s
     // (`docs/evidence/conan-start-2026-11-08.md`, finding 6).
     let mut stage = Stage::start_with(&[("STANDIN_WINDOW_LINGERS", "1")]);
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     stage.ask_server_to_exit();
@@ -252,7 +252,7 @@ async fn an_exit_requested_outside_mosaic_is_stopping_and_a_stop_is_refused_unti
     assert_eq!((last["op_id"].clone(), last["exit_code"].clone()), (Value::Null, json!(0)));
     assert!(state_reasons(&stage.root).contains(&json!("stopping_outside_mosaic")));
     assert_eq!(stage.stub.wait().expect("the stub exits with its server").code(), Some(0));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -260,7 +260,7 @@ async fn a_server_tearing_down_without_its_window_after_an_outside_request_is_st
     // The window goes at once, then a long silent teardown at one busy core
     // (`docs/evidence/conan-automation.md` §3): D3's Unknown, before the log was read for it.
     let stage = Stage::start_with(&[("STANDIN_TEARDOWN_MS", "4000")]);
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     stage.ask_server_to_exit();
@@ -273,7 +273,7 @@ async fn a_server_tearing_down_without_its_window_after_an_outside_request_is_st
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"));
     let reasons = state_reasons(&stage.root);
     assert!(!reasons.contains(&json!("alive_no_control_window")), "{reasons:?}");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -281,7 +281,7 @@ async fn an_outside_request_the_server_dies_during_is_unverified_with_a_crash_re
     // Run 28488 was asked to exit by Funcom's launcher and died in its silent teardown
     // (`docs/evidence/conan-crash-record-smoke-2026-10-25.md`, update of 2026-10-26).
     let stage = Stage::start_with(&[("STANDIN_DIE_ON_CLOSE", "3")]);
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     stage.ask_server_to_exit();
@@ -295,55 +295,55 @@ async fn an_outside_request_the_server_dies_during_is_unverified_with_a_crash_re
     assert_eq!(record["under_way"], json!({"stop": null, "start": null, "restart": null}), "nothing of Mosaic's was under way");
     let classification = &record["classification"];
     assert_eq!((classification["exit_requested"].clone(), classification["stop_requested"].clone()), (json!(true), json!(false)), "asked, but not by Mosaic");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_rotated_log_is_found_by_its_stamp_and_a_new_server_is_foreign() {
     let mut stage = Stage::start();
-    let (mut manager, client) = adopted(&stage).await;
+    let (mut overwatch, client) = adopted(&stage).await;
     drop(client);
-    manager.kill();
+    overwatch.kill();
     stage.close_server();
-    // Someone boots the server again while the manager is away: our run's log is rotated.
+    // Someone boots the server again while the Overwatch is away: our run's log is rotated.
     stage.reboot(&[]);
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
     assert_eq!(foreign["server"]["pid"], json!(stage.server_pid), "the new run is Foreign, never adopted");
     // Its clean close was found in its -backup- log, but the new run has the world open, so the
     // old run's -wal can't be checked: a clean log alone is not the full clean sequence.
     assert_eq!(foreign["last_exit"]["class"], json!("stopped_unverified"), "{}", foreign["last_exit"]);
     assert_eq!(foreign["last_exit"]["reason"], json!("world_in_use"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_missing_log_leaves_the_exit_unverified() {
     let mut stage = Stage::start();
-    let (mut manager, client) = adopted(&stage).await;
+    let (mut overwatch, client) = adopted(&stage).await;
     drop(client);
-    manager.kill();
+    overwatch.kill();
     stage.close_server();
     fs::remove_dir_all(stage.install().logs()).expect("lose the logs");
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_unverified"));
     assert_eq!(stopped["last_exit"]["reason"], json!("log_missing"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_log_that_cannot_be_read_keeps_the_run_until_it_can() {
     let mut stage = Stage::start();
-    let (mut manager, client) = adopted(&stage).await;
+    let (mut overwatch, client) = adopted(&stage).await;
     drop(client);
-    manager.kill();
+    overwatch.kill();
     stage.close_server();
     let held = shut_out_readers(&stage.log());
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let blocked = settle(&mut client, snapshot, reason_is("facts_unreadable")).await;
     assert_eq!(blocked["state"], json!("unknown"));
     assert!(ledger_run(&stage.root).is_object(), "the run is kept, never cleared as log_missing");
@@ -351,13 +351,13 @@ async fn a_log_that_cannot_be_read_keeps_the_run_until_it_can() {
     let stopped = settle(&mut client, blocked, state_is("stopped")).await;
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"), "{}", stopped["last_exit"]);
     assert_eq!(ledger_run(&stage.root), Value::Null);
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_watched_run_whose_log_cannot_be_read_keeps_its_exit_code() {
     let mut stage = Stage::start();
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     let held = shut_out_readers(&stage.log());
@@ -374,13 +374,13 @@ async fn a_watched_run_whose_log_cannot_be_read_keeps_its_exit_code() {
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"), "{}", stopped["last_exit"]);
     assert_eq!(stopped["last_exit"]["exit_code"], json!(0), "the handle was held, so the code was kept");
     assert!(journal_events(&stage.root).iter().any(|event| event == "run_exited"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn an_exit_that_cannot_be_recorded_is_not_claimed_until_it_is() {
     let mut stage = Stage::start();
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     // A folder where the staged ledger must go makes the atomic write fail.
@@ -399,17 +399,17 @@ async fn an_exit_that_cannot_be_recorded_is_not_claimed_until_it_is() {
     assert_eq!(stopped["last_exit"]["exit_code"], json!(0), "the watched exit, retried with its code");
     assert_eq!(stopped["record_failures"], json!([]), "the failure clears once the write lands");
     assert_eq!(ledger_run(&stage.root), Value::Null);
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_torn_or_missing_ledger_is_unknown_until_discarded_and_never_deleted() {
-    let mut manager = Manager::start();
-    let install = manager.install.clone();
-    let (mut client, snapshot) = connect(&manager).await;
+    let mut overwatch = Overwatch::start();
+    let install = overwatch.install.clone();
+    let (mut client, snapshot) = connect(&overwatch).await;
     settle(&mut client, snapshot, state_is("stopped")).await;
     drop(client);
-    manager.kill();
+    overwatch.kill();
 
     let ledger = quarters(&install).join("ledger.json");
     for (planted, reason) in [(Some("{\"format\":1,\"install\""), "ledger_unreadable"), (None, "ledger_missing")] {
@@ -417,7 +417,7 @@ async fn a_torn_or_missing_ledger_is_unknown_until_discarded_and_never_deleted()
             Some(torn) => fs::write(&ledger, torn).expect("tear the ledger"),
             None => fs::remove_file(&ledger).expect("lose the ledger"),
         }
-        let restarted = Manager::start_at(install.clone());
+        let restarted = Overwatch::start_at(install.clone());
         let (mut client, snapshot) = connect(&restarted).await;
         let unknown = settle(&mut client, snapshot, |snapshot| snapshot["reason"] == json!(reason)).await;
         assert_eq!(unknown["state"], json!("unknown"), "never Stopped: the history is lost, not empty");
@@ -438,7 +438,7 @@ async fn a_torn_or_missing_ledger_is_unknown_until_discarded_and_never_deleted()
         drop(client);
         drop(restarted);
     }
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -446,22 +446,22 @@ async fn a_suspended_stub_is_foreign_with_no_cpu_and_is_not_adopted() {
     let mut stage = Stage::start();
     stage.kill_server();
     let stub = stage.suspended_stub();
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
     assert_eq!(foreign["server"]["pid"], json!(stub));
     assert_eq!(foreign["server"]["role"], json!("stub"));
     assert_eq!(foreign["server"]["cpu_used"], json!(false), "zero CPU time since creation");
     assert_eq!(foreign["can"]["adopt"]["reason"], json!("not_a_server"));
     assert_eq!(adopt(&mut client, &foreign).await.expect_err("refused").code, "not_a_server");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn adopt_changes_nothing_when_the_ledger_cannot_be_written() {
     let stage = Stage::start();
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
     // A folder where the staged ledger must go makes the atomic write fail.
     let blocker = quarters(&stage.root).join("ledger.json.new");
@@ -473,7 +473,7 @@ async fn adopt_changes_nothing_when_the_ledger_cannot_be_written() {
     let ledger: Value = serde_json::from_slice(&fs::read(quarters(&stage.root).join("ledger.json")).expect("ledger")).expect("json");
     assert_eq!(ledger.get("run"), None);
     fs::remove_dir(blocker).expect("unblock");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -481,7 +481,7 @@ async fn a_moved_install_offers_its_old_records_and_adopting_them_keeps_the_old_
     let data = scratch_folder("moved-data");
     let before = scratch_install("moved");
     let old_id = Install::open(&before).expect("open").id();
-    let mut first = Manager::start_with_data(before.clone(), &data);
+    let mut first = Overwatch::start_with_data(before.clone(), &data);
     let (mut client, snapshot) = connect(&first).await;
     settle(&mut client, snapshot, state_is("stopped")).await;
     drop(client);
@@ -489,7 +489,7 @@ async fn a_moved_install_offers_its_old_records_and_adopting_them_keeps_the_old_
 
     let after = before.with_file_name(format!("{}-moved", before.file_name().expect("name").to_string_lossy()));
     fs::rename(&before, &after).expect("move the install");
-    let second = Manager::start_with_data(after.clone(), &data);
+    let second = Overwatch::start_with_data(after.clone(), &data);
     let (mut client, snapshot) = connect(&second).await;
     let offered = settle(&mut client, snapshot, |snapshot| !snapshot["orphans"].as_array().is_none_or(Vec::is_empty)).await;
     assert_eq!(offered["orphans"][0]["id"], json!(old_id));
@@ -525,8 +525,8 @@ async fn a_look_for_moved_installs_that_could_not_finish_is_never_shown_as_none(
     let dangling = conan.join(id);
     let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&dangling).arg(data.join("gone")).output().expect("mklink");
     assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
-    let manager = Manager::start_with_data(install.clone(), &data);
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_with_data(install.clone(), &data);
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     assert_eq!(stopped["orphans"], json!([]));
     let problems = stopped["orphan_problems"].as_array().expect("problems");
@@ -535,7 +535,7 @@ async fn a_look_for_moved_installs_that_could_not_finish_is_never_shown_as_none(
     let refused = client.call("adopt_ledger", json!({"id": id})).await.expect_err("refused");
     assert_eq!(refused.code, "orphan_scan_incomplete");
     drop(client);
-    drop(manager);
+    drop(overwatch);
     fs::remove_dir(&dangling).expect("remove the junction");
     remove_install(&install);
     common::remove_scratch(&data);

@@ -1,4 +1,4 @@
-<!-- Named values in a two-column grid: what the manager reports, shown as it reports it. -->
+<!-- Named values in a two-column grid: what the Overwatch reports, shown as it reports it. -->
 <script lang="ts" module>
   export type FactRow = { key: string; value: string; mono?: boolean };
 </script>

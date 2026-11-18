@@ -1,5 +1,5 @@
 <!-- A confirmation for a control that can't be taken back, such as a force. It says exactly what
-     will happen; the manager still enforces the request whatever the window confirmed. Escape
+     will happen; the Overwatch still enforces the request whatever the window confirmed. Escape
      cancels; nothing outside the dialog confirms it. -->
 <script lang="ts">
   import { dialog, dialogFoot, dialogHead, dialogText, dialogTitle, scrim } from "../theme/base.css.ts";

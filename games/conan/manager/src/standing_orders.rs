@@ -15,7 +15,7 @@ use crate::error::{Code, Error, Result};
 use crate::quarters::Quarters;
 
 const FILE: &str = "settings.json";
-/// The format this manager reads.
+/// The format this Overwatch reads.
 const FORMAT: u32 = 1;
 /// What a server binds with no switch and no ini key (`docs/evidence/conan-ports-2026-11-01.md` §2).
 const GAME_PORT: u16 = 7777;
@@ -58,7 +58,7 @@ pub fn read(quarters: &Quarters) -> Result<StandingOrders> {
     let invalid = |why: String| Error::new(Code::SettingsUnreadable, format!("{} {why}", path.display())).with("path", path.display());
     let file: File = serde_json::from_slice(&bytes).map_err(|error| invalid(format!("isn't valid: {error}")))?;
     if file.format != FORMAT {
-        return Err(invalid(format!("is format {}; this manager reads format {FORMAT}", file.format)).with("format", file.format));
+        return Err(invalid(format!("is format {}; this Overwatch reads format {FORMAT}", file.format)).with("format", file.format));
     }
     let Ports { game, query } = file.ports;
     if game == 0 || query == 0 {

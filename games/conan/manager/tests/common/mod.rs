@@ -1,5 +1,5 @@
 //! Shared by the integration tests: scratch folders under the system's temporary directory,
-//! where each test builds its own install and keeps the manager's records. Every manager a
+//! where each test builds its own install and keeps the Overwatch's records. Every Overwatch a
 //! test starts gets a scratch `LOCALAPPDATA`, so no test ever writes the user's own
 //! `%LOCALAPPDATA%\Mosaic`.
 // Each test file includes this module and uses only part of it.
@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use mosaic_conan::daemon::StartReport;
-use mosaic_conan::install::Install;
-use mosaic_conan::memoir::Memoir;
-use mosaic_conan::quarters::Quarters;
+use conan_dlo::daemon::StartReport;
+use conan_dlo::install::Install;
+use conan_dlo::memoir::Memoir;
+use conan_dlo::quarters::Quarters;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
@@ -30,7 +30,7 @@ pub fn scratch_folder(label: &str) -> PathBuf {
     folder
 }
 
-/// A scratch install: a folder holding only the stub, which the manager checks for and
+/// A scratch install: a folder holding only the stub, which the Overwatch checks for and
 /// never runs.
 pub fn scratch_install(label: &str) -> PathBuf {
     let install = scratch_folder(label);
@@ -38,7 +38,7 @@ pub fn scratch_install(label: &str) -> PathBuf {
     install
 }
 
-/// The scratch `LOCALAPPDATA` for a manager of `install`: a sibling folder, outside the
+/// The scratch `LOCALAPPDATA` for an Overwatch of `install`: a sibling folder, outside the
 /// install, as the real one is.
 pub fn data_root(install: &Path) -> PathBuf {
     let mut name = install.as_os_str().to_owned();
@@ -46,7 +46,7 @@ pub fn data_root(install: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-/// A memoir in `install`'s scratch data folder, for driving parts of the manager directly.
+/// A memoir in `install`'s scratch data folder, for driving parts of the Overwatch directly.
 pub fn scratch_memoir(install: &Path) -> Memoir {
     let install = Install::open(install).expect("open the scratch install");
     let root = data_root(install.root()).join("Mosaic").join("conan");
@@ -71,14 +71,14 @@ pub fn remove_install(install: &Path) {
 
 /// `serve` for an install, keeping its records in a scratch `LOCALAPPDATA`.
 pub fn serve(install: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_mosaic-conan"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_DLO"));
     command.arg("serve").arg("--install").arg(install).env("LOCALAPPDATA", data_root(install));
     command
 }
 
-/// Runs a CLI subcommand for an install, as a client of its manager.
+/// Runs a CLI subcommand for an install, as a client of its Overwatch.
 pub fn cli(install: &Path, command: &str, arguments: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_mosaic-conan"))
+    Command::new(env!("CARGO_BIN_EXE_DLO"))
         .arg(command)
         .arg("--install")
         .arg(install)
@@ -88,58 +88,58 @@ pub fn cli(install: &Path, command: &str, arguments: &[&str]) -> Output {
         .expect("run the CLI")
 }
 
-/// A manager serving an install, killed when dropped. One started on its own scratch install
+/// An Overwatch serving an install, killed when dropped. One started on its own scratch install
 /// removes it; one started on someone else's (a stage's) leaves it.
-pub struct Manager {
+pub struct Overwatch {
     pub child: Child,
     pub install: PathBuf,
     pub pipe: OsString,
     owns_install: bool,
 }
 
-impl Manager {
-    pub fn start() -> Manager {
-        let mut manager = Manager::start_at(scratch_install("serve"));
-        manager.owns_install = true;
-        manager
+impl Overwatch {
+    pub fn start() -> Overwatch {
+        let mut overwatch = Overwatch::start_at(scratch_install("serve"));
+        overwatch.owns_install = true;
+        overwatch
     }
 
-    pub fn start_at(install: PathBuf) -> Manager {
+    pub fn start_at(install: PathBuf) -> Overwatch {
         let data = data_root(&install);
-        Manager::start_with_data(install, &data)
+        Overwatch::start_with_data(install, &data)
     }
 
-    /// A manager whose `LOCALAPPDATA` is `data`, whatever the install's path.
-    pub fn start_with_data(install: PathBuf, data: &Path) -> Manager {
+    /// An Overwatch whose `LOCALAPPDATA` is `data`, whatever the install's path.
+    pub fn start_with_data(install: PathBuf, data: &Path) -> Overwatch {
         let mut command = serve(&install);
         command.env("LOCALAPPDATA", data);
-        Manager::launch(command, install)
+        Overwatch::launch(command, install)
     }
 
-    /// A manager whose environment also holds `vars`. A server it starts inherits them: how a
-    /// test asks the stand-in a manager starts for one of its variations.
-    pub fn start_with_env(install: PathBuf, vars: &[(&str, &str)]) -> Manager {
+    /// An Overwatch whose environment also holds `vars`. A server it starts inherits them: how a
+    /// test asks the stand-in an Overwatch starts for one of its variations.
+    pub fn start_with_env(install: PathBuf, vars: &[(&str, &str)]) -> Overwatch {
         let mut command = serve(&install);
         command.envs(vars.iter().copied());
-        Manager::launch(command, install)
+        Overwatch::launch(command, install)
     }
 
-    fn launch(mut command: Command, install: PathBuf) -> Manager {
+    fn launch(mut command: Command, install: PathBuf) -> Overwatch {
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("start serve");
         let mut line = String::new();
         BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("read the start report");
         let report: StartReport = serde_json::from_str(&line).unwrap_or_else(|error| panic!("not a start report ({error}): {line:?}"));
-        let StartReport::Serving { pipe, .. } = report else { panic!("the manager refused to serve: {line}") };
-        Manager { child, install, pipe: pipe.into(), owns_install: false }
+        let StartReport::Serving { pipe, .. } = report else { panic!("the Overwatch refused to serve: {line}") };
+        Overwatch { child, install, pipe: pipe.into(), owns_install: false }
     }
 
     pub fn kill(&mut self) {
-        self.child.kill().expect("kill the manager");
-        self.child.wait().expect("reap the manager");
+        self.child.kill().expect("kill the Overwatch");
+        self.child.wait().expect("reap the Overwatch");
     }
 }
 
-impl Drop for Manager {
+impl Drop for Overwatch {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

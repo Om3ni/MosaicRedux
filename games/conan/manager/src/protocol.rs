@@ -1,9 +1,9 @@
-//! What this manager says over the conduit: its snapshot, its events and the methods it
+//! What this Overwatch says over the conduit: its snapshot, its events and the methods it
 //! answers (`docs/design/gui-plumbing.md` §2–3). The envelope around them is
 //! `mosaic_core::conduit`. Every type here is exported to TypeScript under
 //! `games/conan/bindings/`.
 
-use mosaic_core::conduit::{Error, ManagerMessage, Method, NoParams, Role, code as conduit_code};
+use mosaic_core::conduit::{Error, OverwatchMessage, Method, NoParams, Role, code as conduit_code};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -11,7 +11,7 @@ use crate::assay::Assay;
 use crate::calendar::Ticks;
 use crate::census;
 use crate::ledger::{ExitRecord, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord};
-use crate::overwatch::Orders;
+use crate::watchkeeper::Orders;
 use crate::reckoning::ExitClass;
 
 /// The methods an observer may call. Everything else, including a method that doesn't
@@ -19,9 +19,9 @@ use crate::reckoning::ExitClass;
 pub const QUERIES: &[&str] = &["snapshot", "op_status"];
 
 /// This build's version, as the welcome and the snapshot report it.
-pub const MANAGER_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const OVERWATCH_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Every method this manager answers, with its params and result. `answer` routes each
+/// Every method this Overwatch answers, with its params and result. `answer` routes each
 /// request through its entry here, so the router can't drift from the generated
 /// TypeScript, where a client types `call` by indexing this table.
 #[derive(Serialize, ts_rs::TS)]
@@ -53,7 +53,7 @@ pub struct Methods {
     pub force_stop: Method<ForceStopParams, StopRequested>,
     /// The start preflight: what would refuse a Start now, and what it would go ahead
     /// despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
-    /// the world into the manager's own folder to check it.
+    /// the world into the Overwatch's own folder to check it.
     pub preflight: Method<NoParams, Preflight>,
     /// Restart the managed server: an ordinary stop, verified, then an ordinary start
     /// (lifecycle §5, `conan-recovery.md` §4.3 and its amendment of 2026-11-08, slice 4.3
@@ -82,7 +82,7 @@ pub const METHODS: Methods = Methods {
     op_status: Method::NEW,
 };
 
-/// The codes this manager's methods and `can` flags add to the conduit's.
+/// The codes this Overwatch's methods and `can` flags add to the conduit's.
 pub mod code {
     /// Adopt needs a Foreign server, and the snapshot shows none.
     pub const NOT_FOREIGN: &str = "not_foreign";
@@ -100,11 +100,11 @@ pub mod code {
     /// (`orphan_problems`): "none" isn't known.
     pub const ORPHAN_SCAN_INCOMPLETE: &str = "orphan_scan_incomplete";
     pub const ORPHAN_LEDGER_UNREADABLE: &str = "orphan_ledger_unreadable";
-    /// The overwatch, which holds the state, isn't taking orders: a defect or a shutdown.
-    pub const OVERWATCH_UNAVAILABLE: &str = "overwatch_unavailable";
+    /// The watchkeeper, which holds the state, isn't taking orders: a defect or a shutdown.
+    pub const WATCHKEEPER_UNAVAILABLE: &str = "watchkeeper_unavailable";
     /// No server runs from the install.
     pub const NOT_RUNNING: &str = "not_running";
-    /// The server running isn't one this manager manages: Adopt it first.
+    /// The server running isn't one this Overwatch manages: Adopt it first.
     pub const NOT_MANAGED: &str = "not_managed";
     /// A stop is already under way (a repeated `stop` joins it instead).
     pub const STOPPING: &str = "stopping";
@@ -130,7 +130,7 @@ pub mod code {
     pub const START_FAILED: &str = "start_failed";
     /// A stop or a force was asked for while the start was under way, and took its place.
     pub const START_ABANDONED: &str = "start_abandoned";
-    /// The manager stopped while a start was recorded as `spawning`; it's never retried
+    /// The Overwatch stopped while a start was recorded as `spawning`; it's never retried
     /// (`conan-recovery.md` §4.1).
     pub const START_INTERRUPTED: &str = "start_interrupted";
     /// A restart is under way and its start doesn't exist yet: a Start waits for it. Once its
@@ -144,7 +144,7 @@ pub mod code {
     pub const RESTART_START_FAILED: &str = "restart_start_failed";
     /// A stop or a force asked for during the restart took its place (`by`).
     pub const RESTART_ABANDONED: &str = "restart_abandoned";
-    /// The manager was lost before the restart's start began, and a manual restart is never
+    /// The Overwatch was lost before the restart's start began, and a manual restart is never
     /// continued by the next one (`conan-recovery.md` D6, amendment of 2026-11-08, slice 4.3
     /// opening). Start is offered instead.
     pub const RESTART_INTERRUPTED: &str = "restart_interrupted";
@@ -152,7 +152,7 @@ pub mod code {
     pub const OP_UNKNOWN: &str = "op_unknown";
 
     // The preflight's refusals. `settings_unreadable` and `modlist_unreadable` are the
-    // manager's own error codes (`error::Code`).
+    // Overwatch's own error codes (`error::Code`).
     /// A process of any kind runs from the install folder.
     pub const INSTALL_IN_USE: &str = "install_in_use";
     /// A process named like the server's programs can't be inspected: it may run from here.
@@ -162,7 +162,7 @@ pub mod code {
     pub const MOD_PATH_NOT_ABSOLUTE: &str = "mod_path_not_absolute";
     pub const MOD_MISSING: &str = "mod_missing";
     pub const MOD_UNREADABLE: &str = "mod_unreadable";
-    // `spawn_failed` and `manager_in_job` refuse a start at its spawn; they're the manager's
+    // `spawn_failed` and `overwatch_in_job` refuse a start at its spawn; they're the Overwatch's
     // own error codes (`error::Code`).
 
     // The preflight's warnings.
@@ -177,16 +177,16 @@ pub mod code {
     pub const MEMORY_UNREADABLE: &str = "memory_unreadable";
 }
 
-/// What the manager sends without being asked. TypeScript calls it `ManagerEvent` so it never
+/// What the Overwatch sends without being asked. TypeScript calls it `OverwatchEvent` so it never
 /// shadows the browser's own `Event`.
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 #[serde(tag = "event", content = "data", rename_all = "snake_case")]
-#[ts(export, export_to = "games/conan/bindings/", rename = "ManagerEvent")]
+#[ts(export, export_to = "games/conan/bindings/", rename = "OverwatchEvent")]
 pub enum Event {
     /// The whole status, after any change (`mosaic_core::conduit::client::SNAPSHOT_EVENT`).
     /// Boxed: it's several times the size of any other event.
     Snapshot(Box<Snapshot>),
-    /// A long operation under way (`gui-plumbing.md` §2): sent at every look the overwatch
+    /// A long operation under way (`gui-plumbing.md` §2): sent at every look the watchkeeper
     /// takes on its own clock while it lasts, to the clients connected then.
     OpProgress(OpProgress),
     /// A long operation has ended (`gui-plumbing.md` §2). Sent once, to the clients connected
@@ -261,8 +261,8 @@ pub struct Restarted {
     pub started: Started,
 }
 
-/// Every message this manager sends.
-pub type Message = ManagerMessage<Snapshot, Event>;
+/// Every message this Overwatch sends.
+pub type Message = OverwatchMessage<Snapshot, Event>;
 
 /// The whole status, sent in full on every change, with a revision that grows by one each
 /// time (`gui-plumbing.md` §2, "Events"). Everything a GUI shows comes from here; it
@@ -273,7 +273,7 @@ pub struct Snapshot {
     pub revision: u64,
     /// The install's final path.
     pub install: String,
-    pub manager: ManagerInfo,
+    pub overwatch: OverwatchInfo,
     pub state: State,
     /// Why the state is Unknown; for Stopping, `stopping_outside_mosaic` when the server's own
     /// log shows its exit requested and Mosaic didn't ask; what a Stalled server was doing
@@ -294,7 +294,7 @@ pub struct Snapshot {
     /// What moved in the managed run's CPU time and I/O at the latest tick; null until
     /// two samples exist or that tick's sample failed.
     pub activity: Option<Activity>,
-    /// How the last run this manager knew of ended.
+    /// How the last run this Overwatch knew of ended.
     pub last_exit: Option<ExitFacts>,
     /// With no server running, `game_0.db-wal` or `-shm` beside the world: the last exit was
     /// unclean (saves §7). What `integrity_check` found on a copy of the world with its
@@ -307,7 +307,7 @@ pub struct Snapshot {
     /// Data folders the look for moved installs couldn't check. While any are listed,
     /// `orphans` may be incomplete, and an empty list doesn't mean there are none.
     pub orphan_problems: Vec<String>,
-    /// Records the manager couldn't keep (its memoir or journal), or a ledger change it can't
+    /// Records the Overwatch couldn't keep (its memoir or journal), or a ledger change it can't
     /// yet write: an incomplete history, said out loud.
     pub record_failures: Vec<String>,
     pub can: Can,
@@ -333,14 +333,14 @@ pub enum State {
     /// The managed run is alive and its CPU time and I/O stand still; `reason` says what it
     /// was doing. Reported, never acted on: it makes force available.
     Stalled,
-    /// A server runs that this manager didn't start or can't verify. Never touched without a
+    /// A server runs that this Overwatch didn't start or can't verify. Never touched without a
     /// decision (Adopt).
     Foreign,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
-pub struct ManagerInfo {
+pub struct OverwatchInfo {
     pub version: String,
     pub pid: u32,
 }
@@ -467,12 +467,12 @@ pub struct ExitFacts {
     pub reason: Option<String>,
     pub pid: u32,
     pub created: String,
-    /// Only for an exit the manager watched (it held the process handle). An exit that
-    /// happened while no manager ran has none.
+    /// Only for an exit the Overwatch watched (it held the process handle). An exit that
+    /// happened while no Overwatch ran has none.
     pub exit_code: Option<u32>,
     /// Crash recovery may apply: only to a run Mosaic spawned.
     pub recoverable: bool,
-    /// When the manager classified it.
+    /// When the Overwatch classified it.
     pub observed: String,
     /// The stop the run ended under, when Mosaic had asked for one.
     pub op_id: Option<String>,
@@ -622,7 +622,7 @@ pub struct OrphanFacts {
 }
 
 /// Whether each action is allowed now, and if not, why. A GUI greys a control by reading
-/// this, never by working out the rule itself (`CLAUDE.md` §6.4). The manager enforces
+/// this, never by working out the rule itself (`CLAUDE.md` §6.4). The Overwatch enforces
 /// every request regardless.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
@@ -768,13 +768,13 @@ pub struct LedgerAdopted {
 }
 
 impl Snapshot {
-    /// What this manager process reports before it has reconciled with any server: revision 1,
+    /// What this Overwatch process reports before it has reconciled with any server: revision 1,
     /// state Unknown.
     pub fn opening(install: String) -> Snapshot {
         Snapshot {
             revision: 1,
             install,
-            manager: ManagerInfo { version: MANAGER_VERSION.into(), pid: std::process::id() },
+            overwatch: OverwatchInfo { version: OVERWATCH_VERSION.into(), pid: std::process::id() },
             state: State::Unknown,
             reason: Some(crate::reckoning::Unknown::Reconciling.code().into()),
             since: crate::calendar::Ticks::now().to_string(),
@@ -803,7 +803,7 @@ impl Snapshot {
 }
 
 /// Answers one request. Who may ask what is decided here; queries are answered from the
-/// snapshot, and commands go to the overwatch, which holds the state and its guards.
+/// snapshot, and commands go to the watchkeeper, which holds the state and its guards.
 pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot, orders: &Orders) -> Result<Value, Error> {
     if role == Role::Observer && !QUERIES.contains(&method) {
         return Err(Error::new(conduit_code::OBSERVER_CANNOT_COMMAND, "An observer connection can only ask for status")
@@ -847,7 +847,7 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
             let params = METHODS.op_status.params(method, params)?;
             METHODS.op_status.result(method, orders.op_status(params).await?)
         }
-        _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This manager has no method {method:?}")).with("method", method)),
+        _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This Overwatch has no method {method:?}")).with("method", method)),
     }
 }
 
@@ -869,7 +869,7 @@ mod tests {
         table.keys().cloned().collect()
     }
 
-    /// Asks with orders nobody receives: every command fails with `overwatch_unavailable`.
+    /// Asks with orders nobody receives: every command fails with `watchkeeper_unavailable`.
     async fn ask(role: Role, method: &str, params: Value) -> Result<Value, Error> {
         answer(role, method, params, &snapshot(), &Orders::unheard()).await
     }
@@ -886,7 +886,7 @@ mod tests {
 
     #[test]
     fn a_snapshot_event_has_the_envelope_s_shape_and_the_client_s_name() {
-        let message: Message = ManagerMessage::Event(Event::Snapshot(Box::new(snapshot())));
+        let message: Message = OverwatchMessage::Event(Event::Snapshot(Box::new(snapshot())));
         let wire = serde_json::to_value(&message).expect("json");
         assert_eq!(wire["type"], json!("event"));
         assert_eq!(wire["event"], json!(SNAPSHOT_EVENT));
@@ -924,9 +924,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_observer_may_ask_where_an_operation_stands() {
-        // Past the observer check, to the overwatch, which these orders never reach.
+        // Past the observer check, to the watchkeeper, which these orders never reach.
         let error = ask(Role::Observer, "op_status", json!({"op_id": "stop-1"})).await.expect_err("unheard");
-        assert_eq!(error.code, code::OVERWATCH_UNAVAILABLE);
+        assert_eq!(error.code, code::WATCHKEEPER_UNAVAILABLE);
         let error = ask(Role::Observer, "op_status", Value::Null).await.expect_err("params");
         assert_eq!(error.code, conduit_code::INVALID_PARAMS);
     }
@@ -958,14 +958,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn unknown_methods_bad_params_and_an_absent_overwatch_are_typed_errors() {
+    async fn unknown_methods_bad_params_and_an_absent_watchkeeper_are_typed_errors() {
         assert_eq!(ask(Role::Operator, "reboot", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
         assert_eq!(ask(Role::Operator, "stop", json!({"now": true})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "force_stop", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
-        assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unheard").code, code::OVERWATCH_UNAVAILABLE);
+        assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unheard").code, code::WATCHKEEPER_UNAVAILABLE);
         assert_eq!(ask(Role::Operator, "snapshot", json!({"x": 1})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "adopt", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         let error = ask(Role::Operator, "adopt", json!({"pid": 7, "created": "x"})).await.expect_err("unheard");
-        assert_eq!(error.code, code::OVERWATCH_UNAVAILABLE);
+        assert_eq!(error.code, code::WATCHKEEPER_UNAVAILABLE);
     }
 }

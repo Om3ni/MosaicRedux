@@ -1,5 +1,5 @@
 [package]
-name = "mosaic-conan"
+name = "conan-dlo"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -10,8 +10,10 @@ workspace = true
 [lib]
 path = "src/lib.rs"
 
+# DLO: Dev Launch Overwatch, the name the user gave the program (`conan-lifecycle.md`,
+# amendment of 2026-11-18, the rename).
 [[bin]]
-name = "mosaic-conan"
+name = "DLO"
 path = "src/main.rs"
 
 # Test fixture only: a stand-in for the stub and the server process. Never shipped.

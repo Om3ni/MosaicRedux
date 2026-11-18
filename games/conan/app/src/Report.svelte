@@ -1,6 +1,6 @@
-<!-- What the manager reports about the install, shown as it reports it: the server, the operation
+<!-- What the Overwatch reports about the install, shown as it reports it: the server, the operation
      under way, how the last run ended (always beside Stopped: `gui-plumbing.md`, amendment of
-     2026-10-25, exit classes), an unclean world, and records the manager couldn't keep. -->
+     2026-10-25, exit classes), an unclean world, and records the Overwatch couldn't keep. -->
 <script lang="ts">
   import Facts, { type FactRow } from "@mosaic/ui/components/Facts.svelte";
   import Panel from "@mosaic/ui/components/Panel.svelte";

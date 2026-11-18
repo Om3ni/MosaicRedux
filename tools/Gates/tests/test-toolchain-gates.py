@@ -285,7 +285,7 @@ def stale_bindings_are_caught():
     )
 
     # ts-rs writes LF and the gate compares bytes, so a checkout must keep LF or every clone is stale.
-    for path in ("core/bindings/ManagerMessage.ts", "games/conan/bindings/Snapshot.ts"):
+    for path in ("core/bindings/OverwatchMessage.ts", "games/conan/bindings/Snapshot.ts"):
         attributes = subprocess.run(["git", "check-attr", "eol", "--", path], cwd=REPO, capture_output=True, text=True, check=False)
         assert attributes.stdout.strip().endswith("eol: lf"), f"{path} is not checked out as LF:\n{attributes.stdout}{attributes.stderr}"
 

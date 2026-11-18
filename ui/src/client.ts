@@ -1,4 +1,4 @@
-// The window's one connection to a manager (`gui-plumbing.md` §2 and §5): its calls, its
+// The window's one connection to an Overwatch (`gui-plumbing.md` §2 and §5): its calls, its
 // snapshot and its events, whatever carries them. A GUI renders what this holds and computes
 // nothing about the server (`CLAUDE.md` §6.4). The transport is each app's own, relayed by its
 // shell; `ui/` never imports Tauri.
@@ -6,36 +6,36 @@
 import type { ConduitError } from "../../core/bindings/ConduitError";
 import type { Delivery } from "../../core/bindings/Delivery";
 
-/** What a transport delivers, in order: the manager's welcome, its events, and the loss of the
+/** What a transport delivers, in order: the Overwatch's welcome, its events, and the loss of the
  * connection; after a loss, a new welcome starts again. Generated from the shell's own type
  * (`mosaic_core::conduit::relay`), so the two can't disagree. */
 export type { Delivery };
 
 export interface Transport {
-  /** One request. Resolves with the manager's result; rejects with a `ConduitError`, the
-   * manager's or the transport's own. */
+  /** One request. Resolves with the Overwatch's result; rejects with a `ConduitError`, the
+   * Overwatch's or the transport's own. */
   call(method: string, params: unknown): Promise<unknown>;
   /** Every delivery from now on. Returns how to stop listening. */
   listen(deliver: (delivery: Delivery) => void): () => void;
 }
 
-/** A manager's method table, as its bindings declare it: each method's params and result. */
+/** An Overwatch's method table, as its bindings declare it: each method's params and result. */
 export type MethodTable = { [method: string]: { params: unknown; result: unknown } };
 
 /** A snapshot this client can order: each carries a revision that grows by one per change. */
 export type Revisioned = { revision: number };
 
-/** Where the connection stands. Unreachable holds no snapshot: a lost manager's last word is
+/** Where the connection stands. Unreachable holds no snapshot: a lost Overwatch's last word is
  * never shown as its state (`CLAUDE.md` §11 case 3). */
 export type Connection<S> =
   | { status: "connecting" }
-  | { status: "connected"; managerVersion: string; snapshot: S }
+  | { status: "connected"; overwatchVersion: string; snapshot: S }
   | { status: "unreachable"; error: ConduitError };
 
 /** The code a snapshot that can't be ordered fails the connection with. */
 export const MALFORMED_SNAPSHOT = "malformed_snapshot";
 
-export class ManagerClient<M extends MethodTable, S extends Revisioned> {
+export class OverwatchClient<M extends MethodTable, S extends Revisioned> {
   #transport: Transport;
   #connection: Connection<S> = { status: "connecting" };
   #watchers = new Set<(connection: Connection<S>) => void>();
@@ -58,13 +58,13 @@ export class ManagerClient<M extends MethodTable, S extends Revisioned> {
     return () => this.#watchers.delete(run);
   }
 
-  /** Every event but snapshots (`op_progress`, `op_done`, …), as the manager sent it. */
+  /** Every event but snapshots (`op_progress`, `op_done`, …), as the Overwatch sent it. */
   onEvent(listener: (event: string, data: unknown) => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
   }
 
-  /** One request to the manager, typed by its method table. Rejects with a `ConduitError`. */
+  /** One request to the Overwatch, typed by its method table. Rejects with a `ConduitError`. */
   async call<K extends keyof M & string>(method: K, params: M[K]["params"]): Promise<M[K]["result"]> {
     return typed<M[K]["result"]>(await this.#transport.call(method, params));
   }
@@ -79,9 +79,9 @@ export class ManagerClient<M extends MethodTable, S extends Revisioned> {
     switch (delivery.kind) {
       case "welcome": {
         const snapshot = ordered<S>(delivery.snapshot);
-        // A new welcome is a new connection, perhaps to a new manager whose revisions start
+        // A new welcome is a new connection, perhaps to a new Overwatch whose revisions start
         // again from 1: its snapshot stands whatever came before.
-        this.#set(snapshot === undefined ? malformed() : { status: "connected", managerVersion: delivery.manager_version, snapshot });
+        this.#set(snapshot === undefined ? malformed() : { status: "connected", overwatchVersion: delivery.overwatch_version, snapshot });
         return;
       }
       case "event":
@@ -98,7 +98,7 @@ export class ManagerClient<M extends MethodTable, S extends Revisioned> {
   }
 
   /** A newer snapshot replaces the one held; an older one, overtaken, is passed over. A gap in
-   * revisions means changes went by unseen, so the manager is asked for its snapshot again
+   * revisions means changes went by unseen, so the Overwatch is asked for its snapshot again
    * (§2): each snapshot is whole, and the newest one stands. */
   #snapshot(data: unknown): void {
     const current = this.#connection;
@@ -119,7 +119,7 @@ export class ManagerClient<M extends MethodTable, S extends Revisioned> {
     try {
       fetched = await this.#transport.call("snapshot", null);
     } catch (failure) {
-      // A manager that can't say its status can't be shown as having one.
+      // An Overwatch that can't say its status can't be shown as having one.
       if (!isConduitError(failure)) throw failure;
       this.#set({ status: "unreachable", error: failure });
       return;
@@ -144,9 +144,9 @@ export function isConduitError(value: unknown): value is ConduitError {
   return typeof value.code === "string" && typeof value.message === "string" && typeof value.params === "object" && value.params !== null;
 }
 
-/** The one place a value from the manager is given its type (`gui-plumbing.md`, amendment of
- * 2026-10-25, typed payloads, item 1). Parsed JSON has no type; the manager's generated
- * bindings say what it sent, and the manager validates every request it receives. */
+/** The one place a value from the Overwatch is given its type (`gui-plumbing.md`, amendment of
+ * 2026-10-25, typed payloads, item 1). Parsed JSON has no type; the Overwatch's generated
+ * bindings say what it sent, and the Overwatch validates every request it receives. */
 function typed<T>(value: unknown): T {
   return value as T;
 }
@@ -160,6 +160,6 @@ function ordered<S extends Revisioned>(value: unknown): S | undefined {
 function malformed<S>(): Connection<S> {
   return {
     status: "unreachable",
-    error: { code: MALFORMED_SNAPSHOT, params: {}, message: "The manager sent a status this window can't read" },
+    error: { code: MALFORMED_SNAPSHOT, params: {}, message: "The Overwatch sent a status this window can't read" },
   };
 }

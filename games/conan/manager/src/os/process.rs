@@ -208,7 +208,7 @@ impl Process {
     }
 
     /// The exit code of a process that has exited. Only a holder of a handle at exit can read
-    /// it (`conan-recovery.md` §2.6), which is why the overwatch keeps one.
+    /// it (`conan-recovery.md` §2.6), which is why the watchkeeper keeps one.
     pub fn exit_code(&self) -> Result<u32> {
         let mut code = 0u32;
         // SAFETY: an open handle with the query right, and a valid out-pointer.

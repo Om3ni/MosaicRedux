@@ -3,7 +3,7 @@
 //! verified (`docs/design/conan-lifecycle.md` §4), and the explicit force
 //! (`conan-lifecycle.md`, amendment of 2026-10-26, items 1–4; `conan-recovery.md` §4.2 and
 //! its amendment of the same date). The stand-in plays the server, with the variations that
-//! make each path happen; every manager keeps its records in a scratch `LOCALAPPDATA`.
+//! make each path happen; every Overwatch keeps its records in a scratch `LOCALAPPDATA`.
 
 mod common;
 mod helm;
@@ -13,7 +13,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
-use common::Manager;
+use common::Overwatch;
 use helm::{PATIENCE, adopted, connect, journal, journal_events, ledger, on_server, quarters, settle, state_is};
 use mosaic_core::conduit::client::Client;
 use serde_json::{Value, json};
@@ -51,15 +51,15 @@ async fn op_done(client: &mut Client, op_id: &Value) -> Value {
     waited.await.expect("the stop never finished")
 }
 
-/// Adopts the stage's server, waits until `ready` holds, and stops it. Returns the manager,
+/// Adopts the stage's server, waits until `ready` holds, and stops it. Returns the Overwatch,
 /// the connection and the stop's reply.
-async fn adopt_and_stop(stage: &Stage, ready: impl Fn(&Value) -> bool) -> (Manager, Client, Value) {
-    let (manager, mut client) = adopted(stage).await;
+async fn adopt_and_stop(stage: &Stage, ready: impl Fn(&Value) -> bool) -> (Overwatch, Client, Value) {
+    let (overwatch, mut client) = adopted(stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, ready).await;
     let requested = client.call("stop", Value::Null).await.expect("stop");
     assert_eq!(requested["joined"], json!(false));
-    (manager, client, requested)
+    (overwatch, client, requested)
 }
 
 fn assay_copies_left(install: &Path) -> usize {
@@ -70,7 +70,7 @@ fn assay_copies_left(install: &Path) -> usize {
 async fn a_stop_is_verified_by_the_clean_exit_and_the_assay() {
     let stage = stage_with_world(&[]);
     let world_before = fs::read(stage.world()).expect("read world");
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let running = settle(&mut client, snapshot, state_is("running")).await;
     assert_eq!(running["can"]["stop"], json!({"allowed": true, "reason": null}));
@@ -95,7 +95,7 @@ async fn a_stop_is_verified_by_the_clean_exit_and_the_assay() {
 
     let ledger = ledger(&stage.root);
     assert_eq!((ledger["run"].clone(), ledger["stop"].clone()), (Value::Null, Value::Null));
-    assert_eq!((ledger["format"].clone(), ledger["last_exit"]["op_id"].clone()), (json!(mosaic_conan::ledger::FORMAT), op_id.clone()));
+    assert_eq!((ledger["format"].clone(), ledger["last_exit"]["op_id"].clone()), (json!(conan_dlo::ledger::FORMAT), op_id.clone()));
     let events = journal_events(&stage.root);
     // This stand-in exits the moment its window goes, so whether a look catches the stop
     // acknowledged before the exit is chance: it isn't asserted here (the long teardown and
@@ -107,7 +107,7 @@ async fn a_stop_is_verified_by_the_clean_exit_and_the_assay() {
     assert_eq!(assayed["result"], json!("sound"), "{assayed}");
     assert_eq!(assay_copies_left(&stage.root), 0, "the copy is removed");
     assert_eq!(fs::read(stage.world()).expect("read world"), world_before, "the world itself is never written");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -115,7 +115,7 @@ async fn a_long_silent_teardown_is_seen_through_without_a_clock() {
     // Seven seconds at one busy core with no I/O and no log line: more than twice the looks
     // Stalled would need, were CPU not counted as progress.
     let stage = stage_with_world(&[("STANDIN_TEARDOWN_MS", "7000")]);
-    let (manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let stopping = settle(&mut client, snapshot, |seen| seen["stop"]["acknowledged"] == json!(true)).await;
@@ -153,7 +153,7 @@ async fn a_long_silent_teardown_is_seen_through_without_a_clock() {
     assert!(progress.iter().all(|seen| seen["op_id"] == op_id && seen["kind"] == json!("stop") && seen["acknowledged"] == json!(true)));
     assert!(progress.iter().any(|seen| seen["activity"] == json!({"cpu": true, "io": false})), "{progress:?}");
     assert_eq!(journal_events(&stage.root).iter().filter(|event| *event == "stop_requested").count(), 1);
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -162,7 +162,7 @@ async fn a_stop_is_acknowledged_by_the_server_s_log_while_its_window_stays() {
     // WM_CLOSE and kept its control window for 65 s more (`docs/evidence/conan-start-2026-11-08.md`,
     // finding 6).
     let stage = stage_with_world(&[("STANDIN_WINDOW_LINGERS", "1")]);
-    let (manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
     let mark = ledger(&stage.root)["stop"]["log_mark"].as_u64().expect("the log's length, recorded with the stop");
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
@@ -186,14 +186,14 @@ async fn a_stop_is_acknowledged_by_the_server_s_log_while_its_window_stays() {
     let outcome = op_done(&mut client, &op_id).await;
     assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
     assert_eq!(journal_events(&stage.root).iter().filter(|event| *event == "stop_acknowledged").count(), 1);
-    drop(manager);
+    drop(overwatch);
 }
 
 /// Stops a server booted with `variations` and returns how the stop ended, with the stage.
 async fn stop_outcome(stage: Stage) -> (Value, Stage) {
-    let (manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let outcome = op_done(&mut client, &requested["op_id"]).await;
-    drop(manager);
+    drop(overwatch);
     (outcome, stage)
 }
 
@@ -233,7 +233,7 @@ async fn a_world_that_fails_its_integrity_check_leaves_the_stop_unverified() {
 #[tokio::test]
 async fn a_server_that_hangs_after_close_is_stalled_and_only_a_named_force_ends_it() {
     let stage = stage_with_world(&[("STANDIN_HANG_ON_CLOSE", "1")]);
-    let (manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let stalled = settle(&mut client, snapshot, state_is("stalled")).await;
@@ -253,13 +253,13 @@ async fn a_server_that_hangs_after_close_is_stalled_and_only_a_named_force_ends_
     assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_unverified"), json!("forced")));
     assert_eq!((outcome["crash_record"].clone(), outcome["recoverable"].clone()), (Value::Null, json!(false)));
     assert!(journal_events(&stage.root).iter().any(|event| event == "force_requested"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_server_with_no_control_window_is_refused_a_stop_and_may_be_forced() {
     let stage = stage_with_world(&[("STANDIN_NO_WINDOW", "1")]);
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let windowless = settle(&mut client, snapshot, |seen| {
         seen["reason"] == json!("alive_no_control_window") && seen["can"]["force_stop"]["allowed"] == json!(true)
@@ -273,13 +273,13 @@ async fn a_server_with_no_control_window_is_refused_a_stop_and_may_be_forced() {
     assert_eq!(forced["joined"], json!(false));
     let outcome = op_done(&mut client, &forced["op_id"]).await;
     assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_unverified"), json!("forced")));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_window_that_ignores_close_is_a_stop_under_way_and_is_not_forced_while_busy() {
     let stage = stage_with_world(&[("STANDIN_IGNORE_CLOSE", "1")]);
-    let (manager, mut client, _) = adopt_and_stop(&stage, state_is("running")).await;
+    let (overwatch, mut client, _) = adopt_and_stop(&stage, state_is("running")).await;
     // More looks than Stalled needs: the server keeps working, so it isn't Stalled, and the
     // stop isn't acknowledged because the window stays.
     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -287,54 +287,54 @@ async fn a_window_that_ignores_close_is_a_stop_under_way_and_is_not_forced_while
     assert_eq!(snapshot["state"], json!("stopping"));
     assert_eq!(snapshot["stop"]["acknowledged"], json!(false));
     assert_eq!(snapshot["can"]["force_stop"]["reason"], json!("not_stalled"));
-    assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_reposted"), "a stop this manager posted isn't re-posted");
-    drop(manager);
+    assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_reposted"), "a stop this Overwatch posted isn't re-posted");
+    drop(overwatch);
 }
 
 #[tokio::test]
-async fn a_stop_under_way_survives_a_manager_restart_and_is_verified_by_the_next() {
+async fn a_stop_under_way_survives_an_overwatch_restart_and_is_verified_by_the_next() {
     let stage = stage_with_world(&[("STANDIN_TEARDOWN_MS", "6000")]);
-    let (mut manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (mut overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, |seen| seen["stop"]["acknowledged"] == json!(true)).await;
-    manager.kill();
+    overwatch.kill();
 
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopping = settle(&mut client, snapshot, state_is("stopping")).await;
     assert_eq!(stopping["stop"]["op_id"], op_id, "the same stop, from the record");
     let outcome = op_done(&mut client, &op_id).await;
     assert_eq!(outcome["class"], json!("stopped_by_mosaic"));
-    assert_eq!(outcome["exit_code"], json!(0), "the new manager watched the exit by its handle");
-    drop(manager);
+    assert_eq!(outcome["exit_code"], json!(0), "the new Overwatch watched the exit by its handle");
+    drop(overwatch);
 }
 
 #[tokio::test]
-async fn a_stop_that_finishes_while_no_manager_runs_is_verified_when_one_returns() {
+async fn a_stop_that_finishes_while_no_overwatch_runs_is_verified_when_one_returns() {
     let mut stage = stage_with_world(&[("STANDIN_TEARDOWN_MS", "1500")]);
-    let (mut manager, _lost, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (mut overwatch, _lost, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
-    manager.kill();
+    overwatch.kill();
     assert_eq!(stage.stub.wait().expect("the stub exits with its server").code(), Some(0));
 
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
     let last = &stopped["last_exit"];
     assert_eq!((last["class"].clone(), last["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
     assert_eq!((last["op_id"].clone(), last["exit_code"].clone()), (op_id, Value::Null), "nobody held a handle at the exit");
     assert!(journal_events(&stage.root).iter().any(|event| event == "run_exited_unwatched"));
-    drop(manager);
+    drop(overwatch);
 }
 
-/// Adopts the stage's server, then kills the manager and plants a prepared stop in its
+/// Adopts the stage's server, then kills the Overwatch and plants a prepared stop in its
 /// ledger. This is also the durable state after a failed post whose rollback write failed.
 async fn lose_a_stop(stage: &Stage) -> String {
-    let (mut manager, mut client) = adopted(stage).await;
+    let (mut overwatch, mut client) = adopted(stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
-    manager.kill();
+    overwatch.kill();
     let mut planted = ledger(&stage.root);
     let op_id = "stop-134000000000000000".to_string();
     planted["stop"] = json!({"op_id": op_id, "requested_at": "2026-10-26T00:00:00.0000000Z", "acknowledged": false});
@@ -346,8 +346,8 @@ async fn lose_a_stop(stage: &Stage) -> String {
 async fn a_prepared_stop_is_withdrawn_without_an_automatic_post() {
     let stage = stage_with_world(&[]);
     let op_id = lose_a_stop(&stage).await;
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let running = settle(&mut client, snapshot, |seen| seen["state"] == json!("running") && seen["stop"].is_null()).await;
     assert_eq!(running["can"]["stop"]["allowed"], json!(true));
     assert_eq!(ledger(&stage.root)["stop"], Value::Null);
@@ -357,28 +357,28 @@ async fn a_prepared_stop_is_withdrawn_without_an_automatic_post() {
     // A withdrawn stop leaves no last_exit; op_status answers for it (`conan-recovery.md` §5).
     let status = helm::op_status(&mut client, &json!(op_id)).await.expect("op_status");
     assert_eq!((status["kind"].clone(), status["outcome"]["err"]["code"].clone()), (json!("stop"), json!("stop_not_delivered")), "{status}");
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_prepared_stop_the_server_took_is_delivered_by_its_log_not_withdrawn() {
-    // A manager lost between WM_CLOSE and writing its confirmation leaves the stop prepared.
+    // An Overwatch lost between WM_CLOSE and writing its confirmation leaves the stop prepared.
     // The server took it: its log says so after the stop's mark while its window stays, as the
     // server Mosaic started on 2026-11-08 kept its window for 65 s
     // (`docs/evidence/conan-start-2026-11-08.md`, finding 6).
     let stage = stage_with_world(&[("STANDIN_WINDOW_LINGERS", "1")]);
-    let (mut manager, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (mut overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, |seen| seen["stop"]["acknowledged"] == json!(true)).await;
-    manager.kill();
+    overwatch.kill();
     let mut planted = ledger(&stage.root);
     planted["stop"]["posted"] = json!(false);
     planted["stop"]["acknowledged"] = json!(false);
     fs::write(quarters(&stage.root).join("ledger.json"), planted.to_string()).expect("lose the confirmation");
 
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let taken = |seen: &Value| seen["state"] == json!("stopping") && seen["stop"]["acknowledged"] == json!(true);
     let stopping = settle(&mut client, snapshot, taken).await;
     assert_eq!(stopping["stop"]["op_id"], op_id, "the same stop, from the record");
@@ -396,33 +396,33 @@ async fn a_prepared_stop_the_server_took_is_delivered_by_its_log_not_withdrawn()
     fs::write(stage.root.join(r"ConanSandbox\Saved\standin-release"), b"").expect("release the window");
     let outcome = op_done(&mut client, &op_id).await;
     assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_by_mosaic"), Value::Null));
-    assert_eq!(outcome["exit_code"], json!(0), "the new manager watched the exit by its handle");
-    drop(manager);
+    assert_eq!(outcome["exit_code"], json!(0), "the new Overwatch watched the exit by its handle");
+    drop(overwatch);
 }
 
 #[tokio::test]
-async fn a_confirmed_post_stays_in_flight_across_a_manager_restart() {
+async fn a_confirmed_post_stays_in_flight_across_an_overwatch_restart() {
     let stage = stage_with_world(&[("STANDIN_IGNORE_CLOSE", "1")]);
-    let (mut manager, _client, requested) = adopt_and_stop(&stage, state_is("running")).await;
+    let (mut overwatch, _client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
     assert_eq!(ledger(&stage.root)["stop"]["posted"], json!(true), "the successful post is durable");
-    manager.kill();
+    overwatch.kill();
 
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let stopping = settle(&mut client, snapshot, state_is("stopping")).await;
     assert_eq!(stopping["stop"]["op_id"], op_id);
     assert_eq!(ledger(&stage.root)["stop"]["posted"], json!(true));
     assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_reposted"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn a_failed_initial_post_is_withdrawn_and_never_reposted() {
     // Two control windows: which one to close would be a guess, so every post fails.
     let stage = stage_with_world(&[("STANDIN_TWO_WINDOWS", "1")]);
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     settle(&mut client, snapshot, state_is("foreign")).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let adopted = on_server(&mut client, "adopt", &snapshot).await.expect("adopt");
@@ -434,7 +434,7 @@ async fn a_failed_initial_post_is_withdrawn_and_never_reposted() {
     assert_eq!(refused.code, "os_call");
     assert_eq!(ledger(&stage.root)["stop"], Value::Null, "nothing claimed");
     assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_reposted"));
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
@@ -442,7 +442,7 @@ async fn a_server_running_from_the_install_at_the_exit_leaves_the_stop_unverifie
     // The stand-in's clean exit, with another server from the install running by then: it
     // would hold the world, so its files can't speak for the run that ended.
     let mut stage = stage_with_world(&[("STANDIN_TEARDOWN_MS", "3000")]);
-    let (manager, mut client) = adopted(&stage).await;
+    let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     settle(&mut client, snapshot, state_is("running")).await;
     stage.run_second_server();
@@ -452,14 +452,14 @@ async fn a_server_running_from_the_install_at_the_exit_leaves_the_stop_unverifie
     assert_eq!(outcome["exit_code"], json!(0), "a clean exit, not a crash");
     assert!(!journal_events(&stage.root).iter().any(|event| event == "world_assayed"), "no copy is made of a world in use");
     assert_eq!(assay_copies_left(&stage.root), 0);
-    drop(manager);
+    drop(overwatch);
 }
 
 #[tokio::test]
 async fn stop_and_force_refuse_a_foreign_server_and_touch_nothing() {
     let stage = stage_with_world(&[]);
-    let manager = Manager::start_at(stage.root.clone());
-    let (mut client, snapshot) = connect(&manager).await;
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, snapshot) = connect(&overwatch).await;
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
     assert_eq!(foreign["can"]["stop"]["reason"], json!("not_managed"));
     assert_eq!(foreign["can"]["force_stop"]["reason"], json!("not_managed"));
@@ -468,5 +468,5 @@ async fn stop_and_force_refuse_a_foreign_server_and_touch_nothing() {
     let still = client.call("snapshot", Value::Null).await.expect("snapshot");
     assert_eq!((still["state"].clone(), still["server"]["pid"].clone()), (json!("foreign"), json!(stage.server_pid)));
     assert_eq!(ledger(&stage.root)["stop"], Value::Null);
-    drop(manager);
+    drop(overwatch);
 }

@@ -1,7 +1,7 @@
 @echo off
 rem Every test in every workspace member. Usage: cargo-test.bat [workspace root]
 rem First under cargo; then every test marked #[ignore], directly, outside cargo's own job
-rem (outside-cargo.py): a manager starts a server only outside any job that could end it.
+rem (outside-cargo.py): an Overwatch starts a server only outside any job that could end it.
 setlocal
 set "ROOT=%~1"
 if "%ROOT%"=="" set "ROOT=%~dp0..\.."

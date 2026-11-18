@@ -3,8 +3,8 @@ import type { ExitClass } from "./ExitClass";
 
 export type ExitFacts = { class: ExitClass, reason: string | null, pid: number, created: string, 
 /**
- * Only for an exit the manager watched (it held the process handle). An exit that
- * happened while no manager ran has none.
+ * Only for an exit the Overwatch watched (it held the process handle). An exit that
+ * happened while no Overwatch ran has none.
  */
 exit_code: number | null, 
 /**
@@ -12,7 +12,7 @@ exit_code: number | null,
  */
 recoverable: boolean, 
 /**
- * When the manager classified it.
+ * When the Overwatch classified it.
  */
 observed: string, 
 /**

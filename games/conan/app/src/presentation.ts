@@ -1,5 +1,5 @@
 // How Conan's states and exit classes look: a word and a tone for each. Presentation only: what
-// the state is, and what it allows, comes from the manager (`CLAUDE.md` §6.4).
+// the state is, and what it allows, comes from the Overwatch (`CLAUDE.md` §6.4).
 
 import type { Tone } from "@mosaic/ui/theme/tones.ts";
 

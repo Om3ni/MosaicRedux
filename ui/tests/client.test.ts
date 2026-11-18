@@ -1,11 +1,11 @@
-// The manager client's rules, against a transport the test drives: a lost manager is never shown
+// The Overwatch client's rules, against a transport the test drives: a lost Overwatch is never shown
 // with a state, a newer snapshot replaces the one held, an overtaken one doesn't, and a gap in
-// revisions asks the manager again.
+// revisions asks the Overwatch again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ConduitError } from "../../core/bindings/ConduitError";
-import { type Connection, type Delivery, MALFORMED_SNAPSHOT, ManagerClient, type Transport, isConduitError } from "../src/client.ts";
+import { type Connection, type Delivery, MALFORMED_SNAPSHOT, OverwatchClient, type Transport, isConduitError } from "../src/client.ts";
 
 type Snap = { revision: number; state: string };
 type Methods = {
@@ -40,9 +40,9 @@ function error(code: string, message = code): ConduitError {
   return { code, params: {}, message };
 }
 
-function connected(transport: Scripted, revision = 4, state = "running"): ManagerClient<Methods, Snap> {
-  const client = new ManagerClient<Methods, Snap>(transport);
-  transport.send({ kind: "welcome", manager_version: "2.0.0", snapshot: { revision, state } });
+function connected(transport: Scripted, revision = 4, state = "running"): OverwatchClient<Methods, Snap> {
+  const client = new OverwatchClient<Methods, Snap>(transport);
+  transport.send({ kind: "welcome", overwatch_version: "2.0.0", snapshot: { revision, state } });
   return client;
 }
 
@@ -56,28 +56,28 @@ const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 test("a client is connecting until the welcome, then holds its snapshot", () => {
   const transport = new Scripted();
-  const client = new ManagerClient<Methods, Snap>(transport);
+  const client = new OverwatchClient<Methods, Snap>(transport);
   const seen: string[] = [];
   client.subscribe((connection) => seen.push(connection.status));
   assert.equal(client.connection.status, "connecting");
-  transport.send({ kind: "welcome", manager_version: "2.0.0", snapshot: { revision: 1, state: "stopped" } });
+  transport.send({ kind: "welcome", overwatch_version: "2.0.0", snapshot: { revision: 1, state: "stopped" } });
   assert.deepEqual(snapshotOf(client.connection), { revision: 1, state: "stopped" });
   assert.deepEqual(seen, ["connecting", "connected"]);
 });
 
-test("a lost manager leaves no state behind, and a new welcome starts again from its revision", () => {
+test("a lost Overwatch leaves no state behind, and a new welcome starts again from its revision", () => {
   const transport = new Scripted();
   const client = connected(transport, 40);
   transport.send({ kind: "lost", error: error("transport", "The pipe closed") });
   assert.deepEqual(client.connection, { status: "unreachable", error: error("transport", "The pipe closed") });
-  // A restarted manager counts from 1 again: its welcome stands.
-  transport.send({ kind: "welcome", manager_version: "2.0.1", snapshot: { revision: 1, state: "unknown" } });
+  // A restarted Overwatch counts from 1 again: its welcome stands.
+  transport.send({ kind: "welcome", overwatch_version: "2.0.1", snapshot: { revision: 1, state: "unknown" } });
   assert.equal(versionOf(client.connection), "2.0.1");
   assert.equal(snapshotOf(client.connection).revision, 1);
 });
 
 function versionOf(connection: Connection<Snap>): string | undefined {
-  return connection.status === "connected" ? connection.managerVersion : undefined;
+  return connection.status === "connected" ? connection.overwatchVersion : undefined;
 }
 
 test("a newer snapshot replaces the one held and an overtaken one is passed over", () => {
@@ -91,7 +91,7 @@ test("a newer snapshot replaces the one held and an overtaken one is passed over
   assert.equal(transport.calls.length, 0, "no gap, nothing asked");
 });
 
-test("a gap in revisions asks the manager for its snapshot, and the newest stands", async () => {
+test("a gap in revisions asks the Overwatch for its snapshot, and the newest stands", async () => {
   const transport = new Scripted();
   const client = connected(transport, 4);
   transport.answers.set("snapshot", () => Promise.resolve({ revision: 9, state: "stopped" }));
@@ -102,13 +102,13 @@ test("a gap in revisions asks the manager for its snapshot, and the newest stand
   assert.deepEqual(snapshotOf(client.connection), { revision: 9, state: "stopped" });
 });
 
-test("a resync the manager can't answer makes it unreachable, never quietly kept", async () => {
+test("a resync the Overwatch can't answer makes it unreachable, never quietly kept", async () => {
   const transport = new Scripted();
   const client = connected(transport, 4);
-  transport.answers.set("snapshot", () => Promise.reject(error("overwatch_unavailable")));
+  transport.answers.set("snapshot", () => Promise.reject(error("watchkeeper_unavailable")));
   transport.send({ kind: "event", event: "snapshot", data: { revision: 8, state: "running" } });
   await settled();
-  assert.deepEqual(client.connection, { status: "unreachable", error: error("overwatch_unavailable") });
+  assert.deepEqual(client.connection, { status: "unreachable", error: error("watchkeeper_unavailable") });
 });
 
 test("a snapshot with no revision to order it fails the connection loudly", () => {
@@ -117,8 +117,8 @@ test("a snapshot with no revision to order it fails the connection loudly", () =
   transport.send({ kind: "event", event: "snapshot", data: { state: "running" } });
   const connection = client.connection;
   assert.equal(connection.status === "unreachable" && connection.error.code, MALFORMED_SNAPSHOT);
-  const fresh = new ManagerClient<Methods, Snap>(transport);
-  transport.send({ kind: "welcome", manager_version: "2.0.0", snapshot: "nonsense" });
+  const fresh = new OverwatchClient<Methods, Snap>(transport);
+  transport.send({ kind: "welcome", overwatch_version: "2.0.0", snapshot: "nonsense" });
   assert.equal(fresh.connection.status, "unreachable");
 });
 

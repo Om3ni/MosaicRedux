@@ -1,5 +1,5 @@
 //! Test fixture only, never shipped: stands in for Conan's stub and server, so the
-//! manager's tests observe real processes without a real server.
+//! Overwatch's tests observe real processes without a real server.
 //!
 //!   conan-standin stub <server-program>   starts <server-program> as the server and exits
 //!                                         with its exit code, as the real stub does
@@ -22,7 +22,7 @@
 //!                                         and `-shm` removed, exit code 0.
 //!   conan-standin idle                    runs until its stdin closes
 //!   ConanSandboxServer.exe -Port=<n> -QueryPort=<n>
-//!                                         as a manager starts the real stub: by its own name,
+//!                                         as an Overwatch starts the real stub: by its own name,
 //!                                         with Conan's arguments. It starts the server beside
 //!                                         it as the real stub does (`ConanSandbox`, then the
 //!                                         arguments), waits, and exits with its code; the
@@ -47,7 +47,7 @@
 //!                              no I/O, never exits
 //!   STANDIN_DIE_ON_CLOSE=<n>   after the window goes, exit at once with code n: no
 //!                              `Log file closed`, `-wal`/`-shm` left behind
-//!   STANDIN_TWO_WINDOWS=1      open two control windows, so a manager can't choose one to
+//!   STANDIN_TWO_WINDOWS=1      open two control windows, so an Overwatch can't choose one to
 //!                              post its stop to: every post fails
 //!   STANDIN_BOOT_MS=<n>        announce the ports only n ms after the window opens: a
 //!                              boot, while the window's heartbeat goes on
@@ -71,9 +71,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use mosaic_conan::assay;
-use mosaic_conan::calendar::Ticks;
-use mosaic_conan::install::{CONTROL_WINDOW_CLASS, SERVER, STUB};
+use conan_dlo::assay;
+use conan_dlo::calendar::Ticks;
+use conan_dlo::install::{CONTROL_WINDOW_CLASS, SERVER, STUB};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -95,7 +95,7 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
             io::stdin().read_to_end(&mut Vec::new())?;
             Ok(ExitCode::SUCCESS)
         }
-        // As a manager starts it: by its own name, with Conan's arguments.
+        // As an Overwatch starts it: by its own name, with Conan's arguments.
         _ => as_launched(&args),
     }
 }
@@ -107,7 +107,7 @@ struct Asked {
     query: u16,
 }
 
-/// The stand-in started the way a manager starts a server: the stub by its own name, with
+/// The stand-in started the way an Overwatch starts a server: the stub by its own name, with
 /// `-Port=` and `-QueryPort=`, which it passes on to its server as the real stub does, after
 /// `ConanSandbox`.
 fn as_launched(args: &[OsString]) -> Result<ExitCode, Box<dyn Error>> {
@@ -348,10 +348,10 @@ static LOG: OnceLock<Arc<Mutex<Log>>> = OnceLock::new();
 /// WM_CLOSE has been taken, and the window is kept until the release (STANDIN_WINDOW_LINGERS).
 static LINGERING: AtomicBool = AtomicBool::new(false);
 const HEARTBEAT_MS: u32 = 250;
-/// Exit code when the stand-in can't write the line a manager will look for.
+/// Exit code when the stand-in can't write the line an Overwatch will look for.
 const LOG_UNWRITABLE: i32 = 4;
 
-/// One byte of I/O: progress a manager can see. A failed write only skips a beat.
+/// One byte of I/O: progress an Overwatch can see. A failed write only skips a beat.
 fn beat() {
     if let Some(saved) = SAVED.get()
         && let Ok(mut file) = OpenOptions::new().create(true).append(true).open(saved.join("standin-heartbeat"))

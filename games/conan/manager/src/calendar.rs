@@ -1,4 +1,4 @@
-//! Civil time: the calendar behind every timestamp the manager writes or reads. Time here
+//! Civil time: the calendar behind every timestamp the Overwatch writes or reads. Time here
 //! orders evidence and stamps records; it never triggers anything (`CLAUDE.md` §2).
 
 use std::fmt;
@@ -40,7 +40,7 @@ impl Ticks {
 }
 
 impl From<std::time::SystemTime> for Ticks {
-    /// A file time as std reports it. Times before 1970 don't occur for the manager's files.
+    /// A file time as std reports it. Times before 1970 don't occur for the Overwatch's files.
     fn from(time: std::time::SystemTime) -> Ticks {
         let since = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         Ticks(DAYS_1601_TO_1970 as u64 * TICKS_PER_DAY + since.as_secs() * TICKS_PER_SECOND + u64::from(since.subsec_nanos() / 100))

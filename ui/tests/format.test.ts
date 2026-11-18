@@ -20,7 +20,7 @@ test("elapsed time, to its two largest units", () => {
   const from = "2026-11-18T01:16:30.0770201Z";
   const at = (seconds: number) => Date.parse(from) + seconds * 1000;
   assert.equal(elapsed(from, at(0.4)), "just now");
-  assert.equal(elapsed(from, at(-30)), "just now", "a clock behind the manager's never reads negative");
+  assert.equal(elapsed(from, at(-30)), "just now", "a clock behind the Overwatch's never reads negative");
   assert.equal(elapsed(from, at(12)), "12 s");
   assert.equal(elapsed(from, at(3 * 60 + 5)), "3 min");
   assert.equal(elapsed(from, at(2 * 3600)), "2 h");

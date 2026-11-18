@@ -1,5 +1,5 @@
-//! The Conan manager. So far: read-only facts about the processes running from one install
-//! (build plan Phase 1); the manager process itself, with its claim on the install, its pipe
+//! The Conan Overwatch. So far: read-only facts about the processes running from one install
+//! (build plan Phase 1); the Overwatch process itself, with its claim on the install, its pipe
 //! and handshake (slice 2.1); the install's state, reckoned from its records and the world
 //! and kept true, with Adopt (slice 2.3); Stop, verified by the clean exit sequence (slice
 //! 3.1); the explicit force (slice 3.2); the start preflight (slice 4.1); Start, with its stub
@@ -23,7 +23,7 @@ pub mod memoir;
 pub mod modlist;
 pub mod muster;
 pub mod os;
-pub mod overwatch;
+pub mod watchkeeper;
 pub mod protocol;
 pub mod pulse;
 pub mod quarters;

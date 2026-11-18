@@ -1,11 +1,11 @@
-<!-- The Conan window: one install at a time, chosen from the installs the managers keep records
-     for, shown as its manager reports it. Closing the window, or choosing another install,
-     leaves every manager and server as it is (`CLAUDE.md` §3). A manager that can't be reached is
+<!-- The Conan window: one install at a time, chosen from the installs the Overwatches keep records
+     for, shown as its Overwatch reports it. Closing the window, or choosing another install,
+     leaves every Overwatch and server as it is (`CLAUDE.md` §3). An Overwatch that can't be reached is
      shown as Unknown, never with its last state (`CLAUDE.md` §11 case 3). -->
 <script lang="ts">
   import { onDestroy } from "svelte";
 
-  import { type Connection, ManagerClient } from "@mosaic/ui/client.ts";
+  import { type Connection, OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
   import Picker, { type PickerItem } from "@mosaic/ui/components/Picker.svelte";
   import StatusPill from "@mosaic/ui/components/StatusPill.svelte";
@@ -39,7 +39,7 @@
 
   let roster = $state<Roster | undefined>();
   let selected = $state<string | undefined>();
-  let client = $state<ManagerClient<Methods, Snapshot> | undefined>();
+  let client = $state<OverwatchClient<Methods, Snapshot> | undefined>();
   let connection = $state<Connection<Snapshot>>({ status: "connecting" });
   /** A display clock, for "for 3 min": it decides nothing (`CLAUDE.md` §2). */
   let now = $state(Date.now());
@@ -64,7 +64,7 @@
   const snapshot = $derived(connection.status === "connected" ? connection.snapshot : undefined);
   const look = $derived(snapshot ? stateLook(snapshot.state) : stateLook("unknown"));
   const meta = $derived.by(() => {
-    if (!snapshot) return connection.status === "connecting" ? "reaching the manager" : "manager not reachable";
+    if (!snapshot) return connection.status === "connecting" ? "reaching the Overwatch" : "Overwatch not reachable";
     if (snapshot.state === "stopped" && snapshot.last_exit) return exitPhrase(snapshot.last_exit.class);
     return snapshot.reason ? codeWords(snapshot.reason) : `for ${elapsed(snapshot.since, now)}`;
   });
@@ -95,10 +95,10 @@
       return;
     }
     stopWatching = watched.stop;
-    const opened = new ManagerClient<Methods, Snapshot>(watched.transport);
+    const opened = new OverwatchClient<Methods, Snapshot>(watched.transport);
     opened.subscribe((latest) => (connection = latest));
     // An operation this window asked for is said when it ends, once; the others (a restart's
-    // own stop and start, another client's) are the manager's to report.
+    // own stop and start, another client's) are the Overwatch's to report.
     opened.onEvent((event, data) => {
       if (event !== "op_done") return;
       const told = tidings(data);
@@ -108,7 +108,7 @@
   }
 
   async function add() {
-    const added = await run(addInstall, { ok: "Install added: its manager is running" });
+    const added = await run(addInstall, { ok: "Install added: its Overwatch is running" });
     if (added) await refresh(added);
   }
 
@@ -139,14 +139,14 @@
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>
       <div class={placeholderTitle}>No install yet</div>
-      <p>Choose a Conan Exiles dedicated server folder. Mosaic starts its manager, which watches it from then on.</p>
+      <p>Choose a Conan Exiles dedicated server folder. Mosaic starts its Overwatch, which watches it from then on.</p>
       <Button variant="primary" onclick={() => void add()}>Add an install…</Button>
     </main>
   {:else if connection.status === "unreachable"}
     <main class={placeholder}>
-      <div class={placeholderTitle}>Manager not reachable</div>
+      <div class={placeholderTitle}>Overwatch not reachable</div>
       <p>{connection.error.message}</p>
-      <p>The server's state isn't known while its manager can't be reached. Closing this window changes nothing for the server.</p>
+      <p>The server's state isn't known while its Overwatch can't be reached. Closing this window changes nothing for the server.</p>
       {#if selected}
         {@const again = selected}
         <Button onclick={() => void select(again)}>Try again</Button>
@@ -154,14 +154,14 @@
     </main>
   {:else}
     <main class={placeholder}>
-      <div class={placeholderTitle}>Reaching the manager…</div>
+      <div class={placeholderTitle}>Reaching the Overwatch…</div>
     </main>
   {/if}
 
   <footer class={statusStrip}>
     {#if chosen}<span class={stripMono}>{chosen.install}</span>{/if}
     <span class={spacer}></span>
-    {#if connection.status === "connected"}<span>manager {connection.managerVersion}</span>{/if}
+    {#if connection.status === "connected"}<span>Overwatch {connection.overwatchVersion}</span>{/if}
   </footer>
 </div>
 

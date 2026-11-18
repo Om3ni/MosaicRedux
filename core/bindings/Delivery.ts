@@ -4,4 +4,4 @@ import type { ConduitError } from "./ConduitError";
 /**
  * One thing the window hears, in order. After a loss, a new welcome starts again.
  */
-export type Delivery = { "kind": "welcome", manager_version: string, snapshot: unknown, } | { "kind": "event", event: string, data: unknown, } | { "kind": "lost", error: ConduitError, };
+export type Delivery = { "kind": "welcome", overwatch_version: string, snapshot: unknown, } | { "kind": "event", event: string, data: unknown, } | { "kind": "lost", error: ConduitError, };

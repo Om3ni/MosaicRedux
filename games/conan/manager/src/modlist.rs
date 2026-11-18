@@ -1,5 +1,5 @@
 //! The mod list: `ConanSandbox\Mods\modlist.txt`, one absolute `.pak` path per line, read by
-//! the server at boot (`docs/evidence/conan-mods.md` finding 1). It is the truth; the manager
+//! the server at boot (`docs/evidence/conan-mods.md` finding 1). It is the truth; the Overwatch
 //! keeps no second list (`conan-mods.md` §1). Slice 4.1 reads it to prove every line resolves
 //! before a start. 9.1 extends this reader (Workshop and local entries); there is never a second.
 

@@ -36,14 +36,14 @@ CLEAN_TREE = {
     ),
     "hub/src-tauri/src/main.rs": "use tauri::AppHandle;\n",
     "games/conan/manager/Cargo.toml": (
-        '[package]\nname = "mosaic-conan"\n\n[dependencies]\nmosaic-core = { path = "../../../core" }\n'
+        '[package]\nname = "conan-dlo"\n\n[dependencies]\nmosaic-core = { path = "../../../core" }\n'
     ),
     "games/conan/manager/src/lib.rs": "use mosaic_core::neutral;\n",
     "games/conan/app/package.json": json.dumps(
         {"name": "@mosaic/conan-app", "dependencies": {"@mosaic/ui": "*", "@tauri-apps/api": "2"}}
     ),
     "games/conan/app/src/main.ts": "import { glow } from '@mosaic/ui';\nimport { invoke } from '@tauri-apps/api/core';\n",
-    "games/conan/app/src-tauri/src/main.rs": "use tauri::AppHandle;\nuse mosaic_conan::lifecycle;\n",
+    "games/conan/app/src-tauri/src/main.rs": "use tauri::AppHandle;\nuse conan_dlo::lifecycle;\n",
     "games/zomboid/manager/Cargo.toml": '[package]\nname = "mosaic-zomboid"\n',
     "games/zomboid/manager/src/lib.rs": "pub fn policy() {}\n",
 }
@@ -51,8 +51,8 @@ CLEAN_TREE = {
 # (planted files, the reason check-layers must report)
 LAYER_CASES = [
     ({"core/src/lib.rs": "// Conan policy must not enter core\n"}, "game name conan"),
-    ({"core/src/lib.rs": "use mosaic_conan::lifecycle;\n"}, "game name conan"),
-    ({"core/src/lib.rs": "use mosaic_conan::lifecycle;\n"}, "core must not reach game conan"),
+    ({"core/src/lib.rs": "use conan_dlo::lifecycle;\n"}, "game name conan"),
+    ({"core/src/lib.rs": "use conan_dlo::lifecycle;\n"}, "core must not reach game conan"),
     ({"core/tests/startup.rs": "// a conan fixture\n"}, "game name conan"),
     ({"ui/src/status.ts": "export const isConanRunning = false;\n"}, "game name conan"),
     ({"hub/src/main.ts": "import { x } from '../../games/conan/app/src/main';\n"}, "hub must not reach game conan"),
@@ -60,11 +60,11 @@ LAYER_CASES = [
     ({"ui/src/client.ts": "import {\n  lamp,\n} from '@mosaic/hub';\n"}, "ui must not reach hub"),
     ({"ui/src/client.ts": "const hub = await import('@mosaic/hub');\n"}, "ui must not reach hub"),
     ({"games/conan/app/src/main.ts": "import { lamp } from '@mosaic/hub';\n"}, "game conan must not reach hub"),
-    ({"games/zomboid/manager/src/lib.rs": "use mosaic_conan::lifecycle;\n"}, "crosses game boundary"),
+    ({"games/zomboid/manager/src/lib.rs": "use conan_dlo::lifecycle;\n"}, "crosses game boundary"),
     ({"games/conan/app/src/main.ts": "import '../../../zomboid/app/src/policy';\n"}, "crosses game boundary"),
     (
-        {"core/Cargo.toml": '[package]\nname = "mosaic-core"\n\n[dependencies]\nmosaic-conan = { path = "../games/conan/manager" }\n'},
-        "core must not reach game conan (dependency mosaic-conan)",
+        {"core/Cargo.toml": '[package]\nname = "mosaic-core"\n\n[dependencies]\nconan-dlo = { path = "../games/conan/manager" }\n'},
+        "core must not reach game conan (dependency conan-dlo)",
     ),
     (
         {
@@ -84,7 +84,7 @@ LAYER_CASES = [
     ({"core/src/lib.rs": "use tauri::AppHandle;\n"}, "Tauri outside GUI shell"),
     ({"games/conan/manager/src/app/mod.rs": "use tauri::AppHandle;\n"}, "Tauri outside GUI shell"),
     (
-        {"games/conan/manager/Cargo.toml": '[package]\nname = "mosaic-conan"\n\n[dependencies]\ntauri = "2"\n'},
+        {"games/conan/manager/Cargo.toml": '[package]\nname = "conan-dlo"\n\n[dependencies]\ntauri = "2"\n'},
         "Tauri outside GUI shell (dependency tauri)",
     ),
     (

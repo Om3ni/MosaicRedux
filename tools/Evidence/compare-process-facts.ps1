@@ -1,6 +1,6 @@
 # Read-only: what Windows itself reports about the processes running from a Conan install,
-# through paths independent of mosaic-conan (WMI for processes, the NetTCPIP cmdlets for
-# ports, a separate EnumWindows). Used to check `mosaic-conan status` (build plan 1.3).
+# through paths independent of DLO (WMI for processes, the NetTCPIP cmdlets for
+# ports, a separate EnumWindows). Used to check `DLO status` (build plan 1.3).
 # Starts, stops and changes nothing.
 param([Parameter(Mandatory = $true)][string]$Install)
 

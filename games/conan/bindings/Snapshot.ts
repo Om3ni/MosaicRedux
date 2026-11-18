@@ -4,8 +4,8 @@ import type { AssayFacts } from "./AssayFacts";
 import type { Can } from "./Can";
 import type { ExitFacts } from "./ExitFacts";
 import type { LedgerFacts } from "./LedgerFacts";
-import type { ManagerInfo } from "./ManagerInfo";
 import type { OrphanFacts } from "./OrphanFacts";
+import type { OverwatchInfo } from "./OverwatchInfo";
 import type { RestartFacts } from "./RestartFacts";
 import type { ServerFacts } from "./ServerFacts";
 import type { StartFacts } from "./StartFacts";
@@ -21,7 +21,7 @@ export type Snapshot = { revision: number,
 /**
  * The install's final path.
  */
-install: string, manager: ManagerInfo, state: State, 
+install: string, overwatch: OverwatchInfo, state: State, 
 /**
  * Why the state is Unknown; for Stopping, `stopping_outside_mosaic` when the server's own
  * log shows its exit requested and Mosaic didn't ask; what a Stalled server was doing
@@ -56,7 +56,7 @@ restart: RestartFacts | null,
  */
 activity: Activity | null, 
 /**
- * How the last run this manager knew of ended.
+ * How the last run this Overwatch knew of ended.
  */
 last_exit: ExitFacts | null, 
 /**
@@ -76,7 +76,7 @@ orphans: Array<OrphanFacts>,
  */
 orphan_problems: Array<string>, 
 /**
- * Records the manager couldn't keep (its memoir or journal), or a ledger change it can't
+ * Records the Overwatch couldn't keep (its memoir or journal), or a ledger change it can't
  * yet write: an incomplete history, said out loud.
  */
 record_failures: Array<string>, can: Can, };

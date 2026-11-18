@@ -3,7 +3,7 @@
 //! read, and each becomes a refusal or a warning, never something worked around. It changes
 //! nothing. `gather` reads the machine; `judge` is the rule, pure, so it's tested without one.
 //!
-//! The world's check is the overwatch's to make, since it keeps the latest result
+//! The world's check is the watchkeeper's to make, since it keeps the latest result
 //! (`Watchkeeper::unclean_world`); it arrives here as a fact.
 
 use mosaic_core::conduit::Error as WireError;
@@ -419,7 +419,7 @@ mod tests {
     #[test]
     fn a_ledger_that_cant_be_read_refuses_rather_than_reading_as_no_run_watched() {
         let mut facts = clear();
-        facts.footprint = Err(WireError::new("ledger_unreadable", "The manager's ledger can't be read"));
+        facts.footprint = Err(WireError::new("ledger_unreadable", "The Overwatch's ledger can't be read"));
         let preflight = judge(facts);
         assert!(!preflight.clear);
         assert_eq!(codes(&preflight.refusals), ["ledger_unreadable"]);

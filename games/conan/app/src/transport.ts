@@ -17,7 +17,7 @@ const DELIVERY_EVENT = "conduit";
 export type Watched = { transport: Transport; stop: () => void };
 
 /** Starts watching an install: the window listens first, then asks the shell to watch, so the
- * manager's welcome is never missed. Deliveries about any other install are passed over: they
+ * Overwatch's welcome is never missed. Deliveries about any other install are passed over: they
  * belong to a watch the window has left. */
 export async function watch(install: string): Promise<Watched> {
   let deliver: ((delivery: Delivery) => void) | undefined;
@@ -41,12 +41,12 @@ export async function watch(install: string): Promise<Watched> {
   return { transport, stop: unlisten };
 }
 
-/** The installs the managers keep records for. */
+/** The installs the Overwatches keep records for. */
 export function installs(): Promise<Roster> {
   return invoke<Roster>("installs");
 }
 
-/** Asks for a folder and starts its manager. The new install's id, or null if the picker was
+/** Asks for a folder and starts its Overwatch. The new install's id, or null if the picker was
  * closed. */
 export function addInstall(): Promise<string | null> {
   return invoke<string | null>("add_install");

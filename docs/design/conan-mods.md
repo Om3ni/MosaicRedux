@@ -136,3 +136,11 @@ marked Decided. ❓ marks a point still open, with a recommendation.
    drag or by position number (12, 31); the list as cards (13).
 
 `CLAUDE.md` §11 case 7 is unchanged: nothing is written while the server runs.
+
+## Amendment — user decisions, 2026-11-18, later: the manager is the Overwatch (step A1)
+
+What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.exe` (it was
+`mosaic-conan.exe`), its crate `conan-dlo`, and the module `overwatch.rs` is `watchkeeper.rs`.
+The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
+the data folder and every record on disk are unchanged. The text above keeps the old names as
+history. Details: `conan-lifecycle.md`, amendment of the same date.

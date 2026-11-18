@@ -2,10 +2,10 @@
 //! relieved (`conan-lifecycle.md` §5; `conan-recovery.md` §4.3 and its amendment of 2026-11-08,
 //! slice 4.3 opening). A restart is an ordinary stop, verified, then an ordinary start, each
 //! with its own record and `op_id`; the relief decides only whether the start follows, and how
-//! the restart ends. Pure: the overwatch reads the facts, makes the writes and says the outcome.
+//! the restart ends. Pure: the watchkeeper reads the facts, makes the writes and says the outcome.
 //!
 //! - No verified stop, no start: the restart halts, and the server stays stopped.
-//! - A manual restart whose manager was lost before its start began is never continued (D6,
+//! - A manual restart whose Overwatch was lost before its start began is never continued (D6,
 //!   extended). Every restart is manual until slice 10.1.
 //! - A start already begun is seen to its end as any start is (D5), and the restart ends with it.
 
@@ -23,11 +23,11 @@ pub enum Step {
     Wait,
     /// Begin its start. Its start's own guard and preflight still judge the install.
     Start,
-    /// Its manager was lost before its start began: it ends, and no start follows.
+    /// Its Overwatch was lost before its start began: it ends, and no start follows.
     Interrupt,
 }
 
-/// The restart's next step. `ours`: this manager process recorded it, so it has watched its
+/// The restart's next step. `ours`: this Overwatch process recorded it, so it has watched its
 /// stop throughout. `verdict` is the install's state at the latest look.
 pub fn next(restart: &RestartRecord, verdict: &Verdict, ours: bool) -> Step {
     match (restart.stage, ours) {
@@ -120,7 +120,7 @@ pub fn abandoned(restart: &RestartRecord, by: &str) -> OpDone {
 pub fn interrupted(restart: &RestartRecord) -> OpDone {
     let error = WireError::new(
         code::RESTART_INTERRUPTED,
-        "The manager was lost before the restart's start began; Start not resumed automatically. Start the server to finish it",
+        "The Overwatch was lost before the restart's start began; Start not resumed automatically. Start the server to finish it",
     )
     .with("stage", restart.stage.as_str())
     .with("stop", &restart.stop);
@@ -189,13 +189,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_manager_that_recorded_a_restart_ever_starts_its_server() {
+    fn only_the_overwatch_that_recorded_a_restart_ever_starts_its_server() {
         for stage in [RestartStage::Stopping, RestartStage::Stopped] {
-            // D6, extended: found by another manager before its start began.
+            // D6, extended: found by another Overwatch before its start began.
             assert_eq!(next(&restart(stage), &Verdict::Stopped, false), Step::Interrupt, "{stage:?}");
         }
         assert_eq!(next(&restart(RestartStage::Stopping), &Verdict::Stopping, true), Step::Wait, "its stop is under way");
-        // A start already begun is seen through by whichever manager finds it (D5).
+        // A start already begun is seen through by whichever Overwatch finds it (D5).
         assert_eq!(next(&restart(RestartStage::Starting), &Verdict::Starting, false), Step::Wait);
         assert_eq!(next(&restart(RestartStage::Starting), &Verdict::Starting, true), Step::Wait);
     }

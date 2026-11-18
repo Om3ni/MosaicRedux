@@ -4,7 +4,7 @@ import type { OpProgress } from "./OpProgress";
 import type { Snapshot } from "./Snapshot";
 
 /**
- * What the manager sends without being asked. TypeScript calls it `ManagerEvent` so it never
+ * What the Overwatch sends without being asked. TypeScript calls it `OverwatchEvent` so it never
  * shadows the browser's own `Event`.
  */
-export type ManagerEvent = { "event": "snapshot", "data": Snapshot } | { "event": "op_progress", "data": OpProgress } | { "event": "op_done", "data": OpDone };
+export type OverwatchEvent = { "event": "snapshot", "data": Snapshot } | { "event": "op_progress", "data": OpProgress } | { "event": "op_done", "data": OpDone };

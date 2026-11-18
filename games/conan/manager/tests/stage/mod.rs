@@ -1,6 +1,6 @@
 //! The stage: a scratch install with the stand-in (`src/bin/conan-standin.rs`) running as its
-//! stub and server, so the manager's tests observe real processes, windows, ports, logs and
-//! world files without a real server. Test-only, it can do what the manager never may:
+//! stub and server, so the Overwatch's tests observe real processes, windows, ports, logs and
+//! world files without a real server. Test-only, it can do what the Overwatch never may:
 //! close the stand-in's window or terminate it.
 // Each test file includes this module and uses only part of it.
 #![allow(dead_code)]
@@ -12,9 +12,9 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, MutexGuard};
 
-use mosaic_conan::census;
-use mosaic_conan::install::Install;
-use mosaic_conan::os::process::{self, Opened};
+use conan_dlo::census;
+use conan_dlo::install::Install;
+use conan_dlo::os::process::{self, Opened};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
@@ -80,7 +80,7 @@ impl Stage {
     }
 
     /// A second process running the server's program from the install, idle: it opens
-    /// nothing, but a manager can't tell it from a server holding the world.
+    /// nothing, but an Overwatch can't tell it from a server holding the world.
     pub fn run_second_server(&mut self) -> u32 {
         let child = Command::new(self.root.join(SERVER)).arg("idle").stdin(Stdio::piped()).spawn().expect("start a second server");
         let pid = child.id();
@@ -88,7 +88,7 @@ impl Stage {
         pid
     }
 
-    /// A stub started suspended and never resumed: the leftover of a spawn the manager
+    /// A stub started suspended and never resumed: the leftover of a spawn the Overwatch
     /// didn't finish (`conan-recovery.md` §4.1).
     pub fn suspended_stub(&mut self) -> u32 {
         let child = Command::new(self.root.join("ConanSandboxServer.exe"))
@@ -149,7 +149,7 @@ impl Drop for Stage {
     }
 }
 
-/// An install laid out with the stand-in and nothing running, for a manager to start it
+/// An install laid out with the stand-in and nothing running, for an Overwatch to start it
 /// itself. It holds the stage lock, as a running stage does, and when it's dropped it ends
 /// whatever runs from the install, whoever started it.
 pub struct EmptyStage {
@@ -164,7 +164,7 @@ impl EmptyStage {
         EmptyStage { _one_at_a_time: one_at_a_time, root: lay_out(), others: Vec::new() }
     }
 
-    /// A stub created suspended with a start's arguments, as a manager that stopped between
+    /// A stub created suspended with a start's arguments, as an Overwatch that stopped between
     /// recording a start and resuming its stub would leave it: its PID and its first thread.
     pub fn suspended_stub(&mut self, ports: [u16; 2]) -> (u32, u32) {
         let child = Command::new(self.root.join("ConanSandboxServer.exe"))
@@ -290,7 +290,7 @@ fn install_standin(at: &Path) {
     fs::copy(env!("CARGO_BIN_EXE_conan-standin"), at).expect("copy the stand-in");
 }
 
-/// Test-only: ends a stand-in process. The manager itself never holds this right.
+/// Test-only: ends a stand-in process. The Overwatch itself never holds this right.
 pub fn terminate(pid: u32) {
     terminate_with(pid, 1);
 }

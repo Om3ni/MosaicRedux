@@ -7,10 +7,10 @@ mod common;
 use std::ffi::OsString;
 
 use common::{remove_install, scratch_install, scratch_memoir};
-use mosaic_conan::bulletin::Bulletin;
-use mosaic_conan::overwatch::Orders;
-use mosaic_conan::protocol::Snapshot;
-use mosaic_conan::switchboard::Switchboard;
+use conan_dlo::bulletin::Bulletin;
+use conan_dlo::watchkeeper::Orders;
+use conan_dlo::protocol::Snapshot;
+use conan_dlo::switchboard::Switchboard;
 use mosaic_core::conduit::Role;
 use mosaic_core::conduit::client::Client;
 use serde_json::{Value, json};

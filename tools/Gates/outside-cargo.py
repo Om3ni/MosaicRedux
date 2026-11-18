@@ -1,10 +1,10 @@
 """Run every test marked #[ignore], directly, outside cargo's own job.
 
 Cargo runs each test inside a Windows job that forbids leaving it, and kills everything in it
-if cargo is killed. A Mosaic manager refuses to start a server inside any job that could end
-it, so the tests in which a manager really starts one are marked #[ignore] (reason: they run
+if cargo is killed. A Mosaic Overwatch refuses to start a server inside any job that could end
+it, so the tests in which an Overwatch really starts one are marked #[ignore] (reason: they run
 outside cargo's job), and this runs them: cargo builds them, then this script starts each test
-program itself, as a real manager is started. In this repository #[ignore] means exactly
+program itself, as a real Overwatch is started. In this repository #[ignore] means exactly
 that, never "skip".
 
 Usage: outside-cargo.py <workspace root>. Exit 0 when every such test passed.

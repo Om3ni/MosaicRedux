@@ -3,7 +3,7 @@ import type { Permission } from "./Permission";
 
 /**
  * Whether each action is allowed now, and if not, why. A GUI greys a control by reading
- * this, never by working out the rule itself (`CLAUDE.md` §6.4). The manager enforces
+ * this, never by working out the rule itself (`CLAUDE.md` §6.4). The Overwatch enforces
  * every request regardless.
  */
 export type Can = { adopt: Permission, discard_ledger: Permission, adopt_ledger: Permission, 

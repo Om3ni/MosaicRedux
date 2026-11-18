@@ -1,5 +1,5 @@
 #![cfg(test)]
-//! `serve`'s clean exits through the real binary: Ctrl+C, and its console closing. The manager
+//! `serve`'s clean exits through the real binary: Ctrl+C, and its console closing. The Overwatch
 //! runs inside a pseudo console (ConPTY), Windows' own way to host a console program, so both
 //! are the real console events and no window opens. Each exit must leave nothing behind: the
 //! claim released and the pipe gone (`CLAUDE.md` §3).
@@ -19,8 +19,8 @@ use std::time::Duration;
 use std::{mem, ptr};
 
 use common::{data_root, remove_install, scratch_install};
-use mosaic_conan::install::Install;
-use mosaic_conan::os::mutex;
+use conan_dlo::install::Install;
+use conan_dlo::os::mutex;
 use mosaic_core::conduit::client::open_pipe;
 use mosaic_core::conduit::code;
 use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -96,12 +96,12 @@ impl Hosted {
         // Empty standard handles, or the child takes this test's redirected ones instead of
         // the pseudo console's.
         startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-        let line = format!("\"{}\" serve --install \"{}\"", env!("CARGO_BIN_EXE_mosaic-conan"), install.display());
+        let line = format!("\"{}\" serve --install \"{}\"", env!("CARGO_BIN_EXE_DLO"), install.display());
         let mut command: Vec<u16> = line.encode_utf16().chain(Some(0)).collect();
         let environment = environment_with_data_root(&data_root(&install));
         let mut info = PROCESS_INFORMATION::default();
         // A child inherits its parent's "ignore Ctrl+C" flag, and this test's own launcher can
-        // set it; then the manager never sees the Ctrl+C typed below. Clear it so the child
+        // set it; then the Overwatch never sees the Ctrl+C typed below. Clear it so the child
         // starts as from an ordinary console.
         // SAFETY: a null handler with FALSE only clears this process's ignore flag.
         assert_ne!(unsafe { SetConsoleCtrlHandler(None, 0) }, 0, "clear the Ctrl+C ignore flag");
@@ -128,7 +128,7 @@ impl Hosted {
         let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
         drop(unsafe { OwnedHandle::from_raw_handle(info.hThread) });
 
-        // The console's output must be drained, or the manager blocks writing to it.
+        // The console's output must be drained, or the Overwatch blocks writing to it.
         let output_text = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&output_text);
         let mut output = File::from(output);
@@ -159,7 +159,7 @@ impl Hosted {
     }
 
     /// Waits, bounded, until the console shows `text`. The console passes output on a moment
-    /// after the manager writes it, so this also covers what it wrote just before exiting.
+    /// after the Overwatch writes it, so this also covers what it wrote just before exiting.
     fn wait_for_output(&self, text: &str) {
         for _ in 0..1_000 {
             if self.output().contains(text) {
@@ -167,7 +167,7 @@ impl Hosted {
             }
             thread::sleep(Duration::from_millis(10));
         }
-        panic!("the manager never said {text:?}:\n{}", self.output());
+        panic!("the Overwatch never said {text:?}:\n{}", self.output());
     }
 
     fn has_exited(&self) -> bool {
@@ -175,12 +175,12 @@ impl Hosted {
         unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_OBJECT_0 }
     }
 
-    /// Presses Ctrl+C in the manager's console.
+    /// Presses Ctrl+C in the Overwatch's console.
     fn press_ctrl_c(&mut self) {
         self.input.write_all(b"\x03").expect("type Ctrl+C");
     }
 
-    /// Closes the manager's console, as closing its window would.
+    /// Closes the Overwatch's console, as closing its window would.
     fn close_console(&mut self) {
         if let Some(console) = self.console.take() {
             // SAFETY: created above and closed only here.
@@ -188,11 +188,11 @@ impl Hosted {
         }
     }
 
-    /// Waits, bounded, for the manager to exit, and returns its exit code.
+    /// Waits, bounded, for the Overwatch to exit, and returns its exit code.
     fn exit_code(&self) -> u32 {
         // SAFETY: the process handle is open.
         let waited = unsafe { WaitForSingleObject(self.process.as_raw_handle(), 15_000) };
-        assert_ne!(waited, WAIT_TIMEOUT, "the manager didn't exit:\n{}", self.output());
+        assert_ne!(waited, WAIT_TIMEOUT, "the Overwatch didn't exit:\n{}", self.output());
         let mut code = 0u32;
         // SAFETY: an open process handle and a valid out-pointer.
         assert_ne!(unsafe { GetExitCodeProcess(self.process.as_raw_handle(), &mut code) }, 0, "exit code");
@@ -202,10 +202,10 @@ impl Hosted {
     /// The claim is released and the pipe is gone.
     async fn assert_left_nothing_behind(&self) {
         let install = Install::open(&self.install).expect("open install");
-        assert!(!mutex::exists(&install.manager_mutex_name().expect("mutex name")).expect("probe the claim"), "the claim is released");
-        let pipe = install.manager_pipe_name().expect("pipe name");
+        assert!(!mutex::exists(&install.overwatch_mutex_name().expect("mutex name")).expect("probe the claim"), "the claim is released");
+        let pipe = install.overwatch_pipe_name().expect("pipe name");
         let gone = open_pipe(&pipe).await.expect_err("the pipe is gone");
-        assert_eq!(gone.code, code::MANAGER_NOT_RUNNING);
+        assert_eq!(gone.code, code::OVERWATCH_NOT_RUNNING);
     }
 }
 
@@ -242,19 +242,19 @@ fn environment_with_data_root(data: &Path) -> Vec<u16> {
 }
 
 #[tokio::test]
-async fn ctrl_c_stops_the_manager_cleanly_and_releases_everything() {
-    let mut manager = Hosted::start();
-    manager.press_ctrl_c();
-    assert_eq!(manager.exit_code(), 0, "{}", manager.output());
-    manager.wait_for_output("manager: stopping on Ctrl+C");
-    manager.wait_for_output("manager: released");
-    manager.assert_left_nothing_behind().await;
+async fn ctrl_c_stops_the_overwatch_cleanly_and_releases_everything() {
+    let mut overwatch = Hosted::start();
+    overwatch.press_ctrl_c();
+    assert_eq!(overwatch.exit_code(), 0, "{}", overwatch.output());
+    overwatch.wait_for_output("Overwatch: stopping on Ctrl+C");
+    overwatch.wait_for_output("Overwatch: released");
+    overwatch.assert_left_nothing_behind().await;
 }
 
 #[tokio::test]
-async fn closing_the_console_stops_the_manager_cleanly_and_releases_everything() {
-    let mut manager = Hosted::start();
-    manager.close_console();
-    assert_eq!(manager.exit_code(), 0, "{}", manager.output());
-    manager.assert_left_nothing_behind().await;
+async fn closing_the_console_stops_the_overwatch_cleanly_and_releases_everything() {
+    let mut overwatch = Hosted::start();
+    overwatch.close_console();
+    assert_eq!(overwatch.exit_code(), 0, "{}", overwatch.output());
+    overwatch.assert_left_nothing_behind().await;
 }

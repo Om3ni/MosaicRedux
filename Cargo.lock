@@ -369,6 +369,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "conan-dlo"
+version = "2.0.0"
+dependencies = [
+ "mosaic-core",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha1_smol",
+ "tokio",
+ "ts-rs",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1940,24 +1954,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "mosaic-conan"
-version = "2.0.0"
-dependencies = [
- "mosaic-core",
- "rusqlite",
- "serde",
- "serde_json",
- "sha1_smol",
- "tokio",
- "ts-rs",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "mosaic-conan-app"
 version = "2.0.0"
 dependencies = [
- "mosaic-conan",
+ "conan-dlo",
  "mosaic-core",
  "serde",
  "serde_json",
