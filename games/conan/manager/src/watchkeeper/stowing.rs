@@ -152,6 +152,40 @@ impl Watchkeeper {
         outcome
     }
 
+    // ---- the archive of Conan's backups ------------------------------------------------
+
+    /// Copies Conan's backups into the hold's archive before the next boot can thin them (saves
+    /// amendment of 2026-11-18, later still): at every stop, once the run has ended, and before
+    /// every start. Never in the way: whatever fails is said, journaled and shown in the
+    /// snapshot until a pass goes cleanly, and the stop or start carries on.
+    pub(super) fn archive_conan_backups(&mut self, when: &str) {
+        let problems = match self.archive_pass(when) {
+            Ok(problems) => problems,
+            Err(error) => vec![error.to_string()],
+        };
+        if problems.is_empty() {
+            self.archive_problem = None;
+            return;
+        }
+        for problem in &problems {
+            self.memoir.note(format!("watchkeeper: archiving Conan's backups ({when}): {problem}"));
+        }
+        self.record("conan_backups_archive_failed", json!({"when": when, "problems": problems}));
+        self.archive_problem = Some(format!("archiving Conan's backups ({when}): {}", problems.join("; ")));
+    }
+
+    fn archive_pass(&mut self, when: &str) -> crate::error::Result<Vec<String>> {
+        let keep = crate::standing_orders::read(&self.quarters)?.archive_keep;
+        if census::world_occupied(&self.install)? {
+            return Ok(vec!["a server from the install is running, so its backups aren't read now".into()]);
+        }
+        let archived = Hold::of(&self.install).archive(keep)?;
+        if !archived.copied.is_empty() || !archived.pruned.is_empty() {
+            self.record("conan_backups_archived", json!({"when": when, "copied": archived.copied, "pruned": archived.pruned, "keep": keep}));
+        }
+        Ok(archived.problems)
+    }
+
     // ---- interrupted mounts and wipes --------------------------------------------------
 
     /// A mount or wipe the last Overwatch didn't finish, picked up as `conan-recovery.md` D7
@@ -231,6 +265,7 @@ impl Watchkeeper {
             incomplete: listing.incomplete,
             not_slots: listing.unreadable.into_iter().map(|(name, problem)| NotASlot { name, problem }).collect(),
             conan_backups: listing.conan_backups.iter().map(ConanBackupFacts::from).collect(),
+            archive: listing.archive.iter().map(ConanBackupFacts::from).collect(),
             server_build: hold.server_build(),
         })
     }
@@ -268,10 +303,11 @@ impl Watchkeeper {
     /// slot, and the source goes into its place. Each stage is on record before its side
     /// effect. A refusal before the move leaves the record as it was.
     pub(super) fn mount(&mut self, params: MountParams) -> Answer<Mounted> {
-        let source = match (params.slot.clone(), params.conan_backup.clone()) {
-            (Some(slot), None) => Source::Slot(slot),
-            (None, Some(file)) => Source::ConanBackup(file),
-            _ => return Err(WireError::new(conduit_code::INVALID_PARAMS, "Name exactly one source: slot or conan_backup")),
+        let source = match (params.slot.clone(), params.conan_backup.clone(), params.archived.clone()) {
+            (Some(slot), None, None) => Source::Slot(slot),
+            (None, Some(file), None) => Source::ConanBackup(file),
+            (None, None, Some(file)) => Source::Archived(file),
+            _ => return Err(WireError::new(conduit_code::INVALID_PARAMS, "Name exactly one source: slot, conan_backup or archived")),
         };
         self.settle_snapshot();
         self.may_touch_world(Some(StowageKind::Mount)).map_err(refusal)?;
@@ -348,7 +384,7 @@ impl Watchkeeper {
         let installed = hold.server_build();
         let other_build = match source {
             Source::Slot(_) => prepared.server_build.is_none() || installed.is_none() || prepared.server_build != installed,
-            Source::ConanBackup(_) => prepared.upgrade,
+            Source::ConanBackup(_) | Source::Archived(_) => prepared.upgrade,
         };
         if other_build && !params.accept_other_build {
             return Err(WireError::new(code::OTHER_BUILD, format!("{} may be from another server build", source.describe()))

@@ -68,7 +68,10 @@ target\debug\DLO.exe delete-slot --install <Conan install folder> --name <slot n
 ```
 
 A verified stop, and a clean exit from outside Mosaic, are copied into a slot by themselves
-(the newest 20 are kept). A mount and a wipe first move the world into a new slot. A source or
+(the newest 20 are kept). At every stop and before every start, Conan's own rolling backups
+are copied into `Mosaic-Backups\conan-archive`, before the next boot thins them; the newest
+50 are kept, or the number in `settings.json`'s `archive_keep` (0 turns it off). An archived
+copy mounts with `--archived <file>`. A mount and a wipe first move the world into a new slot. A source or
 a world that fails its check, or a source from another server build, is refused unless the
 matching `--accept-damaged-source`, `--accept-damaged-world` or `--accept-other-build` is given.
 

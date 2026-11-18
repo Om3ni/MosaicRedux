@@ -777,6 +777,9 @@ pub struct Slots {
     pub not_slots: Vec<NotASlot>,
     /// Newest first.
     pub conan_backups: Vec<ConanBackupFacts>,
+    /// The hold's archived copies of Conan's backups, by archived name, newest first by the time
+    /// Conan wrote them (saves amendment of 2026-11-18, later still).
+    pub archive: Vec<ConanBackupFacts>,
     /// The installed server build, from Steam's manifest; null when it can't be read.
     pub server_build: Option<String>,
 }
@@ -809,7 +812,7 @@ pub struct SlotDeleted {
     pub name: String,
 }
 
-/// Exactly one source: `slot` or `conan_backup`.
+/// Exactly one source: `slot`, `conan_backup` or `archived`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
@@ -820,6 +823,9 @@ pub struct MountParams {
     /// One of Conan's backups, by its file name, as `slots` listed it.
     #[serde(default)]
     pub conan_backup: Option<String>,
+    /// An archived copy of one of Conan's backups, by its archived name, as `slots` listed it.
+    #[serde(default)]
+    pub archived: Option<String>,
     /// Go ahead although the world being replaced fails, or can't be given, its check. It's
     /// kept in its slot, marked (saves amendment of 2026-11-18, item 2).
     #[serde(default)]

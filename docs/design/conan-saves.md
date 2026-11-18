@@ -176,3 +176,28 @@ Recommended by the engineer, decided by the user, before the slot engine is buil
    a mount or wipe answers its request when it's done, with no `op_id` progress events; the server build comes from
    `steamapps\appmanifest_443030.acf` (read on the test install, 2026-11-18: `buildid`
    present), and a slot whose build couldn't be read says so, which a mount asks to confirm.
+
+## Amendment — user decisions, 2026-11-18, later still: the archive of Conan's backups
+
+Recommended by the engineer, decided by the user, after the live proof found the server thinning
+its own rolling backups at boot (`docs/evidence/conan-hold-2026-11-18.md` §4 and §6).
+
+1. **Mosaic keeps copies of Conan's own backups** in `<install>\Mosaic-Backups\conan-archive\`:
+   every rolling backup and the upgrade snapshot, each named by when Conan wrote it
+   (`game_0_backup <time>.db`, `game_0_upgrade_tags <time>.db`). A copy already archived (same
+   write time and size) isn't made twice.
+2. **Copied, never moved** (the user's request was to move them; changed on the evidence): the
+   server restores a damaged world from its own backups ("Corruption detected in game
+   database. Restoring previous backup."), so Conan's files stay exactly where it keeps them.
+3. **When:** at every stop of any kind, once the run has ended, and before every start, before
+   the stub is spawned. Both while nothing runs, and before the next boot can thin them.
+4. **How many:** `archive_keep` in the install's `settings.json`, **default 50**; **0 turns the
+   archive off.** The oldest copies beyond it are removed, from the archive only. Edited by hand
+   until a settings screen writes it, as the ports are (`conan-config.md`, amendment of
+   2026-11-01).
+5. **Never in the way:** a copy that fails doesn't block a stop or a start; it's reported,
+   journaled and shown.
+6. **Usable:** archived copies are listed with the slots and are mount sources, through the same
+   mount path and checks as Conan's own backups (§4.5).
+7. **Not built: turning the thinning off.** The server names `MaxPeriodicBackupsToKeep`, but where
+   it's read from is unknown (*verify*). Mosaic doesn't set a key it can't place.

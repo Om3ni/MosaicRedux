@@ -1,7 +1,9 @@
 //! The standing orders: Mosaic's own settings for one install, in `settings.json` in its
 //! quarters (`conan-config.md` §1 item 2, amendment of 2026-11-01). Never in the game's
-//! folders. So far they hold the instance's ports, which 4.2 passes at spawn as `-Port=` and
-//! `-QueryPort=` (`conan-lifecycle.md`, amendment of 2026-11-01, item 1).
+//! folders. They hold the instance's ports, which 4.2 passes at spawn as `-Port=` and
+//! `-QueryPort=` (`conan-lifecycle.md`, amendment of 2026-11-01, item 1), and how many copies of
+//! Conan's own backups the hold's archive keeps (`conan-saves.md` and `conan-config.md`,
+//! amendments of 2026-11-18).
 //!
 //! No file means the defaults. A file that exists but can't be read, or doesn't hold exactly
 //! this shape, is an error and never the defaults (`CLAUDE.md` §4).
@@ -20,10 +22,14 @@ const FORMAT: u32 = 1;
 /// What a server binds with no switch and no ini key (`docs/evidence/conan-ports-2026-11-01.md` §2).
 const GAME_PORT: u16 = 7777;
 const QUERY_PORT: u16 = 27015;
+/// Archived copies of Conan's backups kept when the file doesn't say (the user, 2026-11-18).
+const ARCHIVE_KEEP: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandingOrders {
     pub ports: Ports,
+    /// How many archived copies of Conan's backups to keep; 0: no archive.
+    pub archive_keep: u32,
 }
 
 /// The instance's UDP ports.
@@ -39,11 +45,17 @@ pub struct Ports {
 struct File {
     format: u32,
     ports: Ports,
+    #[serde(default = "archive_keep")]
+    archive_keep: u32,
+}
+
+fn archive_keep() -> u32 {
+    ARCHIVE_KEEP
 }
 
 impl Default for StandingOrders {
     fn default() -> StandingOrders {
-        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT } }
+        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP }
     }
 }
 
@@ -67,7 +79,7 @@ pub fn read(quarters: &Quarters) -> Result<StandingOrders> {
     if game == query {
         return Err(invalid(format!("names port {game} as both the game and the query port")).with("port", game));
     }
-    Ok(StandingOrders { ports: file.ports })
+    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep })
 }
 
 #[cfg(test)]
@@ -77,7 +89,7 @@ mod tests {
     #[test]
     fn no_file_means_the_ports_a_server_binds_unasked() {
         let (root, quarters) = Quarters::scratch("orders-none");
-        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 } });
+        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50 });
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -86,6 +98,9 @@ mod tests {
         let (root, quarters) = Quarters::scratch("orders-ports");
         fs::write(quarters.path(FILE), r#"{"format": 1, "ports": {"game": 7787, "query": 27025}}"#).expect("plant");
         assert_eq!(read(&quarters).expect("read").ports, Ports { game: 7787, query: 27025 });
+        assert_eq!(read(&quarters).expect("read").archive_keep, 50, "absent means 50");
+        fs::write(quarters.path(FILE), r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": 0}"#).expect("plant");
+        assert_eq!(read(&quarters).expect("read").archive_keep, 0, "0 turns the archive off");
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -102,6 +117,9 @@ mod tests {
             r#"{"format": 1, "ports": {"game": 70000, "query": 27025}}"#,
             r#"{"format": 1, "ports": {"game": 0, "query": 27025}}"#,
             r#"{"format": 1, "ports": {"game": 7777, "query": 7777}}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": -1}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": "50"}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": 2.5}"#,
         ] {
             fs::write(quarters.path(FILE), planted).expect("plant");
             assert_eq!(read(&quarters).expect_err(planted).code(), Code::SettingsUnreadable, "{planted}");

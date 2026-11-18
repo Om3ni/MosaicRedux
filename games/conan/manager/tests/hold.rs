@@ -66,6 +66,8 @@ async fn refused(client: &mut Client, method: &str, params: Value) -> String {
 async fn a_verified_stop_is_snapshotted_once_and_the_hold_lists_it() {
     let root = lay_out();
     plant_world(&root, 2);
+    // One of Conan's own backups, which the stop archives before a next boot could thin it.
+    fs::copy(world(&root), root.join(r"ConanSandbox\Saved\game_0_backup_1.db")).expect("a rolling backup");
     let stage = Stage::boot(root, &[]);
     let (mut overwatch, mut client) = adopted(&stage).await;
     let now = snapshot(&mut client).await;
@@ -90,6 +92,11 @@ async fn a_verified_stop_is_snapshotted_once_and_the_hold_lists_it() {
     assert_eq!((manifest["trigger"].clone(), manifest["check"].clone(), manifest["verified_stop"].clone()), (json!("after_stop"), json!("sound"), json!(true)));
     assert_eq!(rows(&hold(&stage.root).join(&slot).join("game_0.db")), 2);
     assert!(journal_events(&stage.root).iter().any(|event| event == "after_stop_snapshot"));
+    let archived = listed["archive"].as_array().expect("archive");
+    assert_eq!(archived.len(), 1, "{listed}");
+    assert!(archived[0]["file"].as_str().expect("file").starts_with("game_0_backup "), "{listed}");
+    assert!(stage.root.join(r"ConanSandbox\Saved\game_0_backup_1.db").exists(), "Conan's own copy stays");
+    assert!(journal_events(&stage.root).iter().any(|event| event == "conan_backups_archived"));
 
     // Taken once: a new Overwatch finds it recorded and makes no second.
     overwatch.kill();
@@ -117,6 +124,44 @@ async fn a_clean_exit_from_outside_mosaic_is_snapshotted_too() {
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"));
     let slot = stopped["last_exit"]["snapshot"]["taken"].as_str().expect("slot");
     assert_eq!(rows(&hold(&stage.root).join(slot).join("game_0.db")), 3);
+    drop(overwatch);
+}
+
+#[tokio::test]
+async fn an_archive_kept_at_zero_is_off_and_an_archived_copy_can_be_mounted() {
+    let root = lay_out();
+    plant_world(&root, 3);
+    fs::copy(world(&root), root.join(r"ConanSandbox\Saved\game_0_backup_1.db")).expect("a rolling backup");
+    let mut stage = Stage::boot(root, &[]);
+    let (overwatch, mut client) = adopted(&stage).await;
+    let now = snapshot(&mut client).await;
+    settle(&mut client, now, state_is("running")).await;
+    let off = json!({"format": 1, "ports": {"game": 7777, "query": 27015}, "archive_keep": 0});
+    fs::write(quarters(&stage.root).join("settings.json"), off.to_string()).expect("archive off");
+    stage.close_server();
+    let now = snapshot(&mut client).await;
+    settle(&mut client, now, |seen| seen["state"] == json!("stopped") && seen["last_exit"]["snapshot"]["taken"].is_string()).await;
+    assert!(!hold(&stage.root).join("conan-archive").exists(), "off: nothing archived");
+
+    // On again, with the default: the next stop archives the backup, and the copy mounts.
+    fs::remove_file(quarters(&stage.root).join("settings.json")).expect("defaults");
+    stage.reboot(&[]);
+    let now = snapshot(&mut client).await;
+    let foreign = settle(&mut client, now, state_is("foreign")).await;
+    helm::adopt(&mut client, &foreign).await.expect("adopt");
+    let now = snapshot(&mut client).await;
+    settle(&mut client, now, state_is("running")).await;
+    stage.close_server();
+    let now = snapshot(&mut client).await;
+    let second = foreign["server"]["pid"].clone();
+    let ended = |seen: &Value| seen["state"] == json!("stopped") && seen["last_exit"]["pid"] == second && seen["last_exit"]["snapshot"]["taken"].is_string();
+    settle(&mut client, now, ended).await;
+    let listed = client.call("slots", Value::Null).await.expect("slots");
+    let file = listed["archive"][0]["file"].as_str().expect("an archived copy").to_string();
+    let mounted = client.call("mount", json!({"archived": file, "accept_other_build": true})).await.expect("mount the copy");
+    assert_eq!(mounted["source"], json!(format!("archived copy {file}")));
+    assert_eq!(rows(&world(&stage.root)), 3);
+    drop(client);
     drop(overwatch);
 }
 

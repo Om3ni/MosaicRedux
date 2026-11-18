@@ -286,6 +286,8 @@ struct Watchkeeper {
     done: Vec<OpDone>,
     /// Why an interrupted mount or wipe can't be picked up yet, noted once while it lasts.
     stowage_problem: Option<String>,
+    /// What the last pass of the archive of Conan's backups couldn't do; cleared by a clean one.
+    archive_problem: Option<String>,
 }
 
 impl Watchkeeper {
@@ -320,6 +322,7 @@ impl Watchkeeper {
             relief_ending: None,
             done: Vec::new(),
             stowage_problem: None,
+            archive_problem: None,
         };
         keeper.refresh_orphans();
         keeper
@@ -933,6 +936,8 @@ impl Watchkeeper {
             Some(record) => ExitFacts::from(&self.snapshot_exit(record)),
             None => facts,
         };
+        // Conan's backups, kept before the next boot thins them, whatever the exit was.
+        self.archive_conan_backups("after the run ended");
         self.stop_posted = None;
         self.force_accepted = None;
         self.pulse = Pulse::default();
@@ -1119,7 +1124,7 @@ impl Watchkeeper {
         let orphans: Vec<OrphanFacts> = orphans.collect();
         let orphan_problems = self.orphan_problems.clone();
         let failures = self.memoir.failure().into_iter().chain(self.journal_failure.clone());
-        let failures = failures.chain(self.inquest_failure.clone()).chain(self.ledger_failure.clone()).chain(self.stowage_problem.clone());
+        let failures = failures.chain(self.inquest_failure.clone()).chain(self.ledger_failure.clone()).chain(self.stowage_problem.clone()).chain(self.archive_problem.clone());
         let failures: Vec<String> = failures.collect();
         let unclean_world = match &self.unclean {
             Some(unclean) if self.wal && self.verdict == Verdict::Stopped => Some(unclean.facts.clone()),
@@ -1457,6 +1462,8 @@ impl Watchkeeper {
             self.record("start_refused", json!({"refusals": codes, "restart": restart_id}));
             return Err(refused_by(first, rest));
         }
+        // Conan's backups, kept before this boot thins them; never a reason to refuse the start.
+        self.archive_conan_backups("before a start");
         let Some(ports) = preflight.ports.as_ref().map(|ports| Ports { game: ports.game, query: ports.query }) else {
             // A clear preflight read the ports: settings that can't be read refuse it.
             return Err(WireError::new(conduit_code::INTERNAL, "The preflight was clear but named no ports"));

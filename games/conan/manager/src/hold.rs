@@ -45,6 +45,12 @@ const UPGRADE_PREFIX: &str = "game_0_upgrade_tags_";
 const DB: &str = ".db";
 /// The file a mount's source is copied to, beside the world, before anything is moved.
 const INCOMING_WORLD: &str = "game_0.db.incoming-";
+/// The archive of Conan's own backups, inside the slots folder (saves amendment of 2026-11-18,
+/// later still): copies, never the files Conan keeps and restores from.
+const ARCHIVE: &str = "conan-archive";
+/// How an archived copy is named: the kind of backup, then when Conan wrote it.
+const ARCHIVED_ROLLING: &str = "game_0_backup ";
+const ARCHIVED_UPGRADE: &str = "game_0_upgrade_tags ";
 
 /// Why a slot was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -135,6 +141,19 @@ pub struct Listing {
     /// Folders without a readable manifest, with why: not slots (saves §6).
     pub unreadable: Vec<(String, String)>,
     pub conan_backups: Vec<ConanBackup>,
+    /// The archived copies of Conan's backups, newest first.
+    pub archive: Vec<ConanBackup>,
+}
+
+/// What one pass of the archive did.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Archived {
+    /// The copies made, by their archived names.
+    pub copied: Vec<String>,
+    /// The oldest copies removed to keep the count.
+    pub pruned: Vec<String>,
+    /// What couldn't be copied or removed, each on its own: one backup's failure costs no other.
+    pub problems: Vec<String>,
 }
 
 /// Where a mount's world comes from (saves §4.5).
@@ -144,6 +163,8 @@ pub enum Source {
     Slot(String),
     /// One of Conan's backups in `ConanSandbox\Saved`, by its file name.
     ConanBackup(String),
+    /// An archived copy of one of Conan's backups, by its archived name.
+    Archived(String),
 }
 
 impl Source {
@@ -151,6 +172,7 @@ impl Source {
         match self {
             Source::Slot(name) => format!("slot {name}"),
             Source::ConanBackup(file) => format!("Conan's backup {file}"),
+            Source::Archived(file) => format!("archived copy {file}"),
         }
     }
 }
@@ -279,6 +301,10 @@ impl Hold {
                 let upgrade = conan_backup(file).ok_or_else(|| no_such_slot(file))?;
                 (self.saved.join(file), None, upgrade)
             }
+            Source::Archived(file) => {
+                let upgrade = archived_backup(file).ok_or_else(|| no_such_slot(file))?;
+                (self.dir.join(ARCHIVE).join(file), None, upgrade)
+            }
         };
         if !exists(&path)? {
             return Err(no_such_slot(&source.describe()));
@@ -327,7 +353,7 @@ impl Hold {
     /// whether its deletion worked. The upgrade snapshot is never among them.
     pub fn delete_rolling_backups(&self) -> Result<Vec<(String, std::result::Result<(), String>)>> {
         let mut done = Vec::new();
-        for backup in self.conan_backups()?.into_iter().filter(|backup| !backup.upgrade) {
+        for backup in self.backups_in(&self.saved, conan_backup)?.into_iter().filter(|backup| !backup.upgrade) {
             let path = self.saved.join(&backup.file);
             let outcome = fs::remove_file(&path).map_err(|error| format!("can't delete {}: {error}", path.display()));
             done.push((backup.file, outcome));
@@ -335,11 +361,68 @@ impl Hold {
         Ok(done)
     }
 
+    /// Copies each of Conan's backups that isn't archived yet into the archive, then removes the
+    /// oldest copies beyond `keep` (saves amendment of 2026-11-18, later still). 0 keeps none and
+    /// copies nothing: the archive is off, and what it holds is left as it is. Conan's own files
+    /// are only read. A copy is made under a staging name and renamed, so a copy cut short never
+    /// passes as one; staging copies an interruption left are removed first.
+    pub fn archive(&self, keep: u32) -> Result<Archived> {
+        let mut archived = Archived::default();
+        if keep == 0 {
+            return Ok(archived);
+        }
+        let folder = self.dir.join(ARCHIVE);
+        let backups = self.backups_in(&self.saved, conan_backup)?;
+        if backups.is_empty() && !exists(&folder)? {
+            return Ok(archived); // Nothing of Conan's to keep, and no archive to tend.
+        }
+        fs::create_dir_all(&folder).map_err(|error| Error::file(Code::DataFolder, "create", &folder, &error))?;
+        for entry in fs::read_dir(&folder).map_err(|error| Error::file(Code::OsCall, "list", &folder, &error))? {
+            let entry = entry.map_err(|error| Error::file(Code::OsCall, "list", &folder, &error))?;
+            if entry.file_name().to_string_lossy().starts_with(STAGING)
+                && let Err(error) = remove_file(&entry.path())
+            {
+                archived.problems.push(error.to_string());
+            }
+        }
+        let held = self.backups_in(&folder, archived_backup)?;
+        for backup in backups {
+            let kind = if backup.upgrade { ARCHIVED_UPGRADE } else { ARCHIVED_ROLLING };
+            let name = format!("{kind}{}.db", backup.modified.compact());
+            if held.iter().any(|copy| copy.file == name && copy.size == backup.size) {
+                continue;
+            }
+            if held.iter().any(|copy| copy.file == name) {
+                archived.problems.push(format!("{name} is archived already with another size; {} isn't copied over it", backup.file));
+                continue;
+            }
+            let staged = folder.join(format!("{STAGING}{name}"));
+            let copied = fs::copy(self.saved.join(&backup.file), &staged)
+                .and_then(|_| fs::rename(&staged, folder.join(&name)))
+                .map_err(|error| format!("can't archive {}: {error}", backup.file));
+            match copied {
+                Ok(()) => archived.copied.push(name),
+                Err(problem) => {
+                    let _ = fs::remove_file(&staged);
+                    archived.problems.push(problem);
+                }
+            }
+        }
+        let held = self.backups_in(&folder, archived_backup)?;
+        for copy in held.iter().skip(keep as usize) {
+            match fs::remove_file(folder.join(&copy.file)) {
+                Ok(()) => archived.pruned.push(copy.file.clone()),
+                Err(error) => archived.problems.push(format!("can't prune {}: {error}", copy.file)),
+            }
+        }
+        Ok(archived)
+    }
+
     /// Every slot, newest first; staging folders and unreadable folders apart; Conan's own
     /// backups, newest first. A missing slots folder is an empty hold; one that can't be read
     /// is an error, never empty (`CLAUDE.md` §4).
     pub fn list(&self) -> Result<Listing> {
-        let mut listing = Listing { conan_backups: self.conan_backups()?, ..Listing::default() };
+        let mut listing = Listing { conan_backups: self.backups_in(&self.saved, conan_backup)?, ..Listing::default() };
         let entries = match fs::read_dir(&self.dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(listing),
@@ -353,6 +436,10 @@ impl Hold {
             }
             if name.starts_with(STAGING) {
                 listing.incomplete.push(name);
+                continue;
+            }
+            if name == ARCHIVE {
+                listing.archive = self.backups_in(&entry.path(), archived_backup)?;
                 continue;
             }
             match self.read_slot(&entry.path()) {
@@ -497,17 +584,19 @@ impl Hold {
         Ok(Slot { name, manifest })
     }
 
-    fn conan_backups(&self) -> Result<Vec<ConanBackup>> {
-        let entries = match fs::read_dir(&self.saved) {
+    /// The backups in a folder that `recognize` knows by name (Conan's in `Saved`, or the
+    /// archive's copies), newest first by the time Conan wrote them, which a copy keeps.
+    fn backups_in(&self, folder: &Path, recognize: fn(&str) -> Option<bool>) -> Result<Vec<ConanBackup>> {
+        let entries = match fs::read_dir(folder) {
             Ok(entries) => entries,
             Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(Error::file(Code::OsCall, "list", &self.saved, &error)),
+            Err(error) => return Err(Error::file(Code::OsCall, "list", folder, &error)),
         };
         let mut backups = Vec::new();
         for entry in entries {
-            let entry = entry.map_err(|error| Error::file(Code::OsCall, "list", &self.saved, &error))?;
+            let entry = entry.map_err(|error| Error::file(Code::OsCall, "list", folder, &error))?;
             let file = entry.file_name().to_string_lossy().into_owned();
-            let Some(upgrade) = conan_backup(&file) else { continue };
+            let Some(upgrade) = recognize(&file) else { continue };
             let meta = entry.metadata().map_err(|error| Error::file(Code::OsCall, "read", &entry.path(), &error))?;
             let modified = meta.modified().map_err(|error| Error::file(Code::OsCall, "read the write time of", &entry.path(), &error))?;
             backups.push(ConanBackup { file, upgrade, modified: Ticks::from(modified), size: meta.len() });
@@ -546,6 +635,18 @@ fn conan_backup(file: &str) -> Option<bool> {
         return (!number.is_empty() && number.chars().all(|c| c.is_ascii_digit())).then_some(false);
     }
     stem.strip_prefix(UPGRADE_PREFIX).filter(|rest| !rest.is_empty()).map(|_| true)
+}
+
+/// Whether a file name in the archive is an archived copy: Some(true) for the upgrade snapshot's,
+/// Some(false) for a rolling backup's, None otherwise, a staging copy or a path included.
+fn archived_backup(file: &str) -> Option<bool> {
+    if file.contains(['/', '\\']) || !file.ends_with(DB) || file.starts_with('.') {
+        return None;
+    }
+    if file.starts_with(ARCHIVED_ROLLING) {
+        return Some(false);
+    }
+    file.starts_with(ARCHIVED_UPGRADE).then_some(true)
 }
 
 fn world_name(world: &Path) -> std::ffi::OsString {
@@ -838,6 +939,79 @@ mod tests {
         assert_eq!(removed.len(), 2);
         let names: Vec<String> = bench.hold.list().expect("list").slots.into_iter().map(|slot| slot.name).collect();
         assert!(names.contains(&"auto-looking manual".to_string()) && names.contains(&"auto 3".to_string()) && !names.contains(&"auto 0".to_string()), "{names:?}");
+    }
+
+    /// Plants one of Conan's backups, written `minutes_ago`.
+    fn plant_backup(bench: &Bench, file: &str, bytes: &[u8], minutes_ago: u64) {
+        let path = bench.install.saved().join(file);
+        fs::write(&path, bytes).expect("plant");
+        let written = std::time::SystemTime::now() - std::time::Duration::from_secs(60 * minutes_ago);
+        fs::File::options().write(true).open(&path).expect("open").set_modified(written).expect("set the write time");
+    }
+
+    #[test]
+    fn the_archive_copies_each_backup_once_by_its_write_time_and_leaves_conan_s_files() {
+        let bench = Bench::new("archive");
+        plant_backup(&bench, "game_0_backup_1.db", b"one", 5);
+        plant_backup(&bench, "game_0_backup_2.db", b"two!", 10);
+        plant_backup(&bench, "game_0_upgrade_tags_%d30_1.db", b"upgrade", 600);
+        let first = bench.hold.archive(50).expect("archive");
+        assert_eq!(first.copied.len(), 3, "{first:?}");
+        assert!(first.copied.iter().any(|name| name.starts_with("game_0_upgrade_tags ")));
+        assert!(bench.install.saved().join("game_0_backup_1.db").exists(), "Conan's own files stay");
+        let again = bench.hold.archive(50).expect("archive");
+        assert_eq!(again, Archived::default(), "nothing twice");
+        // Conan shifts its backups at a boot: the same file under another number isn't copied again.
+        fs::rename(bench.install.saved().join("game_0_backup_2.db"), bench.install.saved().join("game_0_backup_3.db")).expect("shift");
+        assert_eq!(bench.hold.archive(50).expect("archive").copied, Vec::<String>::new());
+        let listing = bench.hold.list().expect("list");
+        assert_eq!(listing.archive.len(), 3);
+        assert!(listing.unreadable.is_empty(), "the archive isn't listed as a stray folder: {listing:?}");
+        assert!(listing.archive[0].modified > listing.archive[1].modified, "newest first, by Conan's write time");
+    }
+
+    #[test]
+    fn the_archive_keeps_the_newest_and_zero_turns_it_off() {
+        let bench = Bench::new("archive-keep");
+        assert_eq!(bench.hold.archive(0).expect("off"), Archived::default());
+        assert!(!bench.hold.dir().join(ARCHIVE).exists(), "off makes nothing");
+        for n in 1..=4_u64 {
+            plant_backup(&bench, &format!("game_0_backup_{n}.db"), format!("{n}").as_bytes(), n * 5);
+        }
+        let archived = bench.hold.archive(2).expect("archive");
+        assert_eq!((archived.copied.len(), archived.pruned.len()), (4, 2));
+        let left: Vec<String> = bench.hold.list().expect("list").archive.into_iter().map(|copy| copy.file).collect();
+        assert_eq!(left.len(), 2);
+        assert!(archived.pruned.iter().all(|pruned| !left.contains(pruned)));
+        assert_eq!(bench.hold.archive(0).expect("off"), Archived::default(), "off leaves what's there");
+        assert_eq!(bench.hold.list().expect("list").archive.len(), 2);
+    }
+
+    #[test]
+    fn a_copy_cut_short_is_never_listed_and_is_removed_by_the_next_pass() {
+        let bench = Bench::new("archive-staged");
+        plant_backup(&bench, "game_0_backup_1.db", b"one", 5);
+        let folder = bench.hold.dir().join(ARCHIVE);
+        fs::create_dir_all(&folder).expect("archive");
+        fs::write(folder.join(".incoming-game_0_backup 2026-11-18T00-00-00Z.db"), b"tor").expect("cut short");
+        assert!(bench.hold.list().expect("list").archive.is_empty());
+        let archived = bench.hold.archive(50).expect("archive");
+        assert_eq!((archived.copied.len(), archived.problems.len()), (1, 0));
+        assert_eq!(fs::read_dir(&folder).expect("list").count(), 1, "the staging copy is gone");
+    }
+
+    #[test]
+    fn an_archived_copy_is_a_mount_source_and_crafted_names_are_refused() {
+        let bench = Bench::new("archive-mount");
+        bench.world(3);
+        fs::copy(bench.install.world(), bench.install.saved().join("game_0_backup_1.db")).expect("rolling");
+        bench.hold.archive(50).expect("archive");
+        let file = bench.hold.list().expect("list").archive[0].file.clone();
+        let prepared = bench.hold.prepare(&Source::Archived(file), "mount-1").expect("prepare");
+        assert_eq!((prepared.check, prepared.server_build, prepared.upgrade), (Assay::Sound, None, false));
+        for crafted in [r"..\..\ConanSandbox\Saved\game_0.db", ".incoming-x.db", "manifest.json", "game_0_backup_1.db"] {
+            assert_eq!(bench.hold.prepare(&Source::Archived(crafted.into()), "mount-2").expect_err("refused").code(), Code::NoSuchSlot, "{crafted}");
+        }
     }
 
     #[test]

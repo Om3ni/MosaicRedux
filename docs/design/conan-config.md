@@ -175,3 +175,14 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment — user decision, 2026-11-18: `settings.json` gains `archive_keep`
+
+The archive of Conan's own backups (`conan-saves.md`, amendment of the same date) adds one key to
+the shape above, still format 1: `"archive_keep"`, how many archived copies to keep, a whole
+number; 0 turns the archive off. Absent means 50. Any other value or type is an error that
+refuses Start, as the rest of the file's are; never the default.
+
+```json
+{ "format": 1, "ports": { "game": 7777, "query": 27015 }, "archive_keep": 50 }
+```

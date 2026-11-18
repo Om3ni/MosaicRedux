@@ -21,6 +21,11 @@ incomplete: Array<string>, not_slots: Array<NotASlot>,
  */
 conan_backups: Array<ConanBackupFacts>, 
 /**
+ * The hold's archived copies of Conan's backups, by archived name, newest first by the time
+ * Conan wrote them (saves amendment of 2026-11-18, later still).
+ */
+archive: Array<ConanBackupFacts>, 
+/**
  * The installed server build, from Steam's manifest; null when it can't be read.
  */
 server_build: string | null, };

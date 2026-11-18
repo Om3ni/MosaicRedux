@@ -26,7 +26,7 @@ Usage: DLO status --install <folder>
        DLO slots --install <folder>
        DLO capture --install <folder> --name <slot name>
        DLO delete-slot --install <folder> --name <slot name>
-       DLO mount --install <folder> (--slot <name> | --conan-backup <file>)
+       DLO mount --install <folder> (--slot <name> | --conan-backup <file> | --archived <file>)
                  [--accept-damaged-world] [--accept-damaged-source] [--accept-other-build]
        DLO wipe --install <folder> [--delete-rolling-backups] [--accept-damaged-world]
 
@@ -74,8 +74,8 @@ Usage: DLO status --install <folder>
   capture     Copy the world into a new slot with that name; the world stays where
               it is. Only while nothing runs from the install. Requires serve.
   delete-slot Delete a slot, or a staging folder slots listed. Requires serve.
-  mount       Put a slot, or one of Conan's backups in ConanSandbox\\Saved, in place
-              as the world. The source and the world are checked first, and the
+  mount       Put a slot, one of Conan's backups in ConanSandbox\\Saved, or an archived
+              copy of one (slots lists them), in place as the world. The source and the world are checked first, and the
               world is moved into a new slot before the source goes in. A source or
               world that fails its check, or a source from another server build, is
               refused unless its --accept- switch says otherwise. Only while nothing
@@ -149,14 +149,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             Ok(if command == "capture" { Command::Capture { install, name } } else { Command::DeleteSlot { install, name } })
         }
         Some(word) if word == "mount" => {
-            let given = HoldArguments::parse("mount", args, &["--slot", "--conan-backup"], &["--accept-damaged-world", "--accept-damaged-source", "--accept-other-build"])?;
-            let (slot, backup) = (given.values.get("--slot"), given.values.get("--conan-backup"));
-            if slot.is_some() == backup.is_some() {
-                return Err(usage("mount needs exactly one of --slot <name> and --conan-backup <file>"));
+            let given = HoldArguments::parse("mount", args, &["--slot", "--conan-backup", "--archived"], &["--accept-damaged-world", "--accept-damaged-source", "--accept-other-build"])?;
+            let (slot, backup, archived) = (given.values.get("--slot"), given.values.get("--conan-backup"), given.values.get("--archived"));
+            if [slot, backup, archived].iter().filter(|source| source.is_some()).count() != 1 {
+                return Err(usage("mount needs exactly one of --slot <name>, --conan-backup <file> and --archived <file>"));
             }
             let params = json!({
                 "slot": slot,
                 "conan_backup": backup,
+                "archived": archived,
                 "accept_damaged_world": given.switched("--accept-damaged-world"),
                 "accept_damaged_source": given.switched("--accept-damaged-source"),
                 "accept_other_build": given.switched("--accept-other-build"),
@@ -593,7 +594,7 @@ mod tests {
         let Command::Mount { params, .. } = parse(args(&["mount", "--install", "a", "--conan-backup", "game_0_backup_1.db", "--accept-other-build"])).expect("parse") else {
             panic!("a mount");
         };
-        assert_eq!(params, json!({"slot": null, "conan_backup": "game_0_backup_1.db", "accept_damaged_world": false, "accept_damaged_source": false, "accept_other_build": true}));
+        assert_eq!(params, json!({"slot": null, "conan_backup": "game_0_backup_1.db", "archived": null, "accept_damaged_world": false, "accept_damaged_source": false, "accept_other_build": true}));
         let Command::Wipe { params, .. } = parse(args(&["wipe", "--install", "a", "--delete-rolling-backups"])).expect("parse") else { panic!("a wipe") };
         assert_eq!(params, json!({"delete_rolling_backups": true, "accept_damaged_world": false}));
         for bad in [

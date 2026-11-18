@@ -70,3 +70,39 @@ at format 10, `last_exit.snapshot` taken, no `stowage`.
 - A clean exit from outside Mosaic snapshotted on a real server: stand-in proof only.
 - Whether SteamCMD's `validate` leaves `Mosaic-Backups\` alone (*verify* before any update).
 - A production-size world: the copy here took under 0.1 s on a 0.76 MB world.
+
+## 6. Updated 2026-11-18, later: a lead on the thinning (read, never run)
+
+- **The server program names three backup settings together:** `MaxPeriodicBackupsToKeep`,
+  `PeriodicBackupInterval` and `MaxUpgradeBackupstoKeep` (one ASCII string each in
+  `ConanSandboxServer-Win64-Shipping.exe` at 0x8eb1b90, beside `BlockVPNConnections`; the same
+  names, with no owning class in the symbols, in the Dev Kit's `UnrealEditor-ConanSandbox.dll`).
+  `MaxPeriodicBackupsToKeep` is the likely rule behind §4's thinning. **Where it's read from is
+  unknown:** none of the install's inis holds it, and the binaries name no section (*verify*: a
+  candidate section, then a live boot showing its effect).
+- **The server restores a damaged world from its own backups:** the program holds "Corruption
+  detected in game database. Restoring previous backup." and "Backup restore failed, shutting
+  down." So Conan's rolling backups are part of its own recovery, and Mosaic must never move or
+  delete them as a matter of course (a wipe that's asked to is the one exception, saves §5.4).
+- Method: `tools/Evidence/pestrings.py` and `findstr.py`, read-only.
+
+## 7. Updated 2026-11-18, later: the archive on a real server
+
+The user approved one more start and stop of the test install (2026-11-18, 22:03 UTC) to prove the
+archive of Conan's backups (`conan-saves.md`, amendment of 2026-11-18, later still). Same setup as
+§1: `target\debug\DLO.exe` from `13ae3ae` plus the uncommitted archive work, the same scratch
+data folder, ports 7787/27025, `archive_keep` absent (50).
+
+- **Before the start** (22:04:30): the start's pass copied all six of Conan's backups, five rolling
+  and the upgrade snapshot, into `Mosaic-Backups\conan-archive\`, each named by its write time in
+  UTC (`conan_backups_archived`, when "before a start"). The start then went ahead, ready on
+  7787/27025.
+- **The boot** wrote a new backup at 22:04:37 and **thinned nothing this time:** six rolling
+  backups after it, each the old one moved up a number. §4's thinning therefore isn't at every
+  boot; its rule stays unknown (*verify*).
+- **The stop** (22:05:06 → 22:06:15) was verified and its world snapshotted
+  (`after-stop 2026-11-18T22-06-15Z`). Its pass copied the one new backup and nothing twice:
+  Conan had renumbered every file, and none was copied again.
+- **Checked without Mosaic:** each of the seven archived copies has the same SHA-1 as the Conan
+  file with its write time and size. Conan's files are all still in place. The snapshot's
+  `record_failures` was empty, and nothing ran from the install afterwards.
