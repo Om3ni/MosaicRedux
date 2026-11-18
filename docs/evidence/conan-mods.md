@@ -29,3 +29,36 @@ Read-only. Installs: Mosaic dev (`C:\Mosaic\ConanExilesDedicatedServer`), DSL te
 - Whether `modlist.txt` order is load order (assumed; it's standard).
 - What happens to a mod built with a Dev Kit version outside `SetCompatibleDevkitVersions`.
 - Whether Conan checks that the server's and client's mod builds match, and how.
+
+## Update 2026-11-17: a mod's own description, and where its picture isn't
+
+Read-only file listings and JSON keys in the user's Dev Kit (`C:\CEDevKit\CEUE5Devkit`), for the
+mod list's cards (`docs/design/conan-dev-workflow.md`, update of 2026-11-17).
+
+- **Each mod's source folder, `UE4\Content\Mods\<Mod>\`, holds a `modinfo.json`** (four mods:
+  Sigil, TheDeadwood, VivariumAdminAssets, VivariumAdminAssetsDev). Its fields: `name`,
+  `description`, `changeNote`, `author`, `authorUrl`, `versionMajor`/`Minor`/`Build`,
+  `bRequiresLoadOnStartup`, `steamPublishedFileId`, `steamTestLivePublishedFileId`,
+  `steamWorkshopFileIds` (Sigil's: `{"mainClient": "<its Workshop id>"}`), `steamVisibility`,
+  `folderName`, `devkitRevisionNumber`, `devkitSnapshotId`, `fileSize`, `minimumVersion`
+  (`"Enhanced"`). Beside it: `Content\`, `Local\`, `Shared\` and an empty `active.txt`.
+- **The cook packs it:** the cook's `UE4\Saved\Mods\<Mod>\Staged\manifest.json` lists
+  `modinfo.json` with the mod's `-Windows`, `-WindowsServer` and `-LinuxServer` `.pak`/`.utoc`/
+  `.ucas` files. The cook output is `Saved\Mods\<Mod>\Output\<Mod>.pak` plus the staged per-platform
+  paks and their command and pak lists.
+- **No image file** in a mod's source folder or its cook output. A mod can't be uploaded without
+  a picture (user, 2026-11-17), so it's chosen at upload; the Dev Kit has a default,
+  `UE4\Plugins\DreamworldMods\Resources\PreviewImageDefault.png`.
+- **The packed `modinfo.json` is plain JSON inside the `.pak`** (a byte search, reading the files
+  as data): found uncompressed, tabs and CRLF as in the source file, in all nine paks read, two
+  of the user's cooks (`Output\<Mod>.pak`) and the seven shipped mods in the DSL install's
+  `steamapps\workshop\content\440900\<id>\`, each a single `.pak` with nothing beside it. Every
+  file ends with Unreal's pak footer magic (`0x5A6F12E1`). Each names its Workshop item in
+  `steamWorkshopFileIds.mainClient`: for six shipped mods, the id of the folder it came in.
+- **The packed id is the item the mod was built for, not always the one that shipped it:** the
+  `VivariumAdminAssets.pak` in Workshop folder `3822592757` names `3808258565`, the same id as the
+  user's cook (and the client's subscription, row 5). For a Workshop line, the folder in its path
+  is the authority; for a `.pak` loaded directly, the packed id is.
+- *Not read:* the pak index. Locating `modinfo.json` through it (pak version, index layout,
+  whether entries can be compressed or encrypted) is *verify*; a text search is evidence only,
+  never the mechanism.

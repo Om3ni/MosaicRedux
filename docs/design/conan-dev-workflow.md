@@ -114,3 +114,227 @@ results, prohibited SQL, cancelled query, source mutation and unknown provenance
 No save-editing or repair controls are included. The read-only scope is approved;
 query restrictions, copy preparation and the proof procedure still require a concrete
 implementation contract. A UI being drawn is not evidence that verification works.
+
+## Update 2026-11-17: the dev loop is Milestone A — DRAFT
+
+After slice 5.2 the user tested the build plan's Milestone A ("Cook → Restart → test works")
+against their real loop: the window has nowhere near the parity a working dev cycle needs. Mods
+are tested alone **and** together with the popular mods players run with them, and the loop
+uses every feature of Funcom's launcher. The reference for what a working loop looks like is
+the frozen PZ app (`pz-frozen`: its README, `docs/USER-GUIDE.md` and components).
+
+### What parity means (read 2026-11-17)
+
+The frozen app's surface: provisioning; the game switcher; Start / Stop / Restart / Update and
+a status pill; mod profiles; Workshop IDs or URLs and local `.pak`s (browse or drag), load order
+by drag, downloads before start with retries; mod list import and export; a settings editor
+(grouped, searchable, explained) and an editable raw-files view; backups with integrity tags
+and a wipe; a live server console and SteamCMD output; an RCON console with a per-game cheat
+sheet; a server panel (state, uptime, players, FPS, map, mod count; public and local connect
+addresses and passwords, each with a copy button); quick actions (launch the client, check mod
+updates, broadcast, restart warnings); scheduled restarts with warnings and Abort; auto-check
+mods with restart on change; the build / branch switch.
+
+Funcom's launcher, from its own keys in the install's `ServerSettings.ini`
+(`DedicatedServerLauncher*`, names only): scheduled restarts (per day, minimum uptime, three
+warning delays and messages); an auto-update strategy and background check delay; backups
+(path, trimming limit); Discord (webhooks, username, timestamps; ready, restarted and shutdown
+messages); extra command-line parameters; the mod list and its switch; process priority,
+affinity mask, all cores; a script to execute; start if not running; SteamCMD disabled. Its
+screens also edit the server's settings. Anything beyond these keys (a log view, an RCON
+console) is *verify*: the launcher is read, never run (`CLAUDE.md` §1).
+
+### Decisions (user, 2026-11-17)
+
+1. **No mod profiles.** They were tried in the old app and were a mistake. `conan-mods.md` §1
+   stands: `modlist.txt` is the one list.
+2. **No mod list import or export.**
+3. **Load a mod from a path,** as Funcom's launcher does (a local path goes into `modlist.txt` as
+   it is: `conan-mods.md` §3, Direct, and `docs/evidence/conan-mods.md` row 4). No dragging from
+   the Workshop folder: nobody remembers a hundred mods' Workshop ids; they're looked up.
+4. **A full RCON console:** some mods can only be tested through RCON commands.
+5. **The server panel.**
+6. **Launching the game client waits:** it's handy, but it should follow Conay's logic, which is
+   discussed after everything else. Out of scope until then.
+7. **Launching the Dev Kit offers, at the same moment, to close and exit Mosaic,** so the two
+   never run at once: they fight for memory (the 4.3 proof saw 15.3 GiB of commit for the Dev
+   Kit beside an 11 GB server peak, `conan-restart-2026-11-17.md` §4.5). A small, lightweight
+   watcher waits for the Dev Kit to close and then relaunches Mosaic (user, 2026-11-18).
+8. **Setting up a server, and changing its settings quickly and easily, are part of the loop.**
+9. **Schedules are part of the loop.**
+10. **High value: the deploy script's cook features in their own tab,** refined: mods detected
+    automatically, choose one, edit its description, changelog and the rest in Mosaic's own
+    editor, without opening half a dozen programs.
+11. **Workshop mods are added as GPortal does it:** a search opens the Workshop, its mods shown by
+    their pictures, and a mod is dragged by its picture onto the mod list. A Workshop link can
+    also be pasted, or an id typed; either way Mosaic fills in the rest (name, picture) itself.
+12. **Three ways to order the mod list,** with one result: drag a row; edit the small position
+    number to the left of each row (typing 5 on the fourth mod moves it to fifth; the rows read
+    1 2 3 5 4 until the change applies, then 1 to 5 in the new order); or press Enter, or save
+    the list, to apply the numbers at once. `modlist.txt` is written as `conan-mods.md` §1 says:
+    at once while Stopped, otherwise queued until the server restarts.
+13. **The mod list is a list of cards:** each mod's 150×150 picture with its name beside it, as
+    usual, and its position number to the left. A mod loaded directly from a `.pak` takes its
+    Workshop id from the `modinfo.json` packed in it, and its picture from that Workshop item when
+    it has one.
+14. **Deployment moves off the Python script and into Mosaic.** Reading a mod's packed
+    `modinfo.json` is needed for it anyway. This replaces `conan-lifecycle.md` §8's "Deploy(t).py
+    stays the cook-and-push tool" (LOCKED): an amendment there.
+
+### Decisions (user, 2026-11-18)
+
+15. **Launching the Dev Kit (decision 7):** "exit Mosaic" includes a **verified stop** of the
+    server, which runs while the Dev Kit loads; the two will likely finish about the same time.
+    When the Dev Kit closes, **only the window reopens**; the server isn't started again. **The
+    manager stays and is the watcher** (the Dev Kit's exit is a process fact it watches by handle,
+    `conan-lifecycle.md` §8), so nothing new is spawned. The user asked for it to be renamed
+    "Overwatch": its scope is open, below.
+16. **Max players is a field** that updates the server's settings when saved, as in the PZ app
+    (`pz-frozen` User Guide, Home → Essentials). Where the value goes (`ServerSettings.ini`'s own
+    key, or `-MaxPlayers=` as Funcom's launcher passes it) is *verify*: whichever the server
+    honours.
+17. **Multihome:** the user won't use it, but others launching servers with Mosaic might: an
+    optional network setting, `-MULTIHOME=` (and `-MULTIHOMEHTTP=`), as Funcom's launcher passes
+    them (`conan-official-launcher-shutdown.md` finding 5). Not needed for Milestone A.
+18. **No "use all available cores":** never used, and nothing shows it does better than Windows'
+    own scheduling. Not built unless evidence shows a gain.
+19. **The map is selectable,** for a map mod that replaces the game's map: Funcom's launcher
+    passes the map path first (`/Game/Maps/ConanSandbox/ConanSandbox`, the DSL install's logged
+    command lines, `conan-ports-2026-11-01.md` §2). How a map mod's path is found, and that the
+    server boots it, is *verify* before it's built.
+20. **No free-text command line.** Each switch is a named setting (16, 17, 19); `-log` stays
+    refused (`CLAUDE.md` §9).
+21. **RCON, as the PZ app does it:** Mosaic turns RCON on, and the user chooses the password, in
+    the network settings beside the ports (`pz-frozen` User Guide, Home → Network & RCON: for
+    Conan, the toggle and a password). Written to `Game.ini` only while Stopped. The console has
+    free typing, history and a cheat sheet of Conan's standard commands; **no saved commands per
+    mod.**
+22. **The server panel shows all of it:** players online with their names, FPS, uptime, the
+    server's memory and CPU, the mods that loaded and any that failed (also shown on the mod
+    list's cards), the local connect address, and the public one (*recommended*: fetched only on
+    a button press, as it asks an outside service).
+23. **The mod list, as recommended:** the Workshop shown in a second window of Steam's own pages
+    to drag from (no key); a mod added only once Steam confirms it, and nothing added when Steam
+    can't be reached; edits made while the server runs wait for the user's Restart, shown as
+    pending (an amendment to `conan-mods.md` §2's countdown for the window's own edits).
+24. **Saves first:** the slot engine and the snapshot after every verified stop (6.1, 6.2) come
+    before the mod work; the Saves screen (6.3) later.
+25. **Pushes go through the running Steam client,** as the script does: SteamCMD's login logs the
+    user's Steam client out, which is the reason it isn't used (user-reported). A short-lived
+    helper process of Mosaic's own loads Steam's library, never the manager or the window.
+26. **Every start and every restart checks for updates** (server build and Workshop mods). This
+    reverses `conan-automation.md` §3's "not Funcom's update at every start" for the server
+    build (LOCKED): an amendment there. Workshop mods are already downloaded at every start
+    (`conan-mods.md` §4). A server update found then is applied before the server starts
+    (decision 28).
+27. **An emergency kill** (user, 2026-11-18): an active hacker duping or spawning items, identity
+    unknown, means killing the server at once so it doesn't save their work, which a clean stop
+    would. On hosted servers the user does it through Discord bots, faster than reaching the
+    machine; on a machine the user controls, bots aren't used. So the window offers it on a
+    running server, not only when Stalled or without a control window as Force is today (build
+    plan 3.2, `conan-lifecycle.md`): an amendment there. Always the user's explicit decision,
+    behind a confirm naming the process (`CLAUDE.md` §2); it ends Stopped, unverified, with its
+    own reason.
+    - **A kill may not undo what's done:** the world is SQLite in WAL mode, a kill leaves `-wal`
+      behind (`conan-saves.md` finding 1), and SQLite applies its committed transactions when the
+      world is next opened, so what the server had committed before the kill stays. When Conan
+      commits is unknown. The reliable undo is a world from before the incident: Conan's rolling
+      backups, made every 5 minutes and consistent (findings 2 and 3), or Mosaic's slots. So after
+      an emergency kill the window offers a restore, listing those with their times; the
+      restore follows the saves rules, so the hacked world is kept as a slot first, never lost.
+
+28. **A server update found at a start or restart is applied before the server starts,** as
+    Funcom's launcher does, after the snapshot every update takes first (`CLAUDE.md` §4): stop
+    (verified, for a restart) → check → snapshot → update the server and the mods → start. An
+    amendment to `conan-automation.md` §3.
+29. **"Overwatch" is the manager's name, everywhere:** the name the window and the docs use, and
+    the program's own. A rename slice of its own, before the next feature slices, so new code is
+    written under the new name (`AGENTS.md`: naming happens during planning). The manager's
+    service module, `overwatch.rs` (state and guards), takes a new name in that slice; the
+    program's file name and the module's name are proposed at its opening.
+30. **The RCON journal keeps each command, its outcome and the reply:** it's the server's
+    management record, and what a server owner does with player data in it is the owner's
+    responsibility, not Mosaic's to enforce. The RCON password is masked as always (`CLAUDE.md`
+    §8); the journal stays in Mosaic's data folder and never goes into the repository.
+31. **A position number past the end moves the mod to the bottom** (typing 99 in a list of 20).
+    Not a number: refused where it's typed. (0 or less moves it to the top, by the same rule:
+    *the engineer's default*, for the user to overrule.)
+32. **Settings: every `.ini` that can be edited to a purpose,** with an editable raw view, as the
+    PZ app does (`pz-frozen` User Guide, Settings → Raw files: pick a file, find in it, edit,
+    save). Edits follow `conan-config.md`'s rules: written while Stopped, queued with their base
+    while it runs, a conflict always asks. Phase 8 planned the raw view read-only: an amendment.
+33. **Setting up a server is both:** a fresh install into a folder the user picks (11.1, with
+    Mosaic's own SteamCMD), and copying one install's setup (its settings and mod list) into
+    another. A copy never carries `serveruid.txt` (`CLAUDE.md` §9) or the world, unless a world is
+    chosen separately, and the ports must differ (the start's preflight refuses a collision).
+34. **Schedules are built whole in Milestone A,** so they aren't redesigned later: scheduled
+    restarts with warnings (10.1, 10.2) and the update checks with a restart when an update is
+    found (10.3).
+35. **The client test is approved in principle** (decision 14's test install): on the DSL install,
+    whether pointing the client's `modlist.txt` at the local build (`conan-mods.md` §6) ends the
+    mismatch loop, or whether only a copy into its Workshop folder does. The run itself is
+    approved at the time, as every live run is.
+
+- **The Discord bots (settled, 2026-11-18):** they serve hosted servers, wherever they're
+  pointed; on a machine the user controls they aren't used. Nothing in Milestone A takes
+  commands from them; their need here is decision 27. They return with the remote providers.
+
+### Open decisions
+
+- ❓ **Two RCON clients at once:** the window's console beside a hosted server's bots. Whether
+  Conan's RCON accepts several connections is *verify*, before the console is built.
+- ❓ **The test install's mechanism** (decision 35): chosen from the DSL run's result. Mosaic
+  doesn't write into other installs (`CLAUDE.md` §3) or the frozen app's, so the script's copy into
+  every Workshop folder isn't reproduced as it is.
+
+### Settled with the recommendation unless the user objects
+
+- **Where a card's picture comes from (decision 13):** images only, from Steam's one image host,
+  named exactly in the window's policy (*verify* the host from a real reply). A local mod shows
+  its `modinfo.json` name and the picture of the Workshop item its `modinfo.json` names
+  (`steamWorkshopFileIds.mainClient`), read from the Dev Kit's source folder or, for a `.pak`
+  loaded directly, from the copy packed in it (plain JSON in every pak read,
+  `docs/evidence/conan-mods.md`, update of 2026-11-17; finding it through the pak's index is
+  *verify*). An unpublished mod shows a placeholder. A Workshop line keeps the id of its folder,
+  which can differ from the packed one.
+- **The RCON connection** belongs to the manager: the window sends commands through the pipe as
+  Operator, so observers can't, and it works with the window closed. RCON stays out of every
+  stop (`CLAUDE.md` §9).
+- **The deploy tab (decisions 10 and 14)** reproduces the script
+  (`docs/evidence/conan-deploy-script-2026-11-18.md`, read, never run): mods detected from each
+  `UE4\Content\Mods\<Mod>\modinfo.json` (its `mainClient` id is the release item, the same ids as
+  the script's table); the editor gate, by path (`conan-lifecycle.md` §8); the CookInfo sync and
+  its rules; the three `RunUAT BuildMod` stages, each succeeding only on exit 0 and `BUILD
+  SUCCESSFUL`; the output checks; the cook report; the release, development and new-development
+  targets, with the development item's title, public visibility, `Enhanced` tag and banner; a
+  required change note; the description and change note edited in Mosaic's own editor, with a
+  live byte count against Steam's 8,000-byte limit, written back to `modinfo.json` by its own
+  field only, after a backup. No clock ends a cook or an upload: both show their progress and
+  run until they finish or the user cancels; a cancelled cook ends its build tree, an explicit
+  decision (`CLAUDE.md` §2). The script's minimum pak size is an optional per-mod setting beside
+  "newer than this cook's start". Never the frozen app's SteamCMD (`CLAUDE.md` §12). Every test of
+  an upload against the real Workshop needs the user's approval at the time.
+
+### Proposed order (for the build plan, once decided)
+
+Milestone A becomes **the dev loop**, in this order:
+
+1. The Overwatch rename (29).
+2. Saves 6.1–6.2.
+3. The emergency kill and its restore offer (27), on 6.1's restore.
+4. The mod list in the window (9.1 with decisions 3, 11, 12, 13, 23 and 31; Local Copy/Direct
+   from 9.3) and Workshop downloads at start (9.2), with the update check and apply at every
+   start and restart (26, 28).
+5. The server console and the server panel (22).
+6. The RCON console (21, 30).
+7. Settings: every editable `.ini`, the fields, the editable raw view and max players (Phase 8;
+   16, 32).
+8. Setting up a server: a fresh install and copying a setup (11.1, moved; 33).
+9. Schedules, whole: restarts with warnings, the update checks, a restart on a found update
+   (10.1–10.3; 34).
+10. The Dev Kit launch (15), the cook guard and the build-identity panel (9.3).
+11. The deploy tab (9.4, grown by decisions 10, 14 and 25), with the client test (35).
+
+After it: the Hub (7), the rest of automation (10.4–10.6), the Saves screen (6.3), multihome and
+the map setting (17, 19), the client launch (decision 6), then the installer, release and
+cutover (11.2–11.4).
