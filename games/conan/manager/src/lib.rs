@@ -3,8 +3,10 @@
 //! and handshake (slice 2.1); the install's state, reckoned from its records and the world
 //! and kept true, with Adopt (slice 2.3); Stop, verified by the clean exit sequence (slice
 //! 3.1); the explicit force (slice 3.2); the start preflight (slice 4.1); Start, with its stub
-//! created suspended and recorded before it runs (slice 4.2); and Restart, a verified stop
-//! then a start, with `op_status` (slice 4.3). Nothing here updates a server.
+//! created suspended and recorded before it runs (slice 4.2); Restart, a verified stop
+//! then a start, with `op_status` (slice 4.3); and the hold, where worlds are stowed: capture,
+//! mount and wipe, and the snapshot after every clean exit (step A2). Nothing here updates a
+//! server.
 
 pub mod assay;
 pub mod bulletin;
@@ -14,6 +16,7 @@ pub mod claim;
 pub mod cli;
 pub mod daemon;
 pub mod error;
+pub mod hold;
 pub mod identity;
 pub mod inquest;
 pub mod install;

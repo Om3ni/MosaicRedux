@@ -4,16 +4,25 @@ import type { NoParams } from "../../../core/bindings/NoParams";
 import type { AdoptLedgerParams } from "./AdoptLedgerParams";
 import type { AdoptParams } from "./AdoptParams";
 import type { Adopted } from "./Adopted";
+import type { CaptureParams } from "./CaptureParams";
+import type { Captured } from "./Captured";
+import type { DeleteSlotParams } from "./DeleteSlotParams";
 import type { Discarded } from "./Discarded";
 import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
+import type { MountParams } from "./MountParams";
+import type { Mounted } from "./Mounted";
 import type { OpStatus } from "./OpStatus";
 import type { OpStatusParams } from "./OpStatusParams";
 import type { Preflight } from "./Preflight";
 import type { RestartRequested } from "./RestartRequested";
+import type { SlotDeleted } from "./SlotDeleted";
+import type { Slots } from "./Slots";
 import type { Snapshot } from "./Snapshot";
 import type { StartRequested } from "./StartRequested";
 import type { StopRequested } from "./StopRequested";
+import type { WipeParams } from "./WipeParams";
+import type { Wiped } from "./Wiped";
 
 /**
  * Every method this Overwatch answers, with its params and result. `answer` routes each
@@ -77,4 +86,31 @@ restart: Method<NoParams, RestartRequested>,
  * `op_done` carried, for a client that missed it (`conan-recovery.md` §5). `op_unknown`
  * for an `op_id` the journal doesn't hold. Open to observers.
  */
-op_status: Method<OpStatusParams, OpStatus>, };
+op_status: Method<OpStatusParams, OpStatus>, 
+/**
+ * The hold: every slot, newest first, the staging folders an interruption left, folders
+ * that aren't slots, and Conan's own backups (saves §6). Reads only.
+ */
+slots: Method<NoParams, Slots>, 
+/**
+ * Copy the world into a new slot, by name; the world stays in place (saves §3). Only while
+ * nothing runs from the install.
+ */
+capture: Method<CaptureParams, Captured>, 
+/**
+ * Delete a slot, or a staging folder an interrupted capture left. Never the slot or
+ * staging folder of a mount or wipe on record.
+ */
+delete_slot: Method<DeleteSlotParams, SlotDeleted>, 
+/**
+ * Put a slot or one of Conan's backups in place as the world (saves §4 and its amendments):
+ * the source and the world are checked first, then the world is moved into a new slot,
+ * then the source goes in. Each check that fails refuses unless its `accept_` flag says
+ * otherwise. Only while nothing runs from the install.
+ */
+mount: Method<MountParams, Mounted>, 
+/**
+ * Move the world into a new slot, so the next start makes a fresh one (saves §5 and its
+ * amendments). Only while nothing runs from the install.
+ */
+wipe: Method<WipeParams, Wiped>, };

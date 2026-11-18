@@ -11,6 +11,7 @@ import type { ServerFacts } from "./ServerFacts";
 import type { StartFacts } from "./StartFacts";
 import type { State } from "./State";
 import type { StopFacts } from "./StopFacts";
+import type { StowageFacts } from "./StowageFacts";
 
 /**
  * The whole status, sent in full on every change, with a revision that grows by one each
@@ -59,6 +60,11 @@ activity: Activity | null,
  * How the last run this Overwatch knew of ended.
  */
 last_exit: ExitFacts | null, 
+/**
+ * A mount or a wipe on record: under way, or halted with the world's place empty
+ * (`mount_interrupted`). Null when none is.
+ */
+stowage: StowageFacts | null, 
 /**
  * With no server running, `game_0.db-wal` or `-shm` beside the world: the last exit was
  * unclean (saves §7). What `integrity_check` found on a copy of the world with its

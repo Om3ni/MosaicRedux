@@ -790,3 +790,18 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment (user, 2026-11-18, later: step A2 opening)
+
+From the decisions recorded in `conan-saves.md` (amendment of the same date).
+
+1. **§1.1's "nothing of Mosaic's is ever written inside the game's folders" has one exception:**
+   the slots folder `<install>\Mosaic-Backups\` (saves §2), so a world's move into its slot
+   stays on one volume.
+2. **D7, part 1, is amended:** a before-mount or before-wipe slot that fails its check is still
+   kept and marked failed, but it no longer refuses the mount or wipe by itself. The operation
+   goes ahead when the request accepted replacing a damaged world; otherwise it halts as
+   `mount_interrupted` does, with Start denied and the explicit actions offered. Nothing is
+   ever completed automatically.
+3. **A queued Start** (saves amendment, item 4) is not a recorded operation while it waits: an
+   Overwatch lost then finds no start on record and offers Start, as D6 says for a manual one.

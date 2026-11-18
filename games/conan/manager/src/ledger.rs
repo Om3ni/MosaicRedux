@@ -5,7 +5,8 @@
 //! (`CLAUDE.md` §4).
 //!
 //! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`;
-//! slice 4.2, `operation` for a Start, and the stop's `log_mark`; slice 4.3, `restart`. The
+//! slice 4.2, `operation` for a Start, and the stop's `log_mark`; slice 4.3, `restart`; step A2,
+//! `stowage` for a mount or a wipe, and `last_exit.snapshot`. The
 //! other fields of §1.2 (`countdown`, …) arrive with the slices that write them; a field this
 //! Overwatch doesn't know makes the ledger unreadable, never silently dropped.
 
@@ -28,10 +29,11 @@ use crate::standing_orders::Ports;
 /// Format 5 separates force intent from confirmed termination. Format 6 adds `footprint`
 /// (`conan-recovery.md`, amendment of 2026-11-01). Format 7 adds `operation`, for a Start
 /// (amendment of 2026-11-08). Format 8 adds `stop.log_mark` (amendment of 2026-11-08, later).
-/// Format 9 adds `restart` (amendment of 2026-11-08, slice 4.3 opening).
-pub const FORMAT: u32 = 9;
-/// Every format this Overwatch reads: its own, and the eight before it.
-const READS: [u32; 9] = [1, 2, 3, 4, 5, 6, 7, 8, FORMAT];
+/// Format 9 adds `restart` (amendment of 2026-11-08, slice 4.3 opening). Format 10 adds
+/// `stowage` and `last_exit.snapshot` (amendment of 2026-11-18, step A2 opening).
+pub const FORMAT: u32 = 10;
+/// Every format this Overwatch reads: its own, and the nine before it.
+const READS: [u32; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -67,6 +69,78 @@ pub struct Ledger {
     /// opening). Written with its stop's record, before `WM_CLOSE`. Boxed, as `last_exit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub restart: Option<Box<RestartRecord>>,
+    /// A mount or a wipe under way, or halted with the world's place empty
+    /// (`conan-recovery.md` §4.5). Its own field beside `operation`, which a Start owns; the
+    /// watchkeeper never lets the two coexist. Boxed, as `last_exit` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stowage: Option<Box<Stowage>>,
+}
+
+/// A mount or a wipe, as recorded: written before each stage's side effect (§1.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Stowage {
+    pub op_id: String,
+    pub kind: StowageKind,
+    pub requested_at: String,
+    pub stage: StowageStage,
+    /// The slot the world is moved into, named before it moves.
+    pub slot: String,
+    /// A mount's source.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::hold::Source>,
+    /// A wipe's option: also delete Conan's rolling backups (saves §5.4).
+    #[serde(default)]
+    pub delete_rolling_backups: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum StowageKind {
+    Mount,
+    Wipe,
+}
+
+/// How far a mount or a wipe has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum StowageStage {
+    /// The source is being copied beside the world and checked, and the world checked; nothing
+    /// has moved. Interrupted: the copy is removed and the operation forgotten.
+    Checking,
+    /// The world is being moved into its slot. Interrupted: the move is completed, which is
+    /// always safe (D7, part 1).
+    Stowing,
+    /// A mount's: the world is in its slot and its place is empty; the source goes in. Also how
+    /// a mount halts (D7, part 2; saves amendment of 2026-11-18, item 2): Start is denied, and
+    /// only a new mount, of the same source or the slot, fills the place. Never resumed alone.
+    Placing,
+}
+
+impl StowageStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StowageStage::Checking => "checking",
+            StowageStage::Stowing => "stowing",
+            StowageStage::Placing => "placing",
+        }
+    }
+}
+
+/// Where a clean exit's after-stop snapshot stands (saves amendment of 2026-11-18, item 5).
+/// Written `pending` in the same write as the exit, so it's taken once, even across an
+/// Overwatch restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum AfterStopSnapshot {
+    Pending,
+    /// The slot it made.
+    Taken(String),
+    /// Why it couldn't be made; it never blocked the server (item 3).
+    Failed(String),
 }
 
 /// A restart, as recorded: how far it has got, and the stop and start it's made of.
@@ -207,6 +281,9 @@ pub struct ExitRecord {
     /// A crash's record folder (`inquest`), when one was written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crash_record: Option<String>,
+    /// For a clean exit: its after-stop snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<AfterStopSnapshot>,
 }
 
 /// The server run Mosaic knows (§2.1): its identity, its stub's, and its log binding.
@@ -297,7 +374,7 @@ pub enum Read {
 
 impl Ledger {
     pub fn new(install: String) -> Ledger {
-        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None, restart: None }
+        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None, restart: None, stowage: None }
     }
 }
 
@@ -418,8 +495,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":10,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(10));
+        fs::write(quarters.path(FILE), r#"{"format":11,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(11));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -440,6 +517,7 @@ mod tests {
             observed: 134_000_000_100_000_000,
             op_id: None,
             crash_record: None,
+            snapshot: None,
         };
         let next = Ledger { run: None, last_exit: Some(Box::new(exit)), ..ledger };
         write(quarters.dir(), &next).expect("write");
@@ -505,6 +583,41 @@ mod tests {
         write(quarters.dir(), &next).expect("write");
         let text = fs::read_to_string(quarters.path(FILE)).expect("read");
         assert!(text.contains(r#""stage": "starting""#) && text.contains(r#""start": "start-1""#), "{text}");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_9_ledger_has_no_stowage_and_a_halted_mount_and_a_pending_snapshot_read_back() {
+        let (root, quarters) = Quarters::scratch("ledger-stowage");
+        fs::write(quarters.path(FILE), serde_json::json!({"format": 9, "install": INSTALL}).to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-9 ledger reads") };
+        assert_eq!((ledger.format, ledger.stowage.as_ref()), (FORMAT, None));
+        let stowage = Stowage {
+            op_id: "mount-1".into(),
+            kind: StowageKind::Mount,
+            requested_at: "2026-11-18T00:00:00.0000000Z".into(),
+            stage: StowageStage::Placing,
+            slot: "before-mount 2026-11-18T00-00-00Z".into(),
+            source: Some(crate::hold::Source::ConanBackup("game_0_backup_1.db".into())),
+            delete_rolling_backups: false,
+        };
+        let exit = ExitRecord {
+            class: ExitClass::StoppedByMosaic,
+            reason: None,
+            pid: 7364,
+            created: 134_000_000_000_000_000,
+            exit_code: Some(0),
+            recoverable: false,
+            observed: 134_000_000_100_000_000,
+            op_id: Some("stop-1".into()),
+            crash_record: None,
+            snapshot: Some(AfterStopSnapshot::Pending),
+        };
+        let next = Ledger { stowage: Some(Box::new(stowage)), last_exit: Some(Box::new(exit)), ..ledger };
+        write(quarters.dir(), &next).expect("write");
+        let text = fs::read_to_string(quarters.path(FILE)).expect("read");
+        assert!(text.contains(r#""stage": "placing""#) && text.contains(r#""snapshot": "pending""#), "{text}");
         assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
         fs::remove_dir_all(root).expect("clean up");
     }

@@ -169,9 +169,11 @@ fn state(path: &Path) -> Result<Option<(u64, SystemTime)>> {
     Ok(Some((meta.len(), modified)))
 }
 
-/// Opened read-write, as the saves design opens its copies: it's the Overwatch's own copy, and
-/// SQLite may need to create its companions beside it to read a WAL-mode database.
-fn check(copy: &Path) -> Assay {
+/// `integrity_check` on a copy the Overwatch owns: the assay's, or a slot's (`hold`). Opened
+/// read-write, as the saves design opens its copies, so SQLite folds a `-wal` beside the copy
+/// into it and may create its companions to read a WAL-mode database. Never pointed at the
+/// live world or at one of Conan's own backups.
+pub fn check(copy: &Path) -> Assay {
     let answers = Connection::open(copy).and_then(|connection| {
         let mut statement = connection.prepare(&format!("PRAGMA integrity_check({MOST_PROBLEMS})"))?;
         let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
@@ -206,18 +208,19 @@ fn remove(path: &Path) -> std::result::Result<(), String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    /// A scratch install holding only a world, and its quarters.
-    struct Bench {
+    /// A scratch install holding only a world, and its quarters. The hold's tests stand on it
+    /// too, so a scratch install is laid out and removed in one place.
+    pub(crate) struct Bench {
         root: PathBuf,
-        install: Install,
+        pub(crate) install: Install,
         quarters: Quarters,
     }
 
     impl Bench {
-        fn new(name: &str) -> Bench {
+        pub(crate) fn new(name: &str) -> Bench {
             let root = std::env::temp_dir().join(format!("mosaic-assay-{name}-{}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             let folder = root.join("install");

@@ -23,6 +23,12 @@ Usage: DLO status --install <folder>
        DLO restart --install <folder>
        DLO op-status --install <folder> --op-id <id>
        DLO serve --install <folder>
+       DLO slots --install <folder>
+       DLO capture --install <folder> --name <slot name>
+       DLO delete-slot --install <folder> --name <slot name>
+       DLO mount --install <folder> (--slot <name> | --conan-backup <file>)
+                 [--accept-damaged-world] [--accept-damaged-source] [--accept-other-build]
+       DLO wipe --install <folder> [--delete-rolling-backups] [--accept-damaged-world]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
               Overwatch already holds the install, or if run as administrator.
@@ -62,6 +68,22 @@ Usage: DLO status --install <folder>
   op-status   Ask the Overwatch where an operation stands, by the op_id a start,
               stop or restart answered with: its record while it's under way, or
               its outcome once it has ended. Prints it as JSON. Requires serve.
+  slots       List the hold, <install>\\Mosaic-Backups: every slot, newest first, any
+              staging folder an interruption left, and Conan's own backups. Reads
+              only. Requires serve.
+  capture     Copy the world into a new slot with that name; the world stays where
+              it is. Only while nothing runs from the install. Requires serve.
+  delete-slot Delete a slot, or a staging folder slots listed. Requires serve.
+  mount       Put a slot, or one of Conan's backups in ConanSandbox\\Saved, in place
+              as the world. The source and the world are checked first, and the
+              world is moved into a new slot before the source goes in. A source or
+              world that fails its check, or a source from another server build, is
+              refused unless its --accept- switch says otherwise. Only while nothing
+              runs from the install. Requires serve.
+  wipe        Move the world into a new slot, so the next start makes a fresh one.
+              --delete-rolling-backups also deletes Conan's rolling backups after;
+              never its upgrade snapshot. Only while nothing runs from the install.
+              Requires serve.
 
 Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
 start and restart: the server is ready); 1 Overwatch or install error, or a refusal;
@@ -88,6 +110,11 @@ pub enum Command {
     Restart { install: PathBuf },
     OpStatus { install: PathBuf, op_id: String },
     Serve { install: PathBuf },
+    Slots { install: PathBuf },
+    Capture { install: PathBuf, name: String },
+    DeleteSlot { install: PathBuf, name: String },
+    Mount { install: PathBuf, params: Value },
+    Wipe { install: PathBuf, params: Value },
     Help,
 }
 
@@ -114,6 +141,36 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             Ok(Command::OpStatus { install, op_id })
         }
         Some(word) if word == "serve" => Ok(Command::Serve { install: install_argument("serve", args)? }),
+        Some(word) if word == "slots" => Ok(Command::Slots { install: install_argument("slots", args)? }),
+        Some(word) if word == "capture" || word == "delete-slot" => {
+            let command = word.to_string_lossy().into_owned();
+            let given = HoldArguments::parse(&command, args, &["--name"], &[])?;
+            let (install, name) = (given.install, given.values.get("--name").cloned().ok_or_else(|| usage(format!("{command} needs --name <slot name>")))?);
+            Ok(if command == "capture" { Command::Capture { install, name } } else { Command::DeleteSlot { install, name } })
+        }
+        Some(word) if word == "mount" => {
+            let given = HoldArguments::parse("mount", args, &["--slot", "--conan-backup"], &["--accept-damaged-world", "--accept-damaged-source", "--accept-other-build"])?;
+            let (slot, backup) = (given.values.get("--slot"), given.values.get("--conan-backup"));
+            if slot.is_some() == backup.is_some() {
+                return Err(usage("mount needs exactly one of --slot <name> and --conan-backup <file>"));
+            }
+            let params = json!({
+                "slot": slot,
+                "conan_backup": backup,
+                "accept_damaged_world": given.switched("--accept-damaged-world"),
+                "accept_damaged_source": given.switched("--accept-damaged-source"),
+                "accept_other_build": given.switched("--accept-other-build"),
+            });
+            Ok(Command::Mount { install: given.install, params })
+        }
+        Some(word) if word == "wipe" => {
+            let given = HoldArguments::parse("wipe", args, &[], &["--delete-rolling-backups", "--accept-damaged-world"])?;
+            let params = json!({
+                "delete_rolling_backups": given.switched("--delete-rolling-backups"),
+                "accept_damaged_world": given.switched("--accept-damaged-world"),
+            });
+            Ok(Command::Wipe { install: given.install, params })
+        }
         Some(word) => {
             let shown = word.to_string_lossy();
             Err(usage(format!("Unknown command {shown}")).with("command", shown))
@@ -172,6 +229,46 @@ fn op_arguments(mut args: impl Iterator<Item = OsString>) -> Result<(PathBuf, St
         install.ok_or_else(|| usage("op-status needs --install <folder>"))?,
         op_id.ok_or_else(|| usage("op-status needs --op-id <id>"))?,
     ))
+}
+
+/// A hold command's arguments: `--install <folder>` exactly once, and each named value or
+/// switch it takes at most once. Anything else is a usage error.
+struct HoldArguments {
+    install: PathBuf,
+    values: std::collections::BTreeMap<&'static str, String>,
+    switches: Vec<&'static str>,
+}
+
+impl HoldArguments {
+    fn parse(command: &str, mut args: impl Iterator<Item = OsString>, values: &[&'static str], switches: &[&'static str]) -> Result<HoldArguments> {
+        let mut install = None;
+        let mut given = HoldArguments { install: PathBuf::new(), values: std::collections::BTreeMap::new(), switches: Vec::new() };
+        while let Some(arg) = args.next() {
+            let shown = arg.to_string_lossy().into_owned();
+            if let Some(switch) = switches.iter().find(|switch| **switch == shown) {
+                if given.switches.contains(switch) {
+                    return Err(usage(format!("{shown} was given twice")));
+                }
+                given.switches.push(switch);
+                continue;
+            }
+            let value = args.next().ok_or_else(|| usage(format!("{shown} needs a value")))?;
+            if shown == "--install" && install.is_none() {
+                install = Some(PathBuf::from(value));
+            } else if let Some(name) = values.iter().find(|name| **name == shown).filter(|name| !given.values.contains_key(**name)) {
+                let text = value.into_string().ok().filter(|text| !text.is_empty()).ok_or_else(|| usage(format!("{shown} needs a value")))?;
+                given.values.insert(name, text);
+            } else {
+                return Err(usage(format!("Unknown or repeated argument {shown}")).with("argument", shown));
+            }
+        }
+        given.install = install.ok_or_else(|| usage(format!("{command} needs --install <folder>")))?;
+        Ok(given)
+    }
+
+    fn switched(&self, switch: &str) -> bool {
+        self.switches.contains(&switch)
+    }
 }
 
 /// The one argument every install command takes: `--install <folder>`, exactly once.
@@ -245,6 +342,26 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         Command::OpStatus { install, op_id } => {
             let status = ask(&install, "op_status", json!({"op_id": op_id}))?;
             print_json(&status)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Slots { install } => {
+            print_json(&ask(&install, "slots", Value::Null)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Capture { install, name } => {
+            print_json(&ask(&install, "capture", json!({"name": name}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::DeleteSlot { install, name } => {
+            print_json(&ask(&install, "delete_slot", json!({"name": name}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Mount { install, params } => {
+            print_json(&ask(&install, "mount", params)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Wipe { install, params } => {
+            print_json(&ask(&install, "wipe", params)?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { install } => {
@@ -460,6 +577,36 @@ mod tests {
             parse(args(&["force-stop", "--install", r"C:\Conan", "--created", "2026-10-25T00:00:00.0000000Z", "--pid", "100"])).expect("parse"),
             Command::ForceStop { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
         );
+    }
+
+    #[test]
+    fn parses_the_hold_s_commands() {
+        assert_eq!(parse(args(&["slots", "--install", r"C:\Conan"])).expect("parse"), Command::Slots { install: r"C:\Conan".into() });
+        assert_eq!(
+            parse(args(&["capture", "--name", "dev world", "--install", r"C:\Conan"])).expect("parse"),
+            Command::Capture { install: r"C:\Conan".into(), name: "dev world".into() }
+        );
+        assert_eq!(
+            parse(args(&["delete-slot", "--install", r"C:\Conan", "--name", "dev world"])).expect("parse"),
+            Command::DeleteSlot { install: r"C:\Conan".into(), name: "dev world".into() }
+        );
+        let Command::Mount { params, .. } = parse(args(&["mount", "--install", "a", "--conan-backup", "game_0_backup_1.db", "--accept-other-build"])).expect("parse") else {
+            panic!("a mount");
+        };
+        assert_eq!(params, json!({"slot": null, "conan_backup": "game_0_backup_1.db", "accept_damaged_world": false, "accept_damaged_source": false, "accept_other_build": true}));
+        let Command::Wipe { params, .. } = parse(args(&["wipe", "--install", "a", "--delete-rolling-backups"])).expect("parse") else { panic!("a wipe") };
+        assert_eq!(params, json!({"delete_rolling_backups": true, "accept_damaged_world": false}));
+        for bad in [
+            &["capture", "--install", "a"][..],
+            &["capture", "--name", "x"][..],
+            &["mount", "--install", "a"][..],
+            &["mount", "--install", "a", "--slot", "x", "--conan-backup", "y"][..],
+            &["mount", "--install", "a", "--slot", "x", "--slot", "y"][..],
+            &["wipe", "--install", "a", "--accept-damaged-world", "--accept-damaged-world"][..],
+            &["wipe", "--install", "a", "--force"][..],
+        ] {
+            assert_eq!(parse(args(bad)).expect_err("usage").code(), Code::Usage, "{bad:?}");
+        }
     }
 
     #[test]

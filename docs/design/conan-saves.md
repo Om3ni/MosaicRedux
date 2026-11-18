@@ -135,3 +135,44 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment — user decisions, 2026-11-18, later: step A2 opening (slices 6.1 and 6.2)
+
+Recommended by the engineer, decided by the user, before the slot engine is built.
+
+1. **Slots live in `<install>\Mosaic-Backups\`, as §2 says.** `conan-recovery.md` §1.1 says
+   nothing of Mosaic's is written inside the game's folders; this folder is the one exception
+   (amended there, same date). Why: the snapshot before a mount or wipe moves the world (the
+   2026-10-25 amendment above), and a move is atomic only on one volume, which the data folder
+   in `%LOCALAPPDATA%` may not be. *Verify* before the first update is run: SteamCMD's
+   `validate` leaves an unknown folder in the install alone.
+2. **A mount or a wipe over a world that fails its check goes ahead on a confirm.** This
+   replaces "refuses the mount or wipe" in the 2026-10-25 amendment above. By the time the check
+   runs the world has been moved into its slot and the live folder is empty, so refusing
+   protects nothing. The slot is kept, its manifest marks the failure, and the request must
+   name that it accepts replacing a damaged world; without that it's refused before anything
+   moves, where the check can be made beforehand, or halts as an interrupted mount (§4.5 of the
+   recovery contract) where it can't. Covers the restore after an emergency kill
+   (`conan-lifecycle.md`, amendment of 2026-11-18) and §7's restore after an unclean stop.
+3. **A failed after-stop snapshot never blocks the server.** A Stop still ends verified and a
+   Restart still starts; the failure is reported, journaled and shown.
+4. **A Start asked for while a snapshot is being taken is queued, never refused** (the user's
+   choice over the recommendation). As built: the snapshot runs on the watchkeeper's thread, so
+   a Start asked for meanwhile waits in the Overwatch's order queue and begins when the snapshot
+   ends, an event, whether the snapshot succeeded or not; its reply comes then. Its preflight
+   runs when it begins. A Stop queued behind it takes its place, as a Stop during any start
+   does. An Overwatch lost while it waits loses the queue with it (`conan-recovery.md` D6):
+   Start is offered again.
+5. **A clean exit Mosaic didn't ask for gets its after-stop snapshot too** (automation §4.1),
+   including one found when the Overwatch returns after being away. It's taken once per exit,
+   and recorded with that exit.
+6. **The engine is the module `hold`** (`games/conan/manager/src/hold.rs`): where worlds are
+   stowed. It's §1's "single `saves` module".
+7. **Build choices (engineer):** captures, mounts and wipes run on the watchkeeper's thread, one
+   at a time with everything else, so nothing else can touch the world meanwhile (the opening
+   proposed running captures off it; dropped, since the queue is what makes item 4 hold, and
+   recorded in `TODO.md` for measurement on a production-size world); automatic slots get a
+   name no folder has yet and are pruned by the trigger their manifest records, never by name;
+   a mount or wipe answers its request when it's done, with no `op_id` progress events; the server build comes from
+   `steamapps\appmanifest_443030.acf` (read on the test install, 2026-11-18: `buildid`
+   present), and a slot whose build couldn't be read says so, which a mount asks to confirm.

@@ -22,6 +22,8 @@ const LOGS: &str = "Logs";
 const MODLIST: [&str; 3] = ["ConanSandbox", "Mods", "modlist.txt"];
 /// The world a dedicated server always opens (`docs/evidence/conan-saves.md` §1).
 const WORLD: &str = "game_0.db";
+/// Where Steam records the installed server build (app 443030), under the install root.
+const SERVER_MANIFEST: [&str; 2] = ["steamapps", "appmanifest_443030.acf"];
 /// The window the server owns and the vendor closes to stop it
 /// (`docs/evidence/conan-official-launcher-shutdown.md`, "Target window").
 pub const CONTROL_WINDOW_CLASS: &str = "Conan Exiles Control Window";
@@ -95,7 +97,13 @@ impl Install {
         MODLIST.iter().fold(self.root.clone(), |path, part| path.join(part))
     }
 
-    fn saved(&self) -> PathBuf {
+    /// `steamapps\appmanifest_443030.acf`: Steam's record of the installed server build.
+    pub fn server_manifest(&self) -> PathBuf {
+        SERVER_MANIFEST.iter().fold(self.root.clone(), |path, part| path.join(part))
+    }
+
+    /// `ConanSandbox\Saved`: the world, Conan's own backups of it, and its logs.
+    pub fn saved(&self) -> PathBuf {
         SAVED_FOLDER.iter().fold(self.root.clone(), |path, part| path.join(part))
     }
 

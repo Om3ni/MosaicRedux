@@ -20,4 +20,12 @@ stop: Permission, force_stop: Permission,
  * Only the state is checked here; the restart's check of its settings and mod list
  * before its stop may still refuse it, as its start's preflight may after.
  */
-restart: Permission, };
+restart: Permission, 
+/**
+ * Only the state is checked here; a missing world refuses the capture itself.
+ */
+capture: Permission, 
+/**
+ * Allowed while a mount is halted too: a mount is how its world's place is filled.
+ */
+mount: Permission, wipe: Permission, };

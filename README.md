@@ -55,6 +55,23 @@ target\debug\DLO.exe adopt --install <Conan install folder> --pid <server.pid> -
 `adopt` asks the Overwatch to record that server and prints the Overwatch's reply as JSON.
 The Overwatch refuses a changed identity. Neither command starts or stops a server.
 
+The hold, `<install>\Mosaic-Backups`, keeps copies of the world (slots). Each command needs a
+running `serve`, and capture, mount and wipe need the server stopped:
+
+```
+target\debug\DLO.exe slots --install <Conan install folder>
+target\debug\DLO.exe capture --install <Conan install folder> --name <slot name>
+target\debug\DLO.exe mount --install <Conan install folder> --slot <slot name>
+target\debug\DLO.exe mount --install <Conan install folder> --conan-backup game_0_backup_1.db
+target\debug\DLO.exe wipe --install <Conan install folder>
+target\debug\DLO.exe delete-slot --install <Conan install folder> --name <slot name>
+```
+
+A verified stop, and a clean exit from outside Mosaic, are copied into a slot by themselves
+(the newest 20 are kept). A mount and a wipe first move the world into a new slot. A source or
+a world that fails its check, or a source from another server build, is refused unless the
+matching `--accept-damaged-source`, `--accept-damaged-world` or `--accept-other-build` is given.
+
 To stop the server the Overwatch manages:
 
 ```powershell

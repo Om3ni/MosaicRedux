@@ -34,7 +34,7 @@ use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::journal::Journal;
 use crate::ledger::{
     self, ExitRecord, Footprint, Ledger, Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, RestartRecord,
-    RestartStage, SpawnedStub, StartStage, StopRecord,
+    RestartStage, SpawnedStub, StartStage, StopRecord, StowageKind,
 };
 use crate::memoir::Memoir;
 use crate::muster;
@@ -47,8 +47,9 @@ use crate::protocol::{
     Activity, AdoptLedgerParams, AdoptParams, Adopted, AssayFacts, AssayResult, Can, Discarded, Event, ExitFacts,
     ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpOutcome, OpProgress, OpResult, OpStatus,
     OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
-    StartRequested, Started, State, StopFacts, StopRequested, code,
+    StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
+use crate::protocol::{CaptureParams, Captured, DeleteSlotParams, MountParams, Mounted, SlotDeleted, Slots, WipeParams, Wiped};
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
 use crate::reckoning::{self, Acknowledgement, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
@@ -57,6 +58,8 @@ use crate::reveille;
 use crate::run_log::{self, Heard, Said, Tail};
 use crate::standing_orders::Ports;
 use crate::vitals;
+
+mod stowing;
 
 /// How often the watchkeeper looks when nothing asks it to.
 pub const TICK: Duration = Duration::from_secs(1);
@@ -77,6 +80,11 @@ enum Order {
     Preflight(Reply<Preflight>),
     Restart(Reply<RestartRequested>),
     OpStatus(OpStatusParams, Reply<OpStatus>),
+    Slots(Reply<Slots>),
+    Capture(CaptureParams, Reply<Captured>),
+    DeleteSlot(DeleteSlotParams, Reply<SlotDeleted>),
+    Mount(MountParams, Reply<Mounted>),
+    Wipe(WipeParams, Reply<Wiped>),
     /// Wakes it to see the stop flag.
     Wake,
 }
@@ -130,6 +138,26 @@ impl Orders {
 
     pub async fn op_status(&self, params: OpStatusParams) -> std::result::Result<OpStatus, WireError> {
         self.ask(|reply| Order::OpStatus(params, reply)).await
+    }
+
+    pub async fn slots(&self) -> std::result::Result<Slots, WireError> {
+        self.ask(Order::Slots).await
+    }
+
+    pub async fn capture(&self, params: CaptureParams) -> std::result::Result<Captured, WireError> {
+        self.ask(|reply| Order::Capture(params, reply)).await
+    }
+
+    pub async fn delete_slot(&self, params: DeleteSlotParams) -> std::result::Result<SlotDeleted, WireError> {
+        self.ask(|reply| Order::DeleteSlot(params, reply)).await
+    }
+
+    pub async fn mount(&self, params: MountParams) -> std::result::Result<Mounted, WireError> {
+        self.ask(|reply| Order::Mount(params, reply)).await
+    }
+
+    pub async fn wipe(&self, params: WipeParams) -> std::result::Result<Wiped, WireError> {
+        self.ask(|reply| Order::Wipe(params, reply)).await
     }
 
     async fn ask<T>(&self, order: impl FnOnce(Reply<T>) -> Order) -> std::result::Result<T, WireError> {
@@ -256,6 +284,8 @@ struct Watchkeeper {
     relief_ending: Option<OpDone>,
     /// Finished operations' outcomes, announced once the snapshot that holds them is published.
     done: Vec<OpDone>,
+    /// Why an interrupted mount or wipe can't be picked up yet, noted once while it lasts.
+    stowage_problem: Option<String>,
 }
 
 impl Watchkeeper {
@@ -289,6 +319,7 @@ impl Watchkeeper {
             relieving: None,
             relief_ending: None,
             done: Vec::new(),
+            stowage_problem: None,
         };
         keeper.refresh_orphans();
         keeper
@@ -354,6 +385,10 @@ impl Watchkeeper {
             reckoning = self.unwritable(error);
         }
         self.verdict = reckoning.verdict;
+        // With nothing running: an interrupted mount or wipe is picked up, then a clean exit's
+        // snapshot taken, before anything new (a restart's start) can begin at the next look.
+        self.resume_stowage();
+        self.settle_snapshot();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -361,7 +396,7 @@ impl Watchkeeper {
             self.bulletin.announce(Event::OpProgress(progress));
         }
         for done in std::mem::take(&mut self.done) {
-            self.bulletin.announce(Event::OpDone(done));
+            self.bulletin.announce(Event::OpDone(Box::new(done)));
         }
     }
 
@@ -841,6 +876,7 @@ impl Watchkeeper {
             observed: Ticks::now().0,
             op_id: op_id.clone(),
             crash_record,
+            snapshot: Watchkeeper::snapshot_due(exit.class),
         };
         let facts = ExitFacts::from(&record);
         let footprint = peaks.map(|peaks| Box::new(Footprint {
@@ -882,13 +918,21 @@ impl Watchkeeper {
             },
         };
         let follows = restart.as_ref().filter(|restart| restart.stage == RestartStage::Stopped).map(|restart| (restart.op_id.clone(), restart.stop.clone()));
+        let mut snapshot_due = None;
         if let LedgerRead::Fine(ledger) = &self.ledger {
             let footprint = footprint.or_else(|| ledger.footprint.clone());
+            snapshot_due = record.snapshot.is_some().then(|| record.clone());
             let next = Ledger { run: None, stop: None, operation: None, restart, last_exit: Some(Box::new(record)), footprint, ..ledger.clone() };
             self.keep(next)?;
         }
         self.memoir.note(format!("watchkeeper: run {} ended: {:?}{why}", run.pid, exit.class));
         self.record(event, json!(&facts));
+        // A clean exit's snapshot, before its stop's outcome is said (its pending mark is on
+        // record already, so an Overwatch lost now takes it at its next look).
+        let facts = match snapshot_due {
+            Some(record) => ExitFacts::from(&self.snapshot_exit(record)),
+            None => facts,
+        };
         self.stop_posted = None;
         self.force_accepted = None;
         self.pulse = Pulse::default();
@@ -1075,20 +1119,21 @@ impl Watchkeeper {
         let orphans: Vec<OrphanFacts> = orphans.collect();
         let orphan_problems = self.orphan_problems.clone();
         let failures = self.memoir.failure().into_iter().chain(self.journal_failure.clone());
-        let failures = failures.chain(self.inquest_failure.clone()).chain(self.ledger_failure.clone());
+        let failures = failures.chain(self.inquest_failure.clone()).chain(self.ledger_failure.clone()).chain(self.stowage_problem.clone());
         let failures: Vec<String> = failures.collect();
         let unclean_world = match &self.unclean {
             Some(unclean) if self.wal && self.verdict == Verdict::Stopped => Some(unclean.facts.clone()),
             _ => None,
         };
-        let (last_exit, stop, start, restart) = match &self.ledger {
+        let (last_exit, stop, start, restart, stowage) = match &self.ledger {
             LedgerRead::Fine(ledger) => {
                 let stop = ledger.run.as_ref().and(ledger.stop.as_deref()).map(StopFacts::from);
                 let start = ledger.operation.as_deref().map(StartFacts::from);
                 let restart = ledger.restart.as_deref().map(RestartFacts::from);
-                (ledger.last_exit.as_deref().map(ExitFacts::from), stop, start, restart)
+                let stowage = ledger.stowage.as_deref().map(StowageFacts::from);
+                (ledger.last_exit.as_deref().map(ExitFacts::from), stop, start, restart, stowage)
             }
-            _ => (None, None, None, None),
+            _ => (None, None, None, None, None),
         };
         let activity = self.activity();
         self.bulletin.revise(|snapshot| {
@@ -1101,6 +1146,7 @@ impl Watchkeeper {
             snapshot.restart = restart;
             snapshot.activity = activity;
             snapshot.last_exit = last_exit;
+            snapshot.stowage = stowage;
             snapshot.unclean_world = unclean_world;
             snapshot.ledger = ledger;
             snapshot.orphans = orphans;
@@ -1183,6 +1229,9 @@ impl Watchkeeper {
             stop: permission(self.may_ask_stop()),
             force_stop: permission(self.may_force().map(|_| ())),
             restart: permission(self.may_restart().map(|_| ())),
+            capture: permission(self.may_touch_world(None)),
+            mount: permission(self.may_touch_world(Some(StowageKind::Mount))),
+            wipe: permission(self.may_touch_world(Some(StowageKind::Wipe))),
         }
     }
 
@@ -1281,6 +1330,7 @@ impl Watchkeeper {
         if ledger.stop.is_some() {
             return Err(code::STOPPING);
         }
+        self.stowage_blocks_start()?;
         match self.verdict.beneath() {
             Verdict::Stopped => Ok(()),
             Verdict::Foreign(_) => Err(code::INSTALL_IN_USE),
@@ -1359,6 +1409,21 @@ impl Watchkeeper {
             Order::OpStatus(params, reply) => {
                 let _ = reply.send(self.op_status(params));
             }
+            Order::Slots(reply) => {
+                let _ = reply.send(self.slots());
+            }
+            Order::Capture(params, reply) => {
+                let _ = reply.send(self.capture(params));
+            }
+            Order::DeleteSlot(params, reply) => {
+                let _ = reply.send(self.delete_slot(params));
+            }
+            Order::Mount(params, reply) => {
+                let _ = reply.send(self.mount(params));
+            }
+            Order::Wipe(params, reply) => {
+                let _ = reply.send(self.wipe(params));
+            }
             Order::Wake => {}
         }
     }
@@ -1373,6 +1438,8 @@ impl Watchkeeper {
         {
             return Ok(StartRequested { op_id: operation.op_id.clone(), joined: true, warnings: Vec::new() });
         }
+        // A clean exit's snapshot first: the start waited for it in the order queue.
+        self.settle_snapshot();
         self.may_start().map_err(refusal)?;
         self.begin_start(None)
     }
@@ -2031,6 +2098,8 @@ fn refusal(reason: &'static str) -> WireError {
         code::STARTING => "A start is under way, and its server isn't identified yet",
         code::INSTALL_IN_USE => "A server Mosaic doesn't manage is running from this install",
         code::RESTARTING => "A restart is under way; its start follows its stop",
+        code::MOUNT_INTERRUPTED => "A mount stopped with the world in its slot and its place empty; mount the same source again, or the slot, to fill it",
+        code::WIPE_INTERRUPTED => "A wipe's move of the world into its slot hasn't finished; it's completed at the next look it can be",
         // For a restart: it would stop the server and then leave it stopped.
         missing if missing == Unknown::LogMissing.code() => {
             "The server's log can't be found, so its readiness can't be read and a stop of it could never be verified"

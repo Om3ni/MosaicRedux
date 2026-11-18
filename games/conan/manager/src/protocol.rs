@@ -10,7 +10,8 @@ use serde_json::Value;
 use crate::assay::Assay;
 use crate::calendar::Ticks;
 use crate::census;
-use crate::ledger::{ExitRecord, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord};
+use crate::hold::{ConanBackup, Manifest, Slot};
+use crate::ledger::{AfterStopSnapshot, ExitRecord, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord, Stowage, StowageKind, StowageStage};
 use crate::watchkeeper::Orders;
 use crate::reckoning::ExitClass;
 
@@ -67,6 +68,23 @@ pub struct Methods {
     /// `op_done` carried, for a client that missed it (`conan-recovery.md` §5). `op_unknown`
     /// for an `op_id` the journal doesn't hold. Open to observers.
     pub op_status: Method<OpStatusParams, OpStatus>,
+    /// The hold: every slot, newest first, the staging folders an interruption left, folders
+    /// that aren't slots, and Conan's own backups (saves §6). Reads only.
+    pub slots: Method<NoParams, Slots>,
+    /// Copy the world into a new slot, by name; the world stays in place (saves §3). Only while
+    /// nothing runs from the install.
+    pub capture: Method<CaptureParams, Captured>,
+    /// Delete a slot, or a staging folder an interrupted capture left. Never the slot or
+    /// staging folder of a mount or wipe on record.
+    pub delete_slot: Method<DeleteSlotParams, SlotDeleted>,
+    /// Put a slot or one of Conan's backups in place as the world (saves §4 and its amendments):
+    /// the source and the world are checked first, then the world is moved into a new slot,
+    /// then the source goes in. Each check that fails refuses unless its `accept_` flag says
+    /// otherwise. Only while nothing runs from the install.
+    pub mount: Method<MountParams, Mounted>,
+    /// Move the world into a new slot, so the next start makes a fresh one (saves §5 and its
+    /// amendments). Only while nothing runs from the install.
+    pub wipe: Method<WipeParams, Wiped>,
 }
 
 pub const METHODS: Methods = Methods {
@@ -80,6 +98,11 @@ pub const METHODS: Methods = Methods {
     preflight: Method::NEW,
     restart: Method::NEW,
     op_status: Method::NEW,
+    slots: Method::NEW,
+    capture: Method::NEW,
+    delete_slot: Method::NEW,
+    mount: Method::NEW,
+    wipe: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -151,6 +174,27 @@ pub mod code {
     /// No operation with that `op_id` is under way, and the journal holds no outcome for it.
     pub const OP_UNKNOWN: &str = "op_unknown";
 
+    // The hold's. `slot_exists`, `slot_name_invalid`, `no_such_slot`, `no_world` and
+    // `world_in_use` are the Overwatch's own error codes (`error::Code`).
+    /// A mount stopped with the world moved into its slot and its place empty
+    /// (`conan-recovery.md` D7, as amended 2026-11-18). Start is denied until a mount fills it:
+    /// the same source again, or the slot the world went into. `params` name both.
+    pub const MOUNT_INTERRUPTED: &str = "mount_interrupted";
+    /// A wipe's move into its slot didn't finish; it's completed at the next look it can be.
+    pub const WIPE_INTERRUPTED: &str = "wipe_interrupted";
+    /// The mount's source failed its check; `accept_damaged_source` mounts it anyway.
+    pub const SOURCE_DAMAGED: &str = "source_damaged";
+    /// The mount's source couldn't be checked; `accept_damaged_source` mounts it anyway.
+    pub const SOURCE_UNASSAYABLE: &str = "source_unassayable";
+    /// The source was saved under another server build, or one that isn't known, or the
+    /// installed build isn't known; `accept_other_build` mounts it anyway (saves §4.2).
+    pub const OTHER_BUILD: &str = "other_build";
+    /// The slot, or staging folder, belongs to a mount or wipe on record.
+    pub const SLOT_IN_USE: &str = "slot_in_use";
+    // `world_damaged` and `world_unassayable` (the preflight's warnings, above) also refuse a
+    // mount or a wipe whose world fails, or can't be given, its check, unless
+    // `accept_damaged_world` says otherwise.
+
     // The preflight's refusals. `settings_unreadable` and `modlist_unreadable` are the
     // Overwatch's own error codes (`error::Code`).
     /// A process of any kind runs from the install folder.
@@ -191,8 +235,9 @@ pub enum Event {
     OpProgress(OpProgress),
     /// A long operation has ended (`gui-plumbing.md` §2). Sent once, to the clients connected
     /// then, and journaled whole, so `op_status` answers it later; a stop that ended a run
-    /// leaves the same outcome in the snapshot's `last_exit`, with its `op_id`.
-    OpDone(OpDone),
+    /// leaves the same outcome in the snapshot's `last_exit`, with its `op_id`. Boxed: an
+    /// outcome carries a whole exit's facts.
+    OpDone(Box<OpDone>),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
@@ -296,6 +341,9 @@ pub struct Snapshot {
     pub activity: Option<Activity>,
     /// How the last run this Overwatch knew of ended.
     pub last_exit: Option<ExitFacts>,
+    /// A mount or a wipe on record: under way, or halted with the world's place empty
+    /// (`mount_interrupted`). Null when none is.
+    pub stowage: Option<StowageFacts>,
     /// With no server running, `game_0.db-wal` or `-shm` beside the world: the last exit was
     /// unclean (saves §7). What `integrity_check` found on a copy of the world with its
     /// `-wal`; a passing check doesn't prove the game state is complete. Null when the world
@@ -479,6 +527,8 @@ pub struct ExitFacts {
     /// The folder of the crash's record (`crash.json` and the run's last log lines), when
     /// the exit was a crash and the record could be written.
     pub crash_record: Option<String>,
+    /// For a clean exit: its snapshot into the hold, pending until it's taken.
+    pub snapshot: Option<AfterStopSnapshot>,
 }
 
 impl From<&ExitRecord> for ExitFacts {
@@ -493,6 +543,7 @@ impl From<&ExitRecord> for ExitFacts {
             observed: Ticks(record.observed).to_string(),
             op_id: record.op_id.clone(),
             crash_record: record.crash_record.clone(),
+            snapshot: record.snapshot.clone(),
         }
     }
 }
@@ -639,6 +690,182 @@ pub struct Can {
     /// Only the state is checked here; the restart's check of its settings and mod list
     /// before its stop may still refuse it, as its start's preflight may after.
     pub restart: Permission,
+    /// Only the state is checked here; a missing world refuses the capture itself.
+    pub capture: Permission,
+    /// Allowed while a mount is halted too: a mount is how its world's place is filled.
+    pub mount: Permission,
+    pub wipe: Permission,
+}
+
+/// A mount or a wipe on record, as the snapshot shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct StowageFacts {
+    pub op_id: String,
+    pub kind: StowageKind,
+    pub requested_at: String,
+    pub stage: StowageStage,
+    /// The slot the world was, or is being, moved into.
+    pub slot: String,
+    /// A mount's source, as a person reads it.
+    pub source: Option<String>,
+}
+
+impl From<&Stowage> for StowageFacts {
+    fn from(record: &Stowage) -> StowageFacts {
+        StowageFacts {
+            op_id: record.op_id.clone(),
+            kind: record.kind,
+            requested_at: record.requested_at.clone(),
+            stage: record.stage,
+            slot: record.slot.clone(),
+            source: record.source.as_ref().map(crate::hold::Source::describe),
+        }
+    }
+}
+
+/// A slot: its folder name and its manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SlotFacts {
+    pub name: String,
+    pub manifest: Manifest,
+}
+
+impl From<&Slot> for SlotFacts {
+    fn from(slot: &Slot) -> SlotFacts {
+        SlotFacts { name: slot.name.clone(), manifest: slot.manifest.clone() }
+    }
+}
+
+/// One of Conan's own copies of the world, mountable, never written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ConanBackupFacts {
+    pub file: String,
+    /// The pre-upgrade snapshot, from the build before the last server update; otherwise one
+    /// of the rolling backups.
+    pub upgrade: bool,
+    /// Its last write, ISO 8601 UTC.
+    pub modified: String,
+    pub size: u64,
+}
+
+impl From<&ConanBackup> for ConanBackupFacts {
+    fn from(backup: &ConanBackup) -> ConanBackupFacts {
+        ConanBackupFacts { file: backup.file.clone(), upgrade: backup.upgrade, modified: backup.modified.to_string(), size: backup.size }
+    }
+}
+
+/// A folder in the hold that isn't a slot, and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct NotASlot {
+    pub name: String,
+    pub problem: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Slots {
+    /// The slots folder, `<install>\Mosaic-Backups`.
+    pub folder: String,
+    /// Newest first.
+    pub slots: Vec<SlotFacts>,
+    /// Staging folders an interrupted capture or stow left: never slots. Delete takes them.
+    pub incomplete: Vec<String>,
+    pub not_slots: Vec<NotASlot>,
+    /// Newest first.
+    pub conan_backups: Vec<ConanBackupFacts>,
+    /// The installed server build, from Steam's manifest; null when it can't be read.
+    pub server_build: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct CaptureParams {
+    /// One folder name: no `\ / : * ? " < > |`, no surrounding dots or spaces.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Captured {
+    pub slot: SlotFacts,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct DeleteSlotParams {
+    /// A slot's name, or a staging folder's, as `slots` listed it.
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SlotDeleted {
+    pub name: String,
+}
+
+/// Exactly one source: `slot` or `conan_backup`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct MountParams {
+    /// A slot's name, as `slots` listed it.
+    #[serde(default)]
+    pub slot: Option<String>,
+    /// One of Conan's backups, by its file name, as `slots` listed it.
+    #[serde(default)]
+    pub conan_backup: Option<String>,
+    /// Go ahead although the world being replaced fails, or can't be given, its check. It's
+    /// kept in its slot, marked (saves amendment of 2026-11-18, item 2).
+    #[serde(default)]
+    pub accept_damaged_world: bool,
+    /// Go ahead although the source fails, or can't be given, its check (saves §4.2).
+    #[serde(default)]
+    pub accept_damaged_source: bool,
+    /// Go ahead although the source is from another server build, or either build is unknown.
+    #[serde(default)]
+    pub accept_other_build: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Mounted {
+    pub op_id: String,
+    /// The source, as a person reads it.
+    pub source: String,
+    pub source_check: AssayFacts,
+    /// The slot the replaced world went into; null when its place was already empty.
+    pub before: Option<SlotFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct WipeParams {
+    /// Also delete Conan's rolling backups, after the world is in its slot (saves §5.4). The
+    /// upgrade snapshot is never deleted.
+    #[serde(default)]
+    pub delete_rolling_backups: bool,
+    /// Go ahead although the world fails, or can't be given, its check. It's kept in its slot,
+    /// marked.
+    #[serde(default)]
+    pub accept_damaged_world: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Wiped {
+    pub op_id: String,
+    /// The slot the world went into; null when no world files were found.
+    pub before: Option<SlotFacts>,
+    pub rolling_backups_deleted: Vec<String>,
+    /// Rolling backups that couldn't be deleted, and why.
+    pub problems: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -784,6 +1011,7 @@ impl Snapshot {
             restart: None,
             activity: None,
             last_exit: None,
+            stowage: None,
             unclean_world: None,
             ledger: LedgerFacts { status: LedgerStatus::Fine, detail: None },
             orphans: Vec::new(),
@@ -797,6 +1025,9 @@ impl Snapshot {
                 stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 force_stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 restart: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                capture: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                mount: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                wipe: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -847,6 +1078,26 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
             let params = METHODS.op_status.params(method, params)?;
             METHODS.op_status.result(method, orders.op_status(params).await?)
         }
+        "slots" => {
+            let NoParams {} = METHODS.slots.params(method, params)?;
+            METHODS.slots.result(method, orders.slots().await?)
+        }
+        "capture" => {
+            let params = METHODS.capture.params(method, params)?;
+            METHODS.capture.result(method, orders.capture(params).await?)
+        }
+        "delete_slot" => {
+            let params = METHODS.delete_slot.params(method, params)?;
+            METHODS.delete_slot.result(method, orders.delete_slot(params).await?)
+        }
+        "mount" => {
+            let params = METHODS.mount.params(method, params)?;
+            METHODS.mount.result(method, orders.mount(params).await?)
+        }
+        "wipe" => {
+            let params = METHODS.wipe.params(method, params)?;
+            METHODS.wipe.result(method, orders.wipe(params).await?)
+        }
         _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This Overwatch has no method {method:?}")).with("method", method)),
     }
 }
@@ -896,7 +1147,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 10);
+        assert_eq!(names.len(), 15);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
@@ -943,6 +1194,7 @@ mod tests {
             observed: "2026-11-08T00:01:00.0000000Z".into(),
             op_id: Some("stop-1".into()),
             crash_record: None,
+            snapshot: Some(AfterStopSnapshot::Taken("after-stop 2026-11-08T00-01-00Z".into())),
         };
         let started = Started { pid: 8, created: "2026-11-08T00:02:00.0000000Z".into(), game_port: Some(7777), query_port: None, ports_as_asked: false };
         let outcomes = [

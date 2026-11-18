@@ -38,6 +38,16 @@ pub enum Code {
     /// it started would end with that job. A start is refused rather than spawned inside it
     /// (`conan-lifecycle.md`, amendment of 2026-11-08).
     OverwatchInJob,
+    /// A slot by that name already exists; slots are never overwritten (`hold`).
+    SlotExists,
+    /// The name isn't one safe folder name for a slot.
+    SlotNameInvalid,
+    /// No slot, or none of Conan's backups, by that name.
+    NoSuchSlot,
+    /// There's no world to capture.
+    NoWorld,
+    /// A server from the install may have the world open, or it changed while it was copied.
+    WorldInUse,
     /// A Windows call failed for a reason the caller can't act on.
     OsCall,
 }
@@ -57,6 +67,11 @@ impl Code {
             Code::ModlistUnreadable => "modlist_unreadable",
             Code::SpawnFailed => "spawn_failed",
             Code::OverwatchInJob => "overwatch_in_job",
+            Code::SlotExists => "slot_exists",
+            Code::SlotNameInvalid => "slot_name_invalid",
+            Code::NoSuchSlot => "no_such_slot",
+            Code::NoWorld => "no_world",
+            Code::WorldInUse => "world_in_use",
             Code::OsCall => "os_call",
         }
     }
