@@ -306,3 +306,48 @@ The shell's modules are named `courier` (the relay between the window and the pi
 5. **`@types/node` joins the approved dependencies** (user, 2026-11-17; `migration-release.md`
    §5 lists the rest): development only, types only, so `svelte-check` checks `ui/`'s tests,
    which run on Node's built-in test runner with no test library.
+
+## Amendment — 2026-11-17, later: slice 5.2 build choices, for the user's review
+
+Within the decisions of the same date. Each had one sound answer, or follows from a rule above.
+
+1. **What the shell relays is defined once, in `core/`.** `mosaic_core::conduit::relay` holds
+   `Delivery` (welcome, event, lost) and `Parcel` (a delivery with its install's id), generated to
+   `core/bindings/`. The shell writes them and `ui/src/client.ts` reads the generated type, so the
+   two can't disagree; the Hub's shell will relay the same. The roster's types are generated from
+   the Conan shell into `games/conan/bindings/`, for which the shell crate has a library target
+   (`check-bindings` exports from libraries).
+2. **A cancel-safe wait for events: `Client::arrival`** (core). The courier races the window's
+   requests against the manager's events; `next_event` can't be abandoned mid-message without
+   losing bytes, so the race is run on `arrival`, which consumes nothing, and `next_event` is
+   called once it resolves.
+3. **The courier.** One install is watched at a time; choosing another ends the first watch, and
+   leaves its manager and server as they are. A lost manager is said at once (the window shows
+   Unknown, "Manager not reachable", never its last state) and looked for again every second: a
+   reconnection cadence, never a decision about the server (`CLAUDE.md` §2). A manager that isn't
+   running is started once when a watch begins and once after each loss, never in a loop; after a
+   refused start the window's "Try again" asks again. While the manager can't be reached, requests
+   are answered with the loss, never queued.
+4. **The summons.** The manager is started detached, in its own process group and out of the
+   window's job. A window inside a job that forbids leaving it (cargo, `tauri dev`) refuses
+   (`window_in_job`) and never starts one inside it. A window run as administrator starts it as
+   the desktop's user through `CreateProcessWithTokenW` (`mosaic_conan::os::unelevated`), with a
+   hidden console of its own. *Verify:* that the start report's pipe reaches the manager on that
+   path, with one run of the window as administrator. A `manager_already_running` refusal counts
+   as served. The shell's own codes: `manager_missing`, `window_in_job`, `manager_spawn_failed`,
+   `manager_unreported`, `unknown_install`, `picker_closed`, `not_watching`, `courier_busy`.
+5. **The window.** Force's dialog names the process it would end, fixed when it opens, and the
+   request names that process, so the manager refuses it if another runs by then
+   (`force_target_changed`). An operation this window asked for has its outcome said when it ends:
+   a failure in the manager's words; a stop's end with its exit class, in that class's tone, never
+   "finished" alone; an outcome the window can't read, as such, never as success. A denied
+   control's tooltip is its reason code in words ("not running").
+6. **Identifier and policy.** `com.cedevkit.mosaic.conan` (`migration-release.md`). The
+   content-security policy admits only the window's own files and Tauri's IPC, `style-src 'self'`
+   included: vanilla-extract writes the look and the theme as CSS files, so no inline style is
+   needed.
+7. **A window's own rules are tested like `ui/`'s** (user, 2026-11-17). What can be decided
+   without a page lives in plain TypeScript beside it (Conan's `presentation.ts`, and
+   `tidings.ts`, how an operation's end is said), tested in `games/<game>/app/tests/` on Node's
+   built-in runner. The `ui-test` gate runs `ui/tests` and each game's tests folder, and fails
+   when one runs no test, or a test file sits outside them.

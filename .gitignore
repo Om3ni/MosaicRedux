@@ -6,6 +6,8 @@
 **/dist/
 **/build/
 **/.svelte-kit/
+# Tauri regenerates its permission schemas at every build.
+**/src-tauri/gen/
 
 # Local application and editor state
 /.vs/

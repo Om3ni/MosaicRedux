@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "games/conan/manager"]
+members = ["core", "games/conan/manager", "games/conan/app/src-tauri"]
 resolver = "3"
 
 [workspace.package]

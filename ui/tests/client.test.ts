@@ -42,7 +42,7 @@ function error(code: string, message = code): ConduitError {
 
 function connected(transport: Scripted, revision = 4, state = "running"): ManagerClient<Methods, Snap> {
   const client = new ManagerClient<Methods, Snap>(transport);
-  transport.send({ kind: "welcome", managerVersion: "2.0.0", snapshot: { revision, state } });
+  transport.send({ kind: "welcome", manager_version: "2.0.0", snapshot: { revision, state } });
   return client;
 }
 
@@ -60,7 +60,7 @@ test("a client is connecting until the welcome, then holds its snapshot", () => 
   const seen: string[] = [];
   client.subscribe((connection) => seen.push(connection.status));
   assert.equal(client.connection.status, "connecting");
-  transport.send({ kind: "welcome", managerVersion: "2.0.0", snapshot: { revision: 1, state: "stopped" } });
+  transport.send({ kind: "welcome", manager_version: "2.0.0", snapshot: { revision: 1, state: "stopped" } });
   assert.deepEqual(snapshotOf(client.connection), { revision: 1, state: "stopped" });
   assert.deepEqual(seen, ["connecting", "connected"]);
 });
@@ -71,7 +71,7 @@ test("a lost manager leaves no state behind, and a new welcome starts again from
   transport.send({ kind: "lost", error: error("transport", "The pipe closed") });
   assert.deepEqual(client.connection, { status: "unreachable", error: error("transport", "The pipe closed") });
   // A restarted manager counts from 1 again: its welcome stands.
-  transport.send({ kind: "welcome", managerVersion: "2.0.1", snapshot: { revision: 1, state: "unknown" } });
+  transport.send({ kind: "welcome", manager_version: "2.0.1", snapshot: { revision: 1, state: "unknown" } });
   assert.equal(versionOf(client.connection), "2.0.1");
   assert.equal(snapshotOf(client.connection).revision, 1);
 });
@@ -118,7 +118,7 @@ test("a snapshot with no revision to order it fails the connection loudly", () =
   const connection = client.connection;
   assert.equal(connection.status === "unreachable" && connection.error.code, MALFORMED_SNAPSHOT);
   const fresh = new ManagerClient<Methods, Snap>(transport);
-  transport.send({ kind: "welcome", managerVersion: "2.0.0", snapshot: "nonsense" });
+  transport.send({ kind: "welcome", manager_version: "2.0.0", snapshot: "nonsense" });
   assert.equal(fresh.connection.status, "unreachable");
 });
 

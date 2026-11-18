@@ -265,7 +265,8 @@ clippy.bat           cargo clippy -D warnings, with unwrap_used/expect_used deni
 cargo-test.bat       cargo test, every workspace member; then every #[ignore]d test,
                      run directly outside cargo's job (outside-cargo.py)
 svelte-check.bat     strict TypeScript across the Svelte apps and ui/
-ui-test.bat          the tests of ui/, on Node's built-in runner; fails when no test runs
+ui-test.bat          the tests of ui/ and of each game's window, on Node's built-in runner;
+                     fails when a test folder runs none, or a test sits outside them
 tests\               planted-violation fixtures: every gate must fail for its own reason
 ```
 

@@ -31,6 +31,69 @@ pub struct Quarters {
     fresh: bool,
 }
 
+/// An install a manager has kept records for: its quarters folder's id, and the install it
+/// names. Its manager may or may not be running.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub id: String,
+    pub dir: PathBuf,
+    /// The install's final path, as its `install.json` names it.
+    pub install: String,
+}
+
+/// Where every install's quarters live: `%LOCALAPPDATA%\Mosaic\conan\`.
+pub fn root() -> Result<PathBuf> {
+    let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        Error::new(Code::DataFolder, "LOCALAPPDATA isn't set, so the manager has nowhere to keep its records")
+    })?;
+    Ok(Path::new(&local).join("Mosaic").join("conan"))
+}
+
+/// Every install whose quarters are under `root`, retired folders aside, sorted by id: the
+/// installs a GUI knows (`gui-plumbing.md`, amendment of 2026-11-17, item 1). A folder or an
+/// entry that can't be read is named in the problems, never guessed at, never dropped unsaid.
+/// No `root` yet means no manager has ever run: none, and no problem.
+pub fn kept(root: &Path) -> (Vec<Kept>, Vec<String>) {
+    let (mut kept, mut problems) = (Vec::new(), Vec::new());
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return (kept, problems),
+        Err(error) => {
+            problems.push(format!("can't list {}: {error}", root.display()));
+            return (kept, problems);
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                problems.push(format!("can't read an entry of {}: {error}", root.display()));
+                continue;
+            }
+        };
+        let dir = entry.path();
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if id.contains(RETIRED_MARK) {
+            continue;
+        }
+        match fs::metadata(&dir) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => continue,
+            Err(error) => {
+                problems.push(format!("can't check {}: {error}", dir.display()));
+                continue;
+            }
+        }
+        match read_install_record(&dir.join(INSTALL_FILE)) {
+            Ok(Some(record)) => kept.push(Kept { id, dir, install: record.install }),
+            Ok(None) => problems.push(format!("{} names no install", dir.display())),
+            Err(error) => problems.push(error.to_string()),
+        }
+    }
+    kept.sort_by(|a, b| a.id.cmp(&b.id));
+    (kept, problems)
+}
+
 /// Another install's quarters whose install folder no longer exists: probably the same
 /// install, moved (D1). Reported; adopted only on request.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,10 +107,7 @@ pub struct Orphan {
 impl Quarters {
     /// The install's quarters under `%LOCALAPPDATA%\Mosaic\conan\`, created on first use.
     pub fn open(install: &Install) -> Result<Quarters> {
-        let local = std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
-            Error::new(Code::DataFolder, "LOCALAPPDATA isn't set, so the manager has nowhere to keep its records")
-        })?;
-        Quarters::at(&Path::new(&local).join("Mosaic").join("conan"), install)
+        Quarters::at(&root()?, install)
     }
 
     /// The install's quarters under `root`, created on first use.
@@ -96,60 +156,29 @@ impl Quarters {
     /// can't be read is skipped and named in the returned list of problems, never guessed at
     /// and never dropped unsaid.
     pub fn orphans(&self) -> (Vec<Orphan>, Vec<String>) {
-        let (mut orphans, mut problems) = (Vec::new(), Vec::new());
         let Some(root) = self.dir.parent() else {
-            return (orphans, problems);
+            return (Vec::new(), Vec::new());
         };
-        let entries = match fs::read_dir(root) {
-            Ok(entries) => entries,
-            Err(error) => {
-                problems.push(format!("can't list {}: {error}", root.display()));
-                return (orphans, problems);
-            }
-        };
-        for entry in entries {
-            let entry = match entry {
-                Ok(entry) => entry,
-                Err(error) => {
-                    problems.push(format!("can't read an entry of {}: {error}", root.display()));
-                    continue;
+        let (siblings, mut problems) = kept(root);
+        let mut orphans = Vec::new();
+        for sibling in siblings.into_iter().filter(|sibling| sibling.dir != self.dir) {
+            match fs::metadata(&sibling.install) {
+                Err(error) if error.kind() == ErrorKind::NotFound => {
+                    let ledger = sibling.dir.join("ledger.json");
+                    let last_written = match fs::metadata(&ledger).and_then(|meta| meta.modified()) {
+                        Ok(time) => Some(Ticks::from(time).to_string()),
+                        Err(error) if error.kind() == ErrorKind::NotFound => None,
+                        Err(error) => {
+                            problems.push(format!("can't check {}: {error}", ledger.display()));
+                            None
+                        }
+                    };
+                    orphans.push(Orphan { id: sibling.id, install: sibling.install, last_written });
                 }
-            };
-            let dir = entry.path();
-            let id = entry.file_name().to_string_lossy().into_owned();
-            if dir == self.dir || id.contains(RETIRED_MARK) {
-                continue;
-            }
-            match fs::metadata(&dir) {
-                Ok(meta) if meta.is_dir() => {}
-                Ok(_) => continue,
-                Err(error) => {
-                    problems.push(format!("can't check {}: {error}", dir.display()));
-                    continue;
-                }
-            }
-            match read_install_record(&dir.join(INSTALL_FILE)) {
-                Ok(Some(record)) => match fs::metadata(&record.install) {
-                    Err(error) if error.kind() == ErrorKind::NotFound => {
-                        let ledger = dir.join("ledger.json");
-                        let last_written = match fs::metadata(&ledger).and_then(|meta| meta.modified()) {
-                            Ok(time) => Some(Ticks::from(time).to_string()),
-                            Err(error) if error.kind() == ErrorKind::NotFound => None,
-                            Err(error) => {
-                                problems.push(format!("can't check {}: {error}", ledger.display()));
-                                None
-                            }
-                        };
-                        orphans.push(Orphan { id, install: record.install, last_written });
-                    }
-                    Ok(_) => {}
-                    Err(error) => problems.push(format!("can't check {}: {error}", record.install)),
-                },
-                Ok(None) => problems.push(format!("{} names no install", dir.display())),
-                Err(error) => problems.push(error.to_string()),
+                Ok(_) => {}
+                Err(error) => problems.push(format!("can't check {}: {error}", sibling.install)),
             }
         }
-        orphans.sort_by(|a, b| a.id.cmp(&b.id));
         (orphans, problems)
     }
 
@@ -255,6 +284,27 @@ mod tests {
         let retired = here.retire(&found).expect("retire");
         assert!(retired.exists() && !found.exists());
         assert!(here.orphans().0.is_empty(), "a retired folder is never offered again");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn every_install_with_quarters_is_kept_and_a_retired_folder_is_not() {
+        let root = scratch("kept");
+        assert_eq!(kept(&root.join("no-manager-yet")), (Vec::new(), Vec::new()), "no root: none, and no problem");
+        let first = Install::at_final_path(std::env::temp_dir());
+        let gone = Install::at_final_path(PathBuf::from(r"C:\definitely\not\here\mosaic-install"));
+        let here = Quarters::at(&root, &first).expect("first");
+        let old = Quarters::at(&root, &gone).expect("gone");
+        let (found, problems) = kept(&root);
+        assert!(problems.is_empty(), "{problems:?}");
+        let mut expected = vec![
+            Kept { id: first.id(), dir: here.dir().to_path_buf(), install: first.root().display().to_string() },
+            Kept { id: gone.id(), dir: old.dir().to_path_buf(), install: gone.root().display().to_string() },
+        ];
+        expected.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(found, expected, "an install whose folder is gone is still kept: it's the orphans' to judge");
+        here.retire(old.dir()).expect("retire");
+        assert_eq!(kept(&root).0.len(), 1, "a retired folder isn't an install");
         fs::remove_dir_all(root).expect("clean up");
     }
 

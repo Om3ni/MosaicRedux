@@ -9,6 +9,7 @@ use std::fs;
 use std::process::{Command, Stdio};
 
 use common::{Manager, remove_install, scratch_install, scratch_memoir, serve};
+use mosaic_conan::daemon::StartReport;
 use mosaic_conan::os::security;
 use mosaic_conan::overwatch::Orders;
 use mosaic_conan::protocol::Snapshot;
@@ -63,6 +64,13 @@ fn a_second_manager_for_the_same_install_is_refused_even_through_a_junction() {
     let second = serve(&manager.install).output().expect("run a second serve");
     assert_eq!(second.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&second.stderr).contains("error[manager_already_running]"));
+    // Its one line on stdout is the refusal, typed, for whoever started it (a GUI's shell).
+    let stdout = String::from_utf8_lossy(&second.stdout);
+    assert_eq!(stdout.lines().count(), 1, "one report: {stdout:?}");
+    match serde_json::from_str::<StartReport>(stdout.trim()).expect("a start report") {
+        StartReport::Refused(error) => assert_eq!(error.code, "manager_already_running"),
+        serving => panic!("a second manager served: {serving:?}"),
+    }
 
     let alias = manager.install.with_file_name(format!(
         "{}-alias",

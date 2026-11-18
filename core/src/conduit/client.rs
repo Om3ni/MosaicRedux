@@ -8,7 +8,7 @@ use std::io;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::{BufReader, ReadHalf, WriteHalf};
+use tokio::io::{AsyncBufReadExt, BufReader, ReadHalf, WriteHalf};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
@@ -127,6 +127,18 @@ impl Client {
         }
     }
 
+    /// Waits until there's an event to read: one kept from a call, or the first bytes of a
+    /// message on the pipe. It consumes nothing, so it's cancel safe: a relay can race it
+    /// against its own requests (`tokio::select!`), abandon it any number of times, and call
+    /// `next_event` once it resolves. `next_event` itself isn't: abandoned mid-message, it would
+    /// lose the bytes it had read. A closed pipe resolves it too, and `next_event` then says so.
+    pub async fn arrival(&mut self) -> Result<(), Error> {
+        if !self.events.is_empty() {
+            return Ok(());
+        }
+        self.reader.fill_buf().await.map(|_| ()).map_err(|error| transport(&error))
+    }
+
     /// The next event, in arrival order.
     pub async fn next_event(&mut self) -> Result<(String, Value), Error> {
         if let Some(event) = self.events.pop_front() {
@@ -223,6 +235,35 @@ mod tests {
     async fn a_closed_server_s_last_message_is_still_readable_after_writes_fail() {
         let frame = read_frame(&mut BufReader::new(refused_and_closed("ClosedOrder").await), MAX_MESSAGE_BYTES).await;
         assert!(matches!(frame, Ok(Frame::Line(line)) if line.starts_with(br#"{"type":"refused""#)), "the refusal survives");
+    }
+
+    #[tokio::test]
+    async fn waiting_for_an_arrival_consumes_nothing_however_often_it_is_abandoned() {
+        let name = format!(r"\\.\pipe\MosaicTestArrival{}", std::process::id());
+        let mut server: NamedPipeServer = ServerOptions::new().create(&name).expect("server");
+        let opened = open_pipe(OsStr::new(&name)).await.expect("open");
+        server.connect().await.expect("accept");
+        let welcome: AnyManagerMessage =
+            ManagerMessage::Welcome { manager_version: "2.0.0".into(), protocol_version: PROTOCOL_VERSION, snapshot: json!({"revision": 1}) };
+        write_message(&mut server, &welcome).await.expect("welcome");
+        let (mut client, _) = Client::greet(opened, "test", Role::Observer).await.expect("greet");
+        for _ in 0..5 {
+            let waited = tokio::time::timeout(Duration::from_millis(5), client.arrival()).await;
+            assert!(waited.is_err(), "nothing has arrived yet, so the wait is abandoned");
+        }
+        // An event several times the reader's buffer, sent in pieces, with waits abandoned
+        // between them: it must still come out whole.
+        let note = "x".repeat(40_000);
+        let event: AnyManagerMessage = ManagerMessage::Event(AnyEvent { event: "op_progress".into(), data: json!({"note": note}) });
+        let mut line = serde_json::to_vec(&event).expect("json");
+        line.push(b'\n');
+        for piece in line.chunks(9_000) {
+            server.write_all(piece).await.expect("a piece");
+            server.flush().await.expect("flush");
+            let _ = tokio::time::timeout(Duration::from_millis(2), client.arrival()).await;
+        }
+        let (kind, data) = client.next_event().await.expect("the event");
+        assert_eq!((kind.as_str(), data["note"].as_str().map(str::len)), ("op_progress", Some(40_000)));
     }
 
     #[tokio::test]

@@ -1,5 +1,22 @@
 {
   "name": "@mosaic/conan-app",
   "private": true,
-  "version": "2.0.0"
+  "version": "2.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@mosaic/ui": "2.0.0",
+    "@tauri-apps/api": "2.12.4",
+    "@vanilla-extract/css": "1.21.3"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "6.2.4",
+    "@tauri-apps/cli": "2.12.4",
+    "@vanilla-extract/vite-plugin": "5.2.6",
+    "vite": "7.3.7"
+  }
 }

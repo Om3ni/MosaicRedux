@@ -4,13 +4,12 @@
 // shell; `ui/` never imports Tauri.
 
 import type { ConduitError } from "../../core/bindings/ConduitError";
+import type { Delivery } from "../../core/bindings/Delivery";
 
 /** What a transport delivers, in order: the manager's welcome, its events, and the loss of the
- * connection. After a loss, a new welcome starts the connection again. */
-export type Delivery =
-  | { kind: "welcome"; managerVersion: string; snapshot: unknown }
-  | { kind: "event"; event: string; data: unknown }
-  | { kind: "lost"; error: ConduitError };
+ * connection; after a loss, a new welcome starts again. Generated from the shell's own type
+ * (`mosaic_core::conduit::relay`), so the two can't disagree. */
+export type { Delivery };
 
 export interface Transport {
   /** One request. Resolves with the manager's result; rejects with a `ConduitError`, the
@@ -82,7 +81,7 @@ export class ManagerClient<M extends MethodTable, S extends Revisioned> {
         const snapshot = ordered<S>(delivery.snapshot);
         // A new welcome is a new connection, perhaps to a new manager whose revisions start
         // again from 1: its snapshot stands whatever came before.
-        this.#set(snapshot === undefined ? malformed() : { status: "connected", managerVersion: delivery.managerVersion, snapshot });
+        this.#set(snapshot === undefined ? malformed() : { status: "connected", managerVersion: delivery.manager_version, snapshot });
         return;
       }
       case "event":

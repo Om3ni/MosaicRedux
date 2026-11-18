@@ -26,7 +26,9 @@ Usage: mosaic-conan status --install <folder>
 
   serve       Run as this install's manager until Ctrl+C. Refused if another
               manager already holds the install, or if run as administrator.
-              Doesn't touch the server.
+              Doesn't touch the server. Prints one line of JSON on stdout:
+              {\"serving\":{…,\"pipe\":…}} once clients can connect, or
+              {\"refused\":{\"code\":…,\"params\":…,\"message\":…}}.
   status      Print the running manager's current snapshot as JSON. Requires serve.
   adopt       Ask the manager to adopt the Foreign server identified by the PID and
               creation time printed in status. Requires serve.
@@ -246,11 +248,27 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { install } => {
-            let install = Install::open(&install).map_err(CliError::Local)?;
-            daemon::run(&install, |pipe| {
-                // One line on stdout says the manager is reachable; logging goes to stderr.
-                println!("serving {} on {}", install.root().display(), pipe.to_string_lossy());
-            }).map_err(CliError::Local)?;
+            // One report on stdout, serving or refused (`daemon::StartReport`); logging goes to
+            // stderr and the memoir.
+            let mut announced = false;
+            let served = Install::open(&install).and_then(|install| {
+                daemon::run(&install, |pipe| {
+                    announced = true;
+                    daemon::StartReport::Serving {
+                        install: install.root().display().to_string(),
+                        pipe: pipe.to_string_lossy().into_owned(),
+                        pid: std::process::id(),
+                        version: crate::protocol::MANAGER_VERSION.into(),
+                    }
+                    .say();
+                })
+            });
+            if let Err(error) = &served
+                && !announced
+            {
+                daemon::StartReport::Refused(error.wire().clone()).say();
+            }
+            served.map_err(CliError::Local)?;
             Ok(ExitCode::SUCCESS)
         }
     });

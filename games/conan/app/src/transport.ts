@@ -1,0 +1,53 @@
+// The window's transport (`ui/src/client.ts`, `Transport`): requests and deliveries relayed by
+// this app's Tauri shell (`src-tauri/src/courier.rs`). It's the place what the shell sends is
+// given its type (`gui-plumbing.md`, amendment of 2026-10-25, typed payloads, item 1): the shell
+// emits the core's `Parcel`, generated to TypeScript from the same Rust type.
+
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
+import type { Delivery, Transport } from "@mosaic/ui/client.ts";
+
+import type { Parcel } from "../../../../core/bindings/Parcel";
+import type { Roster } from "../../bindings/Roster";
+
+/** The event the shell emits deliveries on. */
+const DELIVERY_EVENT = "conduit";
+
+export type Watched = { transport: Transport; stop: () => void };
+
+/** Starts watching an install: the window listens first, then asks the shell to watch, so the
+ * manager's welcome is never missed. Deliveries about any other install are passed over: they
+ * belong to a watch the window has left. */
+export async function watch(install: string): Promise<Watched> {
+  let deliver: ((delivery: Delivery) => void) | undefined;
+  const early: Delivery[] = [];
+  const unlisten = await listen<Parcel>(DELIVERY_EVENT, (event) => {
+    if (event.payload.install !== install) return;
+    if (deliver) deliver(event.payload.delivery);
+    else early.push(event.payload.delivery);
+  });
+  const transport: Transport = {
+    call: (method, params) => invoke("call", { install, method, params }),
+    listen(next) {
+      deliver = next;
+      for (const delivery of early.splice(0)) next(delivery);
+      return () => {
+        deliver = undefined;
+      };
+    },
+  };
+  await invoke("watch", { install });
+  return { transport, stop: unlisten };
+}
+
+/** The installs the managers keep records for. */
+export function installs(): Promise<Roster> {
+  return invoke<Roster>("installs");
+}
+
+/** Asks for a folder and starts its manager. The new install's id, or null if the picker was
+ * closed. */
+export function addInstall(): Promise<string | null> {
+  return invoke<string | null>("add_install");
+}

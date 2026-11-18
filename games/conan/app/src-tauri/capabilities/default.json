@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The Conan window: Tauri's core, and the folder picker that adds an install. The shell's own commands are the relay (gui-plumbing.md §4).",
+  "windows": ["main"],
+  "permissions": ["core:default", "dialog:allow-open"]
+}

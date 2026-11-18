@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 
+use mosaic_conan::daemon::StartReport;
 use mosaic_conan::install::Install;
 use mosaic_conan::memoir::Memoir;
 use mosaic_conan::quarters::Quarters;
@@ -126,9 +127,10 @@ impl Manager {
     fn launch(mut command: Command, install: PathBuf) -> Manager {
         let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn().expect("start serve");
         let mut line = String::new();
-        BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("read the serving line");
-        let pipe = line.trim_end().rsplit_once(" on ").expect("serving <install> on <pipe>").1.into();
-        Manager { child, install, pipe, owns_install: false }
+        BufReader::new(child.stdout.take().expect("stdout")).read_line(&mut line).expect("read the start report");
+        let report: StartReport = serde_json::from_str(&line).unwrap_or_else(|error| panic!("not a start report ({error}): {line:?}"));
+        let StartReport::Serving { pipe, .. } = report else { panic!("the manager refused to serve: {line}") };
+        Manager { child, install, pipe: pipe.into(), owns_install: false }
     }
 
     pub fn kill(&mut self) {

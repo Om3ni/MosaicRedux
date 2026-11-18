@@ -86,18 +86,29 @@ SVELTE_CASES = [
     ({"ui/Label.svelte": '<img src="probe.png">\n'}, "WARNING", "a11y_missing_attribute"),
 ]
 
+APP_TEST = (
+    'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+    'import { half } from "{source}";\n\ntest("halves", () => {\n  assert.equal(half(4), 2);\n});\n'
+)
 CLEAN_UI_TEST = {
     "ui/count.ts": "export function double(value: number): number {\n  return value * 2;\n}\n",
     "ui/tests/count.test.ts": (
         'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
         'import { double } from "../count.ts";\n\ntest("doubles", () => {\n  assert.equal(double(2), 4);\n});\n'
     ),
+    "games/probe/app/src/half.ts": "export function half(value: number): number {\n  return value / 2;\n}\n",
+    "games/probe/app/tests/half.test.ts": APP_TEST.replace("{source}", "../src/half.ts"),
 }
 # (planted files, text the gate's output must contain)
 UI_TEST_CASES = [
-    ({"ui/count.ts": "export function double(value: number): number {\n  return value * 3;\n}\n"}, "ui-test: FAILED (1 failing)"),
-    # The tests moved away: nothing ran, which must never read as passing.
-    ({"ui/tests/count.test.ts": None, "ui/checks/count.test.ts": CLEAN_UI_TEST["ui/tests/count.test.ts"]}, "ui-test: FAILED, no tests ran"),
+    ({"ui/count.ts": "export function double(value: number): number {\n  return value * 3;\n}\n"}, "ui-test: FAILED in ui/tests (1 failing)"),
+    ({"games/probe/app/src/half.ts": "export function half(value: number): number {\n  return value / 4;\n}\n"}, "ui-test: FAILED in games/probe/app/tests (1 failing)"),
+    # ui/'s tests moved away: nothing ran there, which must never read as passing.
+    ({"ui/tests/count.test.ts": None, "ui/checks/count.test.ts": CLEAN_UI_TEST["ui/tests/count.test.ts"]}, "ui-test: FAILED, no tests ran in ui/tests"),
+    # A game's tests folder that runs nothing.
+    ({"games/probe/app/tests/half.test.ts": None}, "ui-test: FAILED, no tests ran in games/probe/app/tests"),
+    # A test written beside its source is never run, so it fails the gate instead.
+    ({"games/probe/app/src/half.test.ts": APP_TEST.replace("{source}", "./half.ts")}, "ui-test: FAILED, games/probe/app/src/half.test.ts is outside the test folders"),
 ]
 
 

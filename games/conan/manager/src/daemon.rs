@@ -4,7 +4,10 @@
 //! the manager's own exit leaves every server running (`CLAUDE.md` §3).
 
 use std::ffi::OsStr;
+use std::io::Write;
 
+use mosaic_core::conduit::Error as WireError;
+use serde::{Deserialize, Serialize};
 use tokio::signal::windows::{ctrl_c, ctrl_close};
 
 use crate::bulletin::Bulletin;
@@ -17,6 +20,28 @@ use crate::overwatch::Overwatch;
 use crate::protocol::{MANAGER_VERSION, Snapshot};
 use crate::quarters::Quarters;
 use crate::switchboard::Switchboard;
+
+/// What `serve` says on stdout, once, as one line of JSON: that it serves, and on which pipe, or
+/// that it refused, with its typed error (`gui-plumbing.md`, amendment of 2026-11-17, item 2).
+/// Whoever started the manager reads this line and no other, then may close its end: the
+/// manager never needs it again. A GUI's shell reads it with this same type.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum StartReport {
+    Serving { install: String, pipe: String, pid: u32, version: String },
+    Refused(WireError),
+}
+
+impl StartReport {
+    /// Writes the report as its one line. A reader that has already gone can't be told, and
+    /// the manager serves on regardless: the write's failure is ignored, never fatal.
+    pub fn say(&self) {
+        if let Ok(line) = serde_json::to_string(self) {
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+        }
+    }
+}
 
 /// Serves the install. `announce` is called with the pipe's name once the pipe exists and
 /// clients can connect.

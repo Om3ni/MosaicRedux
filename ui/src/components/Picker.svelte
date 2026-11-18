@@ -53,7 +53,7 @@
   <button type="button" class={picker} aria-haspopup="menu" aria-expanded={open} onclick={() => (open = !open)}>
     <span class={pickerInfo}>
       <span class={pickerName}>{chosen?.name ?? empty}</span>
-      {#if chosen}<br /><span class={pickerDetail}>{chosen.detail}</span>{/if}
+      {#if chosen}<span class={pickerDetail} title={chosen.detail}>{chosen.detail}</span>{/if}
     </span>
     <svg class={pickerCaret} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
       <path d="M4 6l4 4 4-4" />
@@ -64,7 +64,7 @@
       {#each items as item (item.id)}
         <button type="button" class={menuItem} role="menuitemradio" aria-checked={item.id === selected} onclick={() => choose(item.id)}>
           <span class={menuItemInfo}>
-            <span class={menuName}>{item.name}</span><br />
+            <span class={menuName}>{item.name}</span>
             <span class={menuDetail}>{item.detail}</span>
           </span>
           {#if item.id === selected}

@@ -57,7 +57,7 @@ impl Hosted {
         let (console_input, input) = pipe();
         let (output, console_output) = pipe();
         let mut console: HPCON = 0;
-        // Wide, so the long "serving … on <pipe>" line doesn't wrap.
+        // Wide, so the long start report doesn't wrap.
         let size = COORD { X: 1000, Y: 50 };
         // SAFETY: open pipe ends and a valid out-pointer.
         let created = unsafe {
@@ -149,7 +149,8 @@ impl Hosted {
             reader: Some(reader),
             process,
         };
-        hosted.wait_for_output("serving ");
+        // The start report, as `daemon::StartReport` writes it.
+        hosted.wait_for_output("{\"serving\":");
         hosted
     }
 

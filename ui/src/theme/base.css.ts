@@ -34,6 +34,35 @@ export const app = style({ display: "flex", flexDirection: "column", height: "10
 export const spacer = style({ flex: "1 1 auto" });
 export const hint = style({ fontSize: "11px", color: vars.text.textFaint });
 
+/** The page below the header: a wide column and a narrow one, scrolling together. */
+export const columns = style({
+  flex: "1 1 auto",
+  minHeight: 0,
+  overflowY: "auto",
+  display: "grid",
+  gridTemplateColumns: "minmax(0, 1.5fr) minmax(0, 1fr)",
+  gap: "14px",
+  padding: "14px",
+  alignItems: "start",
+});
+/** Panels one above another. */
+export const stack = style({ display: "flex", flexDirection: "column", gap: "14px", minWidth: 0 });
+
+/** The thin strip along the window's foot. */
+export const statusStrip = style({
+  flex: "0 0 auto",
+  display: "flex",
+  alignItems: "center",
+  gap: "14px",
+  padding: "6px 16px",
+  height: "30px",
+  fontSize: "11.5px",
+  color: vars.text.textFaint,
+  background: vars.surface.bg2,
+  borderTop: `1px solid ${vars.surface.border}`,
+});
+export const stripMono = style({ fontFamily: vars.font.mono });
+
 // ---- the header ------------------------------------------------------------------------
 
 export const topbar = style({
@@ -47,7 +76,7 @@ export const topbar = style({
   borderBottom: `1px solid ${vars.surface.border}`,
   zIndex: 30,
 });
-export const brand = style({ display: "flex", alignItems: "center", gap: "11px", width: "210px" });
+export const brand = style({ display: "flex", alignItems: "center", gap: "11px", width: "210px", flex: "0 0 auto" });
 export const emblem = style({
   width: "34px",
   height: "34px",
@@ -59,7 +88,7 @@ export const emblem = style({
   color: vars.accent.onAccent,
 });
 export const brandTitle = style({ fontWeight: 650, letterSpacing: ".2px", fontSize: "15px" });
-export const brandSub = style({ fontSize: "11px", color: vars.text.textFaint, marginTop: "-2px" });
+export const brandSub = style({ fontSize: "11px", color: vars.text.textFaint, marginTop: "-2px", whiteSpace: "nowrap" });
 
 // ---- the status pill -------------------------------------------------------------------
 
@@ -87,6 +116,8 @@ export const pill = style({
   border: `1px solid ${vars.surface.border}`,
   background: vars.surface.bg3,
   userSelect: "none",
+  flex: "0 0 auto",
+  whiteSpace: "nowrap",
 });
 const litPill = (tone: Lit) => ({ color: vars[tone].onGlow, borderColor: vars[tone].edge, background: vars[tone].glow });
 export const pillTone = styleVariants({
@@ -170,7 +201,7 @@ export const buttonSize = styleVariants({
   md: {},
   sm: { height: "30px", padding: "0 10px", fontSize: "12.5px" },
 });
-export const buttonGroup = style({ display: "inline-flex", gap: "8px", alignItems: "center" });
+export const buttonGroup = style({ display: "inline-flex", gap: "8px", alignItems: "center", flex: "0 0 auto" });
 export const vrule = style({ width: "1px", height: "28px", background: vars.surface.border, margin: "0 4px" });
 
 // ---- panels ----------------------------------------------------------------------------
@@ -218,7 +249,13 @@ export const panelFoot = style({
 // ---- facts: a grid of named values -----------------------------------------------------
 
 export const facts = style({ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1px", background: vars.surface.borderSoft, margin: 0 });
-export const fact = style({ background: vars.surface.bg2, padding: "12px 14px", minWidth: 0 });
+export const fact = style({
+  background: vars.surface.bg2,
+  padding: "12px 14px",
+  minWidth: 0,
+  // A last fact alone on its row takes the whole row, rather than leave half of it empty.
+  selectors: { "&:last-child:nth-child(odd)": { gridColumn: "1 / -1" } },
+});
 export const factKey = style({
   fontSize: "10.5px",
   textTransform: "uppercase",
@@ -260,17 +297,20 @@ export const picker = style({
   fontFamily: "inherit",
   cursor: "pointer",
   minWidth: "188px",
+  maxWidth: "360px",
+  width: "100%",
   textAlign: "left",
   selectors: {
     "&:hover": { borderColor: vars.surface.borderHover, background: vars.surface.bgHover },
     "&:focus-visible": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
   },
 });
-export const pickerInfo = style({ lineHeight: 1.18, minWidth: 0 });
-export const pickerName = style({ fontSize: "12.5px", fontWeight: 650, whiteSpace: "nowrap" });
-export const pickerDetail = style({ fontSize: "10.5px", color: vars.text.textFaint, whiteSpace: "nowrap" });
+export const pickerInfo = style({ lineHeight: 1.18, minWidth: 0, overflow: "hidden" });
+const oneLine = { display: "block", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } as const;
+export const pickerName = style({ ...oneLine, fontSize: "12.5px", fontWeight: 650 });
+export const pickerDetail = style({ ...oneLine, fontSize: "10.5px", color: vars.text.textFaint });
 export const pickerCaret = style({ width: "14px", height: "14px", color: vars.text.textFaint, marginLeft: "auto", flex: "0 0 auto" });
-export const pickerWrap = style({ position: "relative" });
+export const pickerWrap = style({ position: "relative", flex: "0 1 360px", minWidth: "188px" });
 export const menu = style({
   position: "absolute",
   top: "46px",
@@ -302,8 +342,8 @@ export const menuItem = style({
   },
 });
 export const menuItemInfo = style({ minWidth: 0 });
-export const menuName = style({ fontSize: "13px", fontWeight: 560 });
-export const menuDetail = style({ fontSize: "10.5px", color: vars.text.textFaint, fontFamily: vars.font.mono, overflowWrap: "anywhere" });
+export const menuName = style({ display: "block", fontSize: "13px", fontWeight: 560 });
+export const menuDetail = style({ display: "block", fontSize: "10.5px", color: vars.text.textFaint, fontFamily: vars.font.mono, overflowWrap: "anywhere" });
 export const menuCheck = style({ marginLeft: "auto", color: vars.accent.accent, width: "16px", height: "16px", flex: "0 0 auto" });
 export const menuAdd = style({ color: vars.accent.accent, borderTop: `1px solid ${vars.surface.borderSoft}`, marginTop: "4px" });
 

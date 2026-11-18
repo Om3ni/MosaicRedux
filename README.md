@@ -8,8 +8,10 @@ the authority for work in this repository.
 So far the Conan manager runs for an install: reachable over its pipe, it works out the server's true state
 from its own records and what's running, keeps it true, and adopts a server it finds
 running only when told. It stops a server it manages the way Funcom's launcher does and
-verifies the save, and ends one by force only when told. It cannot launch or update a
-server yet.
+verifies the save, starts one after checking what would stand in its way, restarts one
+only after a verified stop, and ends one by force only when told. It cannot update a
+server yet. The Conan window shows one install at a time, as its manager reports it, and
+offers its controls.
 
 ## Development commands
 
@@ -31,7 +33,8 @@ target\debug\mosaic-conan.exe serve --install <Conan install folder>
 (`manager_elevated`): start it from a normal, unelevated prompt. It claims the install
 (a second `serve` for the same install is refused) and listens on
 `\\.\pipe\Mosaic-Conan-Manager-<install path>`, open to the current user on this machine
-only. Its first line on stdout says it's serving.
+only. Its one line on stdout is a JSON start report: `{"serving": …}` with its pipe, or
+`{"refused": …}` with its typed error.
 
 In another prompt, use the CLI to ask the running manager for its current snapshot:
 
@@ -156,6 +159,22 @@ TypeScript `number` for Rust's JSON-encoded `u64` request IDs and revisions;
 JavaScript represents those exactly only through `2^53 - 1`, well beyond the counters'
 expected lifetimes.
 
+### The Conan window
+
+```powershell
+npm run build -w games/conan/app
+cargo build -p mosaic-conan-app --features tauri/custom-protocol
+target\debug\mosaic-conan-app.exe
+```
+
+The first command bundles the window's page into `games\conan\app\dist`. The second builds
+its shell with that page inside, under the real content-security policy. The window lists
+the installs the managers keep records for, in `%LOCALAPPDATA%\Mosaic\conan\`, and starts
+an install's manager when none answers. **Run it directly, never under `cargo run` or
+`tauri dev`:** those keep it in a job that would end any manager it started, so it refuses
+to start one there (`window_in_job`). With a manager already serving, `npm run tauri dev
+-w games/conan/app` gives a live-reloading window that connects to it.
+
 Run the gate before closing a slice:
 
 ```powershell
@@ -163,10 +182,11 @@ tools\gate.bat
 ```
 
 It checks layer boundaries, copied helpers, Clippy, Rust tests,
-Svelte/TypeScript diagnostics and the tests of `ui\`. Those run on Node's built-in test
-runner, with no test library (`node --test "ui/tests/**/*.test.ts"`, or
-`tools\Gates\ui-test.bat`, which also fails when no test ran). Each gate is a script in `tools\Gates\` that you can
-run on its own while iterating. The fixtures in `tools\Gates\tests\` plant a
+Svelte/TypeScript diagnostics and the tests of `ui\` and of each game's window
+(`games\<game>\app\tests\`). Those run on Node's built-in test runner, with no test library
+(`node --test "ui/tests/**/*.test.ts"`, or `tools\Gates\ui-test.bat`, which runs each test
+folder and fails when one runs no test, or a test file sits outside them). Each gate is a
+script in `tools\Gates\` that you can run on its own while iterating. The fixtures in `tools\Gates\tests\` plant a
 violation for every rule and confirm the gate fails for that reason. The toolchain
 fixtures build throwaway probe projects under `target\gate-fixtures\`.
 
