@@ -1,5 +1,12 @@
 {
   "name": "@mosaic/ui",
   "private": true,
-  "version": "2.0.0"
+  "version": "2.0.0",
+  "type": "module",
+  "exports": {
+    "./*": "./src/*"
+  },
+  "dependencies": {
+    "@vanilla-extract/css": "1.21.3"
+  }
 }

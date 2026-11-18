@@ -1,0 +1,23 @@
+<!-- The status pill: a state in words, coloured by its tone. Which tone a state takes is the app's
+     to say, since the states are its game's; the pill only draws it. -->
+<script lang="ts">
+  import { pill, pillDot, pillDotPulse, pillDotTone, pillMeta, pillTone } from "../theme/base.css.ts";
+  import type { Tone } from "../theme/tones.ts";
+
+  type Props = {
+    tone: Tone;
+    label: string;
+    /** A word or two after the state: its reason, or how long it has held. */
+    meta?: string;
+    /** The dot pulses: something is happening now. */
+    pulsing?: boolean;
+  };
+
+  let { tone, label, meta, pulsing = false }: Props = $props();
+</script>
+
+<span class={[pill, pillTone[tone]]} role="status">
+  <span class={[pillDot, pillDotTone[tone], pulsing && pillDotPulse[tone]]}></span>
+  {label}
+  {#if meta}<span class={pillMeta}>{meta}</span>{/if}
+</span>

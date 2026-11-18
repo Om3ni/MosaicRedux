@@ -12,6 +12,7 @@ call :gate py -3 "%~dp0Gates\tests\test-gates.py" || exit /b 1
 call :gate "%~dp0Gates\clippy.bat" || exit /b 1
 call :gate "%~dp0Gates\cargo-test.bat" || exit /b 1
 call :gate "%~dp0Gates\svelte-check.bat" || exit /b 1
+call :gate "%~dp0Gates\ui-test.bat" || exit /b 1
 call :gate py -3 "%~dp0Gates\tests\test-toolchain-gates.py" || exit /b 1
 
 if defined NOT_RUN (

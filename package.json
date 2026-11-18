@@ -11,6 +11,7 @@
     "build": "npm run build --workspaces --if-present"
   },
   "devDependencies": {
+    "@types/node": "24.19.2",
     "svelte": "5.57.2",
     "svelte-check": "4.7.7",
     "typescript": "5.9.3"

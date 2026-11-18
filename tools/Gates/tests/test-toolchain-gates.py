@@ -1,4 +1,4 @@
-"""Planted violations for the toolchain gates (clippy, cargo test, svelte-check, bindings).
+"""Planted violations for the toolchain gates (clippy, cargo test, svelte-check, ui-test, bindings).
 
 Each case runs the gate's own wrapper in tools/Gates against a probe project built from the
 repository's real configuration (Cargo.toml lints, clippy.toml, tsconfig.json), and checks
@@ -22,6 +22,7 @@ SCRATCH = REPO / "target" / "gate-fixtures"
 CARGO_PROBE = SCRATCH / "cargo"
 SVELTE_PROBE = SCRATCH / "svelte"
 BINDINGS_PROBE = SCRATCH / "bindings"
+UI_TEST_PROBE = SCRATCH / "ui-test"
 
 MEMBER = """[package]
 name = "{name}"
@@ -85,6 +86,20 @@ SVELTE_CASES = [
     ({"ui/Label.svelte": '<img src="probe.png">\n'}, "WARNING", "a11y_missing_attribute"),
 ]
 
+CLEAN_UI_TEST = {
+    "ui/count.ts": "export function double(value: number): number {\n  return value * 2;\n}\n",
+    "ui/tests/count.test.ts": (
+        'import assert from "node:assert/strict";\nimport { test } from "node:test";\n\n'
+        'import { double } from "../count.ts";\n\ntest("doubles", () => {\n  assert.equal(double(2), 4);\n});\n'
+    ),
+}
+# (planted files, text the gate's output must contain)
+UI_TEST_CASES = [
+    ({"ui/count.ts": "export function double(value: number): number {\n  return value * 3;\n}\n"}, "ui-test: FAILED (1 failing)"),
+    # The tests moved away: nothing ran, which must never read as passing.
+    ({"ui/tests/count.test.ts": None, "ui/checks/count.test.ts": CLEAN_UI_TEST["ui/tests/count.test.ts"]}, "ui-test: FAILED, no tests ran"),
+]
+
 
 def wrapper(name, *args, env=None):
     result = subprocess.run([str(GATES / name), *map(str, args)], capture_output=True, text=True, env=env, check=False)
@@ -125,12 +140,14 @@ def cargo_probe():
 def gate_run(gate):
     if gate == "svelte-check.bat":
         return wrapper(gate, SVELTE_PROBE, "--output", "machine-verbose")
+    if gate == "ui-test.bat":
+        return wrapper(gate, UI_TEST_PROBE)
     return wrapper(gate, CARGO_PROBE, env={**os.environ, "CARGO_TARGET_DIR": str(SCRATCH / "cargo-target")})
 
 
 def run_cases(gate, clean, cases, check):
     """Run a gate on the clean probe, then once per planted case, restoring between cases."""
-    root = SVELTE_PROBE if gate == "svelte-check.bat" else CARGO_PROBE
+    root = {"svelte-check.bat": SVELTE_PROBE, "ui-test.bat": UI_TEST_PROBE}.get(gate, CARGO_PROBE)
     write_tree(root, clean)
     check(None, *gate_run(gate))
     for files, *expected in cases:
@@ -270,10 +287,12 @@ def main():
     fresh(SVELTE_PROBE)
     shutil.copy(REPO / "tsconfig.json", SVELTE_PROBE / "tsconfig.json")
     run_cases("svelte-check.bat", CLEAN_SVELTE, SVELTE_CASES, check_svelte)
+    fresh(UI_TEST_PROBE)
+    run_cases("ui-test.bat", CLEAN_UI_TEST, UI_TEST_CASES, expect_text("ui-test"))
     stale_bindings_are_caught()
     print(
         f"toolchain gate fixtures: {crates} crate(s) inherit workspace lints; clean probes pass; "
-        f"{len(CLIPPY_CASES)} clippy, {len(TEST_CASES)} cargo test, {len(SVELTE_CASES)} svelte-check "
+        f"{len(CLIPPY_CASES)} clippy, {len(TEST_CASES)} cargo test, {len(SVELTE_CASES)} svelte-check, {len(UI_TEST_CASES)} ui-test "
         "and 3 binding violations caught (a changed Rust type, a misplaced export, a stale file)"
     )
     return 0

@@ -162,8 +162,10 @@ Run the gate before closing a slice:
 tools\gate.bat
 ```
 
-It checks layer boundaries, copied helpers, Clippy, Rust tests and
-Svelte/TypeScript diagnostics. Each gate is a script in `tools\Gates\` that you can
+It checks layer boundaries, copied helpers, Clippy, Rust tests,
+Svelte/TypeScript diagnostics and the tests of `ui\`. Those run on Node's built-in test
+runner, with no test library (`node --test "ui/tests/**/*.test.ts"`, or
+`tools\Gates\ui-test.bat`, which also fails when no test ran). Each gate is a script in `tools\Gates\` that you can
 run on its own while iterating. The fixtures in `tools\Gates\tests\` plant a
 violation for every rule and confirm the gate fails for that reason. The toolchain
 fixtures build throwaway probe projects under `target\gate-fixtures\`.

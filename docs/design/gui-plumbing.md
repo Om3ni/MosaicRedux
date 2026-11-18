@@ -274,3 +274,35 @@ The snapshot's `state` carries the lifecycle states as amended the same day
 are exit classes in `last_exit`, not states. `reason` accompanies Unknown, Stalled and the
 unverified classes. **A GUI shows `last_exit` beside Stopped whenever it's present**, and
 never presents Stopped alone when the last run crashed.
+
+## Amendment — user decisions, 2026-11-17 (Phase 5 opening)
+
+Recommended by the engineer and approved by the user before slices 5.1 and 5.2.
+
+1. **The installs a GUI knows are the managers' own records.** There is no second list: the
+   shell reads each install's data folder (`%LOCALAPPDATA%\Mosaic\conan\<id>\install.json`,
+   `conan-recovery.md` D1) through the manager crate. "Add install" is a folder picker, then the
+   shell starts that folder's manager, which validates the folder itself (`Install::open`). The
+   window shows one install at a time, with a switcher; every install's manager runs whatever the
+   window shows. The rejected alternative, a list in the GUI's own settings, would be a second
+   record of what the data folders say.
+2. **`serve` reports its start as one JSON line on stdout:** that it's serving, and on which pipe,
+   or that it refused, with its typed error. The shell reads that one line and closes its end, so
+   the manager never depends on the window again; its other output goes nowhere, and its memoir
+   in the data folder is the record. The shell never holds a pipe it doesn't read: a full one
+   would stall the manager's writes. A shell running elevated still starts the manager
+   unelevated (`conan-lifecycle.md`, amendment of 2026-10-25, elevation). This changes `serve`'s
+   output, which was a line of text.
+3. **What the window offers in 5.2:** Start, Stop, Restart, Adopt, and Force behind a confirm that
+   names the process, offered only when `can.force_stop` allows it. Discard ledger, Adopt-ledger
+   and `op_status` stay on the CLI for now. Stopped always shows `last_exit` beside it (amendment
+   of 2026-10-25, exit classes).
+4. **A version mismatch is shown, and the window sends nothing.** §2's offer to restart the
+   manager waits for a way to ask a manager to exit, which slice 11.2's upgrade flow brings.
+
+The shell's modules are named `courier` (the relay between the window and the pipe), `summons`
+(starting the install's manager when none answers) and `roster` (the known installs).
+
+5. **`@types/node` joins the approved dependencies** (user, 2026-11-17; `migration-release.md`
+   §5 lists the rest): development only, types only, so `svelte-check` checks `ui/`'s tests,
+   which run on Node's built-in test runner with no test library.
