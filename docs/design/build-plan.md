@@ -511,3 +511,18 @@ window and the active operation and countdown.
 The rest of `conan-recovery.md` §4.10 that the 2.3 amendment left to "4.3 and 10.4" is divided:
 **4.3** adds the active operation to the crash record; **10.1** the countdown, which it brings;
 **10.4** the trailing vitals window (`vitals.jsonl`), which crash recovery reads.
+
+## Amendment — user approval, 2026-11-17: live proof recorded in the regression ledger
+
+The regression evidence ledger above says every row is not run. Live proof now exists for parts
+of four cases, each on a real install with the user's approval at the time. Controlled
+(stand-in) proof of the rest of each row is in the tests and isn't counted here.
+
+| CLAUDE §11 case | Live proof so far | Still to observe live |
+|---|---|---|
+| 1 Save survives Stop/Restart, RCON off | Stop: clean exit, no `-wal`/`-shm`, integrity ok on a copy, RCON off (`conan-live-stop-2026-10-26.md`). Restart, twice: each a verified stop, then a start, RCON off (`conan-restart-2026-11-17.md`). | The mod item keeping its logic across Mosaic restarts: deferred by the user until a GUI exists (2026-11-17). |
+| 2 No clock kills | 3 min 41 s of log silence waited through (`conan-live-stop-2026-10-26.md`); teardowns of up to 3 min 35 s (`conan-restart-2026-11-17.md`). | A force on a real server, explicitly requested, ending unverified. |
+| 5 Reattach, no duplicate | A Foreign server adopted by its PID and creation time (`conan-live-stop-2026-10-26.md`); a manager killed under a running server it started, the next reattaching by the record (`conan-start-2026-11-08.md`). | A manager upgrade under a running server (11.2). |
+| 6 Collision/duplicate launch | A second Start refused while the server runs (`already_running`); a port held by another process refused (`port_in_use`), nothing spawned (`conan-restart-2026-11-17.md`). | A start refused by a process from the install that Mosaic doesn't manage. |
+
+Every other case remains **not run**.
