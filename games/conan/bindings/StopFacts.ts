@@ -13,4 +13,8 @@ acknowledged: boolean,
 /**
  * When Windows accepted a force request; null while its outcome is unconfirmed.
  */
-forced: string | null, };
+forced: string | null, 
+/**
+ * The force is a scuttle, the user's emergency kill.
+ */
+scuttle: boolean, };

@@ -175,6 +175,7 @@ mod tests {
             op_id: Some("stop-1".into()),
             crash_record: None,
             snapshot: None,
+            restore_offer: None,
         }
     }
 
@@ -244,6 +245,7 @@ mod tests {
             op_id: Some("stop-1".into()),
             crash_record: None,
             snapshot: None,
+            restore_offer: None,
         };
         let ready = OpDone { op_id: "start-1".into(), kind: OpKind::Start, outcome: OpOutcome::Ok(OpResult::Started(started())) };
         let (kept, done) = after_start(Some(&starting), &ready, Some(&stop_record));

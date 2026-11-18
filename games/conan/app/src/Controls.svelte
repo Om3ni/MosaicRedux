@@ -1,6 +1,7 @@
 <!-- The window's controls. Each is greyed only by the Overwatch's `can` flag, with the flag's reason
-     on hover (`CLAUDE.md` §6.4); the Overwatch enforces every request regardless. Force asks first,
-     naming the exact process it would end (`gui-plumbing.md`, amendment of 2026-11-17, item 3). -->
+     on hover (`CLAUDE.md` §6.4); the Overwatch enforces every request regardless. Force and Scuttle
+     ask first, naming the exact process they would end (`gui-plumbing.md`, amendment of 2026-11-17,
+     item 3; `conan-lifecycle.md`, amendments of 2026-11-18, Scuttle). -->
 <script lang="ts">
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
@@ -21,9 +22,10 @@
   };
 
   let { client, snapshot, asked }: Props = $props();
-  /** The process the force dialog names, fixed when it opens: the request names that one, and
-   * the Overwatch refuses it if the server running by then is another (`force_target_changed`). */
-  let target = $state<{ pid: number; created: string } | undefined>();
+  /** The process the force or scuttle dialog names, fixed when it opens: the request names that
+   * one, and the Overwatch refuses it if the server running by then is another
+   * (`force_target_changed`). */
+  let target = $state<{ pid: number; created: string; scuttle: boolean } | undefined>();
 
   const why = (permission: Permission) => (permission.allowed ? undefined : codeWords(permission.reason ?? "denied"));
 
@@ -39,24 +41,29 @@
     await run(() => client.call("adopt", { pid: server.pid, created: server.created }), { ok: "Adopted: Mosaic manages this server now" });
   }
 
-  function askForce() {
+  function askToEnd(scuttle: boolean) {
     const server = snapshot.server;
-    target = server ? { pid: server.pid, created: server.created } : undefined;
+    target = server ? { pid: server.pid, created: server.created, scuttle } : undefined;
   }
 
-  async function force() {
+  async function end() {
     const named = target;
     target = undefined;
     if (!named) return;
-    const answer = await run(() => client.call("force_stop", named), { ok: "Force requested" });
+    const process = { pid: named.pid, created: named.created };
+    const answer = named.scuttle
+      ? await run(() => client.call("scuttle", process), { ok: "Scuttle requested" })
+      : await run(() => client.call("force_stop", process), { ok: "Force requested" });
     if (answer) asked(answer.op_id);
   }
 
-  const forceText = $derived(
-    target
-      ? `This ends the server process ${target.pid} (started ${target.created}) at once, without letting it save. The run always ends unverified, and the world is checked at the next start.`
-      : "",
-  );
+  const endText = $derived.by(() => {
+    if (!target) return "";
+    const named = `the server process ${target.pid} (started ${target.created})`;
+    return target.scuttle
+      ? `This ends ${named} at once, whatever it's doing, a save under way included, so it saves nothing more. It doesn't take back what the server has already written. Afterwards the worlds from before it are listed, to restore one if a clean one exists. The run ends unverified.`
+      : `This ends ${named} at once, without letting it save. The run always ends unverified, and the world is checked at the next start.`;
+  });
 </script>
 
 <div class={buttonGroup}>
@@ -68,7 +75,15 @@
   <Button disabled={!snapshot.can.restart.allowed} title={why(snapshot.can.restart)} onclick={() => ask("restart", "Restart requested: it starts again once its stop is verified")}>Restart</Button>
   <Button disabled={!snapshot.can.stop.allowed} title={why(snapshot.can.stop)} onclick={() => ask("stop", "Stop requested: the server saves and exits in its own time")}>Stop</Button>
   <span class={vrule}></span>
-  <Button variant="danger" disabled={!snapshot.can.force_stop.allowed} title={why(snapshot.can.force_stop)} onclick={askForce}>Force</Button>
+  <Button variant="danger" disabled={!snapshot.can.force_stop.allowed} title={why(snapshot.can.force_stop)} onclick={() => askToEnd(false)}>Force</Button>
+  <Button variant="danger" disabled={!snapshot.can.scuttle.allowed} title={why(snapshot.can.scuttle)} onclick={() => askToEnd(true)}>Scuttle</Button>
 </div>
 
-<Confirm open={target !== undefined} title="Force the server to end?" text={forceText} confirm="Force it" onconfirm={force} oncancel={() => (target = undefined)} />
+<Confirm
+  open={target !== undefined}
+  title={target?.scuttle ? "Scuttle the server?" : "Force the server to end?"}
+  text={endText}
+  confirm={target?.scuttle ? "Scuttle it" : "Force it"}
+  onconfirm={end}
+  oncancel={() => (target = undefined)}
+/>

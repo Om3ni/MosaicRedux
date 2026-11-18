@@ -34,7 +34,7 @@ use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::journal::Journal;
 use crate::ledger::{
     self, ExitRecord, Footprint, Ledger, Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, RestartRecord,
-    RestartStage, SpawnedStub, StartStage, StopRecord, StowageKind,
+    RestartStage, RestoreOffer, SpawnedStub, StartStage, StopRecord, StowageKind,
 };
 use crate::memoir::Memoir;
 use crate::muster;
@@ -49,7 +49,7 @@ use crate::protocol::{
     OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
     StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
-use crate::protocol::{CaptureParams, Captured, DeleteSlotParams, MountParams, Mounted, SlotDeleted, Slots, WipeParams, Wiped};
+use crate::protocol::{CaptureParams, Captured, DeleteSlotParams, MountParams, Mounted, RestoreDismissed, SlotDeleted, Slots, WipeParams, Wiped};
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
 use crate::reckoning::{self, Acknowledgement, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
@@ -77,6 +77,8 @@ enum Order {
     Start(Reply<StartRequested>),
     Stop(Reply<StopRequested>),
     ForceStop(ForceStopParams, Reply<StopRequested>),
+    Scuttle(ForceStopParams, Reply<StopRequested>),
+    DismissRestore(Reply<RestoreDismissed>),
     Preflight(Reply<Preflight>),
     Restart(Reply<RestartRequested>),
     OpStatus(OpStatusParams, Reply<OpStatus>),
@@ -126,6 +128,14 @@ impl Orders {
 
     pub async fn force_stop(&self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
         self.ask(|reply| Order::ForceStop(params, reply)).await
+    }
+
+    pub async fn scuttle(&self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
+        self.ask(|reply| Order::Scuttle(params, reply)).await
+    }
+
+    pub async fn dismiss_restore(&self) -> std::result::Result<RestoreDismissed, WireError> {
+        self.ask(Order::DismissRestore).await
     }
 
     pub async fn preflight(&self) -> std::result::Result<Preflight, WireError> {
@@ -880,6 +890,7 @@ impl Watchkeeper {
             op_id: op_id.clone(),
             crash_record,
             snapshot: Watchkeeper::snapshot_due(exit.class),
+            restore_offer: (exit.reason == Some(reckoning::SCUTTLED)).then_some(RestoreOffer::Open),
         };
         let facts = ExitFacts::from(&record);
         let footprint = peaks.map(|peaks| Box::new(Footprint {
@@ -1233,6 +1244,8 @@ impl Watchkeeper {
             start: permission(self.may_start()),
             stop: permission(self.may_ask_stop()),
             force_stop: permission(self.may_force().map(|_| ())),
+            scuttle: permission(self.may_scuttle().map(|_| ())),
+            dismiss_restore: permission(self.may_dismiss_restore()),
             restart: permission(self.may_restart().map(|_| ())),
             capture: permission(self.may_touch_world(None)),
             mount: permission(self.may_touch_world(Some(StowageKind::Mount))),
@@ -1312,6 +1325,27 @@ impl Watchkeeper {
             Verdict::Foreign(_) => return Err(code::NOT_MANAGED),
             Verdict::Unknown(why) if self.watched.is_none() => return Err(why.code()),
             _ => return Err(code::NOT_STALLED),
+        }
+        self.watched.as_ref().ok_or(code::NOT_RUNNING)
+    }
+
+    /// The managed run a scuttle would end: any live run Mosaic manages, a stop already under way
+    /// included (`conan-lifecycle.md`, amendment of 2026-11-18, Scuttle, item 2). Never a Foreign
+    /// server, and never while a force's or scuttle's own outcome is unconfirmed or accepted.
+    fn may_scuttle(&self) -> std::result::Result<&Watched, &'static str> {
+        if let Some(stop) = &ledger_fine(&self.ledger)?.stop {
+            if stop.force_pending {
+                return Err(code::FORCE_OUTCOME_UNCONFIRMED);
+            }
+            if stop.forced.is_some() {
+                return Err(code::STOPPING);
+            }
+        }
+        match &self.verdict {
+            Verdict::Stopped => return Err(code::NOT_RUNNING),
+            Verdict::Foreign(_) => return Err(code::NOT_MANAGED),
+            Verdict::Unknown(why) if self.watched.is_none() => return Err(why.code()),
+            _ => {}
         }
         self.watched.as_ref().ok_or(code::NOT_RUNNING)
     }
@@ -1404,6 +1438,12 @@ impl Watchkeeper {
             }
             Order::ForceStop(params, reply) => {
                 let _ = reply.send(self.force_stop(params));
+            }
+            Order::Scuttle(params, reply) => {
+                let _ = reply.send(self.scuttle(params));
+            }
+            Order::DismissRestore(reply) => {
+                let _ = reply.send(self.dismiss_restore());
             }
             Order::Preflight(reply) => {
                 let _ = reply.send(self.preflight());
@@ -1511,6 +1551,8 @@ impl Watchkeeper {
         }
         self.memoir.note(format!("watchkeeper: start {op_id}: stub {} resumed with {}", stub.pid, arguments.join(" ")));
         self.record("stub_resumed", json!({"op_id": op_id, "pid": stub.pid}));
+        // The server is starting without a restore: a scuttle's offer is over.
+        self.close_restore_offer(RestoreOffer::Started);
         self.stub = Some(suspended.into_process());
         operation.stage = StartStage::Identifying;
         if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation)), ..base }) {
@@ -1668,7 +1710,24 @@ impl Watchkeeper {
     /// it. A force that ends nothing restores the preceding record when the disk allows.
     fn force_stop(&mut self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
         let watched = self.may_force().map_err(refusal)?;
-        let (pid, created, image) = (watched.run.pid, watched.run.created, PathBuf::from(&watched.run.image));
+        let target = (watched.run.pid, watched.run.created, PathBuf::from(&watched.run.image));
+        self.terminate_run(&params, target, false)
+    }
+
+    /// Scuttle (`conan-lifecycle.md`, amendments of 2026-11-18): the user's emergency kill of a
+    /// running server, so it saves nothing more. The force's own mechanism, on any managed live
+    /// run, recorded as a scuttle so its exit says `scuttled` and offers a restore.
+    fn scuttle(&mut self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
+        let watched = self.may_scuttle().map_err(refusal)?;
+        let target = (watched.run.pid, watched.run.created, PathBuf::from(&watched.run.image));
+        self.terminate_run(&params, target, true)
+    }
+
+    /// Ends the named run by TerminateProcess, with intent written first and proof after
+    /// (amendment of 2026-11-01): the force, or with `scuttle`, the scuttle.
+    fn terminate_run(&mut self, params: &ForceStopParams, target: (u32, u64, PathBuf), scuttle: bool) -> std::result::Result<StopRequested, WireError> {
+        let (pid, created, image) = target;
+        let (kind, requested) = if scuttle { ("scuttle", "scuttle_requested") } else { ("force", "force_requested") };
         if pid != params.pid || Ticks(created).to_string() != params.created {
             return Err(WireError::new(code::FORCE_TARGET_CHANGED, "That isn't the managed server running now; look again")
                 .with("pid", pid)
@@ -1677,8 +1736,8 @@ impl Watchkeeper {
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
         let requested_at = Ticks::now().to_string();
         let (record, joined) = match &current.stop {
-            Some(stop) => (StopRecord { force_pending: true, ..(**stop).clone() }, true),
-            None => (StopRecord { force_pending: true, ..StopRecord::new(new_op_id("stop"), requested_at) }, false),
+            Some(stop) => (StopRecord { force_pending: true, scuttle, ..(**stop).clone() }, true),
+            None => (StopRecord { force_pending: true, scuttle, ..StopRecord::new(new_op_id("stop"), requested_at) }, false),
         };
         let op_id = record.op_id.clone();
         // A force takes the place of a start still under way, as a stop does, and of a restart.
@@ -1701,8 +1760,8 @@ impl Watchkeeper {
         let refused = match terminate::terminate(&identity, FORCED_EXIT_CODE) {
             Ok(Termination::Ended) => {
                 self.force_accepted = Some((op_id.clone(), Ticks::now().to_string()));
-                self.memoir.note(format!("watchkeeper: stop {op_id}: run {pid} forced to end"));
-                self.record("force_requested", json!({"op_id": op_id, "pid": pid, "joined": joined, "fact": "TerminateProcess"}));
+                self.memoir.note(format!("watchkeeper: stop {op_id}: run {pid} ended by {kind}"));
+                self.record(requested, json!({"op_id": op_id, "pid": pid, "joined": joined, "fact": "TerminateProcess"}));
                 if let Err(error) = self.confirm_force() {
                     // Windows already accepted the request. Preserve that fact in memory
                     // and retry the proof write before the next exit observation.
@@ -1727,7 +1786,7 @@ impl Watchkeeper {
         let refused = match self.keep(current.clone()) {
             Ok(()) => refused,
             Err(error) => {
-                self.memoir.note(format!("watchkeeper: force {op_id} ended nothing; rollback was reported failed: {error}"));
+                self.memoir.note(format!("watchkeeper: {kind} {op_id} ended nothing; rollback was reported failed: {error}"));
                 if self.ledger == LedgerRead::Fine(current) {
                     refused
                 } else {
@@ -1735,7 +1794,7 @@ impl Watchkeeper {
                 }
             }
         };
-        self.record("force_not_delivered", json!({"op_id": op_id, "pid": pid, "code": refused.code}));
+        self.record(&format!("{kind}_not_delivered"), json!({"op_id": op_id, "pid": pid, "code": refused.code}));
         Err(refused)
     }
 

@@ -30,10 +30,12 @@ use crate::standing_orders::Ports;
 /// (`conan-recovery.md`, amendment of 2026-11-01). Format 7 adds `operation`, for a Start
 /// (amendment of 2026-11-08). Format 8 adds `stop.log_mark` (amendment of 2026-11-08, later).
 /// Format 9 adds `restart` (amendment of 2026-11-08, slice 4.3 opening). Format 10 adds
-/// `stowage` and `last_exit.snapshot` (amendment of 2026-11-18, step A2 opening).
-pub const FORMAT: u32 = 10;
-/// Every format this Overwatch reads: its own, and the nine before it.
-const READS: [u32; 10] = [1, 2, 3, 4, 5, 6, 7, 8, 9, FORMAT];
+/// `stowage` and `last_exit.snapshot` (amendment of 2026-11-18, step A2 opening). Format 11 adds
+/// `stop.scuttle` and `last_exit.restore_offer` (`conan-lifecycle.md`, amendment of 2026-11-18,
+/// Scuttle).
+pub const FORMAT: u32 = 11;
+/// Every format this Overwatch reads: its own, and the ten before it.
+const READS: [u32; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +286,25 @@ pub struct ExitRecord {
     /// For a clean exit: its after-stop snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snapshot: Option<AfterStopSnapshot>,
+    /// For a scuttled run: the offer to restore a world from before it, open until a restore, a
+    /// start or the user's Dismiss closes it (`conan-lifecycle.md`, amendment of 2026-11-18,
+    /// Scuttle, item 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restore_offer: Option<RestoreOffer>,
+}
+
+/// Where a scuttle's restore offer stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum RestoreOffer {
+    Open,
+    /// A mount completed: the source it put in place.
+    Restored(String),
+    /// The server was started without a restore.
+    Started,
+    /// The user dismissed it.
+    Dismissed,
 }
 
 /// The server run Mosaic knows (§2.1): its identity, its stub's, and its log binding.
@@ -352,11 +373,15 @@ pub struct StopRecord {
     /// Windows accepted TerminateProcess for the exact process. Written only afterward.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub forced: Option<String>,
+    /// The force is a scuttle: the user's emergency kill of a running server, written with its
+    /// intent (`conan-lifecycle.md`, amendment of 2026-11-18, Scuttle, item 3).
+    #[serde(default)]
+    pub scuttle: bool,
 }
 
 impl StopRecord {
     pub fn new(op_id: String, requested_at: String) -> StopRecord {
-        StopRecord { op_id, requested_at, acknowledged: false, log_mark: None, reposted: false, posted: false, force_pending: false, forced: None }
+        StopRecord { op_id, requested_at, acknowledged: false, log_mark: None, reposted: false, posted: false, force_pending: false, forced: None, scuttle: false }
     }
 }
 
@@ -495,8 +520,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":11,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(11));
+        fs::write(quarters.path(FILE), r#"{"format":12,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(12));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -518,6 +543,7 @@ mod tests {
             op_id: None,
             crash_record: None,
             snapshot: None,
+            restore_offer: None,
         };
         let next = Ledger { run: None, last_exit: Some(Box::new(exit)), ..ledger };
         write(quarters.dir(), &next).expect("write");
@@ -613,6 +639,7 @@ mod tests {
             op_id: Some("stop-1".into()),
             crash_record: None,
             snapshot: Some(AfterStopSnapshot::Pending),
+            restore_offer: Some(RestoreOffer::Open),
         };
         let next = Ledger { stowage: Some(Box::new(stowage)), last_exit: Some(Box::new(exit)), ..ledger };
         write(quarters.dir(), &next).expect("write");

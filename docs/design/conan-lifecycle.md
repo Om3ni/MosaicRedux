@@ -593,3 +593,34 @@ step A1 opened. The text above keeps the old names; it's history and isn't rewri
    ledger, the journal, the memoir's file and `settings.json` keep their names and formats. New
    memoir lines say "Overwatch:" and "watchkeeper:" where older lines say "manager:" and
    "overwatch:".
+
+## Amendment — user decisions, 2026-11-18, later: Scuttle (step A3 opening)
+
+Recommended by the engineer, decided by the user, completing the emergency-kill amendment of the
+same date.
+
+1. **Its name is Scuttle:** the method `scuttle`, the CLI's `DLO scuttle`, the exit reason
+   `scuttled`. To scuttle is to sink your own ship so nobody else can use it. Force keeps its
+   name and its narrower rule (Stalled, or no control window), for a hung server.
+2. **When:** on any live run Mosaic manages: Starting, Running, Stalled, and Stopping too, a stop
+   already saving included; the scuttle takes that stop's place. A start, a restart or a stop under
+   way gives way to it, as to a force. Never a Foreign server; never while a force or scuttle's
+   own outcome is unconfirmed.
+3. **Its own record:** the ledger's stop record carries `scuttle` beside the force's intent and
+   proof, so the reason survives an Overwatch restart (ledger format 11). The exit is Stopped
+   (unverified), reason `scuttled`; never recoverable, no crash record, no after-stop snapshot.
+   The archive pass after every exit still runs, so Conan's backups from before the incident are
+   kept before the next boot can thin them.
+4. **The restore offer** is recorded with the scuttle's exit (`restore_offer: open`). The window
+   shows it whenever the server is Stopped and the offer is open, however much later it's
+   opened: Conan's rolling backups, the archived copies and the slots, each with its time,
+   newest first, none chosen for the user. It closes on a restore (any mount that completes),
+   a start, or the user's Dismiss (`dismiss_restore`), and says which.
+5. **A restore is the mount** (`conan-saves.md` §4 and its amendments), behind its own confirm:
+   the scuttled world is moved into a before-mount slot first and kept. A mount stays a request
+   answered when done, with no `op_progress` or `op_done` (the user, same date; `TODO.md`'s
+   line on it is struck).
+6. **Build order:** the Overwatch and the CLI with stand-in tests; then the window (a Scuttle
+   control behind a confirm that names the process and says what a scuttle doesn't undo, the
+   restore panel, the restore confirm); then 🖐 a scuttle of a Running server on the test install
+   and a restore, approved at the time.

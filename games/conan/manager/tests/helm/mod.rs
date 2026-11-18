@@ -172,3 +172,19 @@ pub async fn outcome_of(client: &mut Client, op_id: &Value) -> (Value, Vec<Strin
 pub async fn op_status(client: &mut Client, op_id: &Value) -> Result<Value, Error> {
     client.call("op_status", json!({"op_id": op_id})).await
 }
+
+/// The Overwatch's snapshot, asked for now.
+pub async fn snapshot(client: &mut Client) -> Value {
+    client.call("snapshot", Value::Null).await.expect("snapshot")
+}
+
+/// A real WAL-mode SQLite world with two buildings, closed cleanly, as a clean exit leaves one.
+pub fn plant_sound_world(root: &Path) {
+    let world = root.join(r"ConanSandbox\Saved\game_0.db");
+    let connection = rusqlite::Connection::open(&world).expect("create world");
+    connection.pragma_update(None, "journal_mode", "wal").expect("wal mode");
+    connection
+        .execute_batch("CREATE TABLE buildings (id INTEGER PRIMARY KEY); INSERT INTO buildings VALUES (1), (2);")
+        .expect("table");
+    connection.close().expect("close cleanly");
+}

@@ -9,7 +9,7 @@
   import { hint, stack } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Snapshot } from "../../bindings/Snapshot";
-  import { exitLook } from "./presentation.ts";
+  import { exitLook, restoreWords, snapshotWords } from "./presentation.ts";
 
   type Props = { snapshot: Snapshot; now: number };
 
@@ -42,7 +42,7 @@
     const { restart, stop, start } = snapshot;
     if (restart) rows.push({ key: "Restart", value: `${restart.op_id}: ${codeWords(restart.stage)}`, mono: true });
     if (stop) {
-      const taken = stop.forced ? `forced ${stop.forced}` : stop.acknowledged ? "the server took it" : "waiting for the server to take it";
+      const taken = stop.forced ? `${stop.scuttle ? "scuttled" : "forced"} ${stop.forced}` : stop.acknowledged ? "the server took it" : "waiting for the server to take it";
       rows.push({ key: "Stop", value: `${stop.op_id}: ${taken}`, mono: true });
     }
     if (start) rows.push({ key: "Start", value: `${start.op_id}: ${codeWords(start.stage)}, ports ${start.ports.game}/${start.ports.query}`, mono: true });
@@ -60,6 +60,8 @@
     ];
     if (lastExit.reason) rows.unshift({ key: "Reason", value: codeWords(lastExit.reason) });
     if (lastExit.crash_record) rows.push({ key: "Crash record", value: lastExit.crash_record, mono: true });
+    if (lastExit.snapshot) rows.push({ key: "Snapshot", value: snapshotWords(lastExit.snapshot) });
+    if (lastExit.restore_offer) rows.push({ key: "Restore", value: restoreWords(lastExit.restore_offer) });
     return rows;
   });
 

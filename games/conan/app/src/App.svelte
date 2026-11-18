@@ -34,6 +34,7 @@
   import Controls from "./Controls.svelte";
   import { exitPhrase, stateLook } from "./presentation.ts";
   import Report from "./Report.svelte";
+  import Restore from "./Restore.svelte";
   import { tidings } from "./tidings.ts";
   import { addInstall, installs, watch } from "./transport.ts";
 
@@ -136,6 +137,11 @@
     <main class={columns}>
       <Report {snapshot} {now} />
     </main>
+    {#if client && snapshot.state === "stopped" && snapshot.last_exit?.restore_offer === "open"}
+      {#key snapshot.last_exit.observed}
+        <main class={columns}><Restore {client} {snapshot} /></main>
+      {/key}
+    {/if}
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>
       <div class={placeholderTitle}>No install yet</div>

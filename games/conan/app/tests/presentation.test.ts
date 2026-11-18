@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
-import { exitLook, exitPhrase, stateLook } from "../src/presentation.ts";
+import { exitLook, exitPhrase, restoreWords, snapshotWords, stateLook } from "../src/presentation.ts";
 
 const STATES: readonly State[] = ["unknown", "stopped", "starting", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
@@ -32,4 +32,14 @@ test("only a stop by Mosaic is said to be verified", () => {
 test("inside a sentence, only the first letter is lowered", () => {
   assert.equal(exitPhrase("stopped_by_mosaic"), "stopped by Mosaic, verified");
   assert.equal(exitPhrase("crashed"), "crashed");
+});
+
+test("a snapshot and a restore offer are said as they stand", () => {
+  assert.equal(snapshotWords("pending"), "pending");
+  assert.equal(snapshotWords({ taken: "after-stop x" }), "taken: after-stop x");
+  assert.equal(snapshotWords({ failed: "no world" }), "not taken: no world");
+  assert.equal(restoreWords("open"), "offered");
+  assert.equal(restoreWords({ restored: "slot base" }), "restored: slot base");
+  assert.equal(restoreWords("started"), "closed: the server was started");
+  assert.equal(restoreWords("dismissed"), "dismissed");
 });

@@ -16,9 +16,9 @@ use crate::calendar::Ticks;
 use crate::census;
 use crate::error::Code;
 use crate::hold::{Hold, KEEP_AFTER_STOP, Source, Trigger};
-use crate::ledger::{AfterStopSnapshot, ExitRecord, Ledger, Read as LedgerRead, Stowage, StowageKind, StowageStage};
+use crate::ledger::{AfterStopSnapshot, ExitRecord, Ledger, Read as LedgerRead, RestoreOffer, Stowage, StowageKind, StowageStage};
 use crate::protocol::{
-    AssayFacts, CaptureParams, Captured, ConanBackupFacts, DeleteSlotParams, MountParams, Mounted, NotASlot, SlotDeleted, SlotFacts, Slots,
+    AssayFacts, CaptureParams, Captured, ConanBackupFacts, DeleteSlotParams, MountParams, Mounted, NotASlot, RestoreDismissed, SlotDeleted, SlotFacts, Slots,
     WipeParams, Wiped, code,
 };
 use crate::reckoning::{ExitClass, Verdict};
@@ -150,6 +150,37 @@ impl Watchkeeper {
             AfterStopSnapshot::Pending => {}
         }
         outcome
+    }
+
+    // ---- the restore offer after a scuttle ---------------------------------------------
+
+    /// Whether the user may dismiss a scuttle's restore offer: one is open.
+    pub(super) fn may_dismiss_restore(&self) -> std::result::Result<(), &'static str> {
+        let ledger = ledger_fine(&self.ledger)?;
+        match ledger.last_exit.as_deref().and_then(|exit| exit.restore_offer.as_ref()) {
+            Some(RestoreOffer::Open) => Ok(()),
+            _ => Err(code::NO_RESTORE_OFFER),
+        }
+    }
+
+    pub(super) fn dismiss_restore(&mut self) -> Answer<RestoreDismissed> {
+        self.may_dismiss_restore().map_err(refusal)?;
+        self.close_restore_offer(RestoreOffer::Dismissed);
+        Ok(RestoreDismissed {})
+    }
+
+    /// Closes an open restore offer, saying how (`conan-lifecycle.md`, amendment of 2026-11-18,
+    /// Scuttle, item 4). Nothing when none is open. A write that fails leaves it open, which is
+    /// the safe side: it's offered again, never lost.
+    pub(super) fn close_restore_offer(&mut self, how: RestoreOffer) {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return };
+        let Some(exit) = ledger.last_exit.as_deref().filter(|exit| exit.restore_offer == Some(RestoreOffer::Open)).cloned() else { return };
+        let closed = ExitRecord { restore_offer: Some(how.clone()), ..exit.clone() };
+        let next = Ledger { last_exit: Some(Box::new(closed)), ..ledger.clone() };
+        match self.keep(next) {
+            Ok(()) => self.record("restore_offer_closed", json!({"pid": exit.pid, "how": how})),
+            Err(error) => self.memoir.note(format!("watchkeeper: the restore offer couldn't be closed: {error}")),
+        }
     }
 
     // ---- the archive of Conan's backups ------------------------------------------------
@@ -355,6 +386,7 @@ impl Watchkeeper {
         }
         self.keep(Ledger { stowage: None, ..current }).map_err(|error| error.wire().clone())?;
         self.record("mount_done", json!({"op_id": op_id, "source": source.describe(), "before": before.as_ref().map(|slot| &slot.name)}));
+        self.close_restore_offer(RestoreOffer::Restored(source.describe()));
         // The halted mount this one replaced may have left its own copy beside the world.
         if let Some(halted) = prior.filter(|halted| halted.op_id != op_id)
             && let Err(error) = hold.unprepare(&halted.op_id)

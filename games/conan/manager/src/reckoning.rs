@@ -367,6 +367,10 @@ fn living(run: &RecordedRun, stop: Option<&StopRecord>, starting: bool, seen: &S
         // An unconfirmed force may have been refused or accepted before the Overwatch died.
         // Do not withdraw its evidence, repeat the call, or claim the run is stopping.
         (Some(stop), _) if stop.force_pending => Reckoning::just(Verdict::Unknown(Unknown::ForceOutcomeUnconfirmed)),
+        // Windows accepted the force or scuttle: the run is ending, window or none, until its
+        // handle says it has. Never withdrawn, so its exit keeps the reason it was ended for
+        // (live scuttle of 2026-11-18: a look in the moment before the exit).
+        (Some(stop), _) if stop.forced.is_some() => Reckoning::just(Verdict::Stopping),
         // A confirmed post remains under way across Overwatch restarts. A prepared request
         // without confirmation is never posted by recovery. The run's log showing its exit
         // requested after the stop's mark proves it delivered, window or none; otherwise, if
@@ -460,6 +464,10 @@ fn owns(seen: &Sighting, port: Option<u16>) -> bool {
 /// clean log alone is then not the full clean sequence, and the stop stays unverified. A
 /// clean stop comes back `StoppedByMosaic` only as a proposal: `verify` keeps it when the
 /// assay passes.
+/// The reason a scuttled run's exit carries (`conan-lifecycle.md`, amendment of 2026-11-18,
+/// Scuttle, item 3).
+pub const SCUTTLED: &str = "scuttled";
+
 pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<Said>, wal: Option<bool>, exit_code: Option<u32>) -> Exit {
     let forced = stop.is_some_and(|stop| stop.forced.is_some());
     let exit = |class, reason| Exit {
@@ -477,7 +485,8 @@ pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<
     let asked = stop.is_some() || exit_requested(said);
     let died = if asked { ExitClass::StoppedUnverified } else { ExitClass::Crashed };
     if forced {
-        return exit(ExitClass::StoppedUnverified, Some("forced"));
+        let scuttled = stop.is_some_and(|stop| stop.scuttle);
+        return exit(ExitClass::StoppedUnverified, Some(if scuttled { SCUTTLED } else { "forced" }));
     }
     if stop.is_some_and(|stop| stop.force_pending) {
         return exit(ExitClass::StoppedUnverified, Some("force_outcome_unconfirmed"));
@@ -852,6 +861,20 @@ mod tests {
     }
 
     #[test]
+    fn a_confirmed_force_or_scuttle_is_stopping_until_the_run_exits_and_is_never_withdrawn() {
+        let run = recorded(7, Origin::Spawned);
+        for scuttle in [false, true] {
+            let confirmed = StopRecord { forced: Some("2026-11-18T23:31:59Z".into()), scuttle, ..StopRecord::new("stop-1".into(), "2026-11-18T23:31:58Z".into()) };
+            for control_window in [true, false] {
+                let mut seen = server(7);
+                seen.control_window = control_window;
+                let living = reckon(&ledger(Some(run.clone()), Some(confirmed.clone())), &world(vec![seen], Some(READY)));
+                assert_eq!((living.verdict, living.change), (Verdict::Stopping, Change::None), "scuttle {scuttle}, window {control_window}");
+            }
+        }
+    }
+
+    #[test]
     fn stalled_reports_what_the_run_was_doing_and_asks_nothing_more() {
         let run = Some(recorded(7, Origin::Adopted));
         let still = World { stalled: true, ..world(vec![server(7)], Some(READY)) };
@@ -917,6 +940,8 @@ mod tests {
         // record is due: the user ended it.
         for (said, wal, code) in [(Some(CLOSED), clean, Some(0)), (Some(READY), dirty, Some(1)), (None, None, None)] {
             assert_eq!(class(&forced(), said, wal, code), (unverified, Some("forced"), false));
+            let scuttled = StopRecord { scuttle: true, ..forced() };
+            assert_eq!(class(&scuttled, said, wal, code), (unverified, Some(SCUTTLED), false));
         }
     }
 

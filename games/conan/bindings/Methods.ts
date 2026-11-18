@@ -16,6 +16,7 @@ import type { OpStatus } from "./OpStatus";
 import type { OpStatusParams } from "./OpStatusParams";
 import type { Preflight } from "./Preflight";
 import type { RestartRequested } from "./RestartRequested";
+import type { RestoreDismissed } from "./RestoreDismissed";
 import type { SlotDeleted } from "./SlotDeleted";
 import type { Slots } from "./Slots";
 import type { Snapshot } from "./Snapshot";
@@ -65,6 +66,17 @@ stop: Method<NoParams, StopRequested>,
  * (lifecycle amendment of 2026-10-26, item 4).
  */
 force_stop: Method<ForceStopParams, StopRequested>, 
+/**
+ * Scuttle: end the managed server named by its PID and creation time at once, so it saves
+ * nothing more, whatever it's doing, a stop under way included. The user's emergency kill
+ * (`conan-lifecycle.md`, amendments of 2026-11-18). Ends Stopped (unverified), reason
+ * `scuttled`, with a restore offered. What the server wrote before it stays.
+ */
+scuttle: Method<ForceStopParams, StopRequested>, 
+/**
+ * Close the restore offer a scuttle left open, without restoring.
+ */
+dismiss_restore: Method<NoParams, RestoreDismissed>, 
 /**
  * The start preflight: what would refuse a Start now, and what it would go ahead
  * despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy

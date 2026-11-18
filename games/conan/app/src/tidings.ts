@@ -33,6 +33,7 @@ export function tidings(data: unknown): Tidings | undefined {
       const ended = exitClassOf(outcome.ok);
       if (ended === undefined) return { opId, tone: "warn", text: "The stop finished, but how the run ended can't be read here" };
       const { tone } = exitLook(ended);
+      if (scuttled(outcome.ok)) return { opId, tone: "warn", text: "Scuttled: the server ended without saving more. A restore is offered." };
       return { opId, tone: tone === "quiet" ? "info" : tone, text: `The stop finished: ${exitPhrase(ended)}` };
     }
     case "start":
@@ -40,6 +41,10 @@ export function tidings(data: unknown): Tidings | undefined {
     case "restart":
       return { opId, tone: "ok", text: "Restarted: the server is ready" };
   }
+}
+
+function scuttled(facts: unknown): boolean {
+  return typeof facts === "object" && facts !== null && "reason" in facts && facts.reason === "scuttled";
 }
 
 function exitClassOf(facts: unknown): ExitClass | undefined {

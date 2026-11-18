@@ -14,7 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use common::{Overwatch, remove_install, scratch_install};
-use helm::{adopted, connect, journal_events, ledger, quarters, settle, state_is};
+use helm::{adopted, connect, journal_events, ledger, quarters, settle, snapshot, state_is};
 use mosaic_core::conduit::client::Client;
 use serde_json::{Value, json};
 use stage::{Stage, lay_out};
@@ -52,10 +52,6 @@ async fn stopped_install(label: &str, rows: i64) -> (PathBuf, Overwatch, Client)
     let (mut client, snapshot) = connect(&overwatch).await;
     settle(&mut client, snapshot, state_is("stopped")).await;
     (root, overwatch, client)
-}
-
-async fn snapshot(client: &mut Client) -> Value {
-    client.call("snapshot", Value::Null).await.expect("snapshot")
 }
 
 async fn refused(client: &mut Client, method: &str, params: Value) -> String {

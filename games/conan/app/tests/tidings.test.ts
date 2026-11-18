@@ -13,6 +13,14 @@ test("a stop's end says how the run ended, in that class's tone", () => {
   assert.deepEqual(tidings(done("stop", { ok: exit("stopped_outside_mosaic") })), { opId: "op-1", tone: "info", text: "The stop finished: stopped outside Mosaic" });
 });
 
+test("a scuttle's end says so, and that a restore is offered", () => {
+  assert.deepEqual(tidings(done("stop", { ok: { ...exit("stopped_unverified"), reason: "scuttled" } })), {
+    opId: "op-1",
+    tone: "warn",
+    text: "Scuttled: the server ended without saving more. A restore is offered.",
+  });
+});
+
 test("a stop whose end can't be read is never said as success", () => {
   for (const ok of [exit("a_class_from_a_newer_overwatch"), {}, null, "stopped"]) {
     const told = tidings(done("stop", { ok }));

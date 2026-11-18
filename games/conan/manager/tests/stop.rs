@@ -14,21 +14,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::Overwatch;
-use helm::{PATIENCE, adopted, connect, journal, journal_events, ledger, on_server, quarters, settle, state_is};
+use helm::{PATIENCE, adopted, connect, plant_sound_world, journal, journal_events, ledger, on_server, quarters, settle, state_is};
 use mosaic_core::conduit::client::Client;
 use serde_json::{Value, json};
 use stage::{Stage, lay_out};
-
-/// A real WAL-mode SQLite world, closed cleanly, as a clean exit leaves one.
-fn plant_sound_world(root: &Path) {
-    let world = root.join(r"ConanSandbox\Saved\game_0.db");
-    let connection = rusqlite::Connection::open(&world).expect("create world");
-    connection.pragma_update(None, "journal_mode", "wal").expect("wal mode");
-    connection
-        .execute_batch("CREATE TABLE buildings (id INTEGER PRIMARY KEY); INSERT INTO buildings VALUES (1), (2);")
-        .expect("table");
-    connection.close().expect("close cleanly");
-}
 
 /// A stage whose world is sound, booted with `variations`.
 fn stage_with_world(variations: &[(&str, &str)]) -> Stage {

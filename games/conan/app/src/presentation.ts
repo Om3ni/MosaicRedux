@@ -3,7 +3,9 @@
 
 import type { Tone } from "@mosaic/ui/theme/tones.ts";
 
+import type { AfterStopSnapshot } from "../../bindings/AfterStopSnapshot";
 import type { ExitClass } from "../../bindings/ExitClass";
+import type { RestoreOffer } from "../../bindings/RestoreOffer";
 import type { State } from "../../bindings/State";
 
 export type Look = { tone: Tone; label: string; pulsing: boolean };
@@ -45,4 +47,25 @@ export function exitLook(exit: ExitClass): { tone: Tone; label: string } {
 export function exitPhrase(exit: ExitClass): string {
   const { label } = exitLook(exit);
   return label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+/** Where a clean exit's snapshot into the hold stands, in words. */
+export function snapshotWords(snapshot: AfterStopSnapshot): string {
+  if (snapshot === "pending") return "pending";
+  if ("taken" in snapshot) return `taken: ${snapshot.taken}`;
+  return `not taken: ${snapshot.failed}`;
+}
+
+/** Where a scuttle's restore offer stands, in words. */
+export function restoreWords(offer: RestoreOffer): string {
+  switch (offer) {
+    case "open":
+      return "offered";
+    case "started":
+      return "closed: the server was started";
+    case "dismissed":
+      return "dismissed";
+    default:
+      return `restored: ${offer.restored}`;
+  }
 }

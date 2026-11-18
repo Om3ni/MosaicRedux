@@ -11,7 +11,7 @@ use crate::assay::Assay;
 use crate::calendar::Ticks;
 use crate::census;
 use crate::hold::{ConanBackup, Manifest, Slot};
-use crate::ledger::{AfterStopSnapshot, ExitRecord, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord, Stowage, StowageKind, StowageStage};
+use crate::ledger::{AfterStopSnapshot, ExitRecord, RestoreOffer, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord, Stowage, StowageKind, StowageStage};
 use crate::watchkeeper::Orders;
 use crate::reckoning::ExitClass;
 
@@ -52,6 +52,13 @@ pub struct Methods {
     /// Stalled, or has no control window to stop it through. Always ends unverified
     /// (lifecycle amendment of 2026-10-26, item 4).
     pub force_stop: Method<ForceStopParams, StopRequested>,
+    /// Scuttle: end the managed server named by its PID and creation time at once, so it saves
+    /// nothing more, whatever it's doing, a stop under way included. The user's emergency kill
+    /// (`conan-lifecycle.md`, amendments of 2026-11-18). Ends Stopped (unverified), reason
+    /// `scuttled`, with a restore offered. What the server wrote before it stays.
+    pub scuttle: Method<ForceStopParams, StopRequested>,
+    /// Close the restore offer a scuttle left open, without restoring.
+    pub dismiss_restore: Method<NoParams, RestoreDismissed>,
     /// The start preflight: what would refuse a Start now, and what it would go ahead
     /// despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
     /// the world into the Overwatch's own folder to check it.
@@ -95,6 +102,8 @@ pub const METHODS: Methods = Methods {
     start: Method::NEW,
     stop: Method::NEW,
     force_stop: Method::NEW,
+    scuttle: Method::NEW,
+    dismiss_restore: Method::NEW,
     preflight: Method::NEW,
     restart: Method::NEW,
     op_status: Method::NEW,
@@ -191,6 +200,8 @@ pub mod code {
     pub const OTHER_BUILD: &str = "other_build";
     /// The slot, or staging folder, belongs to a mount or wipe on record.
     pub const SLOT_IN_USE: &str = "slot_in_use";
+    /// No scuttle's restore offer is open.
+    pub const NO_RESTORE_OFFER: &str = "no_restore_offer";
     // `world_damaged` and `world_unassayable` (the preflight's warnings, above) also refuse a
     // mount or a wipe whose world fails, or can't be given, its check, unless
     // `accept_damaged_world` says otherwise.
@@ -424,6 +435,8 @@ pub struct StopFacts {
     pub acknowledged: bool,
     /// When Windows accepted a force request; null while its outcome is unconfirmed.
     pub forced: Option<String>,
+    /// The force is a scuttle, the user's emergency kill.
+    pub scuttle: bool,
 }
 
 impl From<&StopRecord> for StopFacts {
@@ -433,6 +446,7 @@ impl From<&StopRecord> for StopFacts {
             requested_at: record.requested_at.clone(),
             acknowledged: record.acknowledged,
             forced: record.forced.clone(),
+            scuttle: record.scuttle,
         }
     }
 }
@@ -529,6 +543,8 @@ pub struct ExitFacts {
     pub crash_record: Option<String>,
     /// For a clean exit: its snapshot into the hold, pending until it's taken.
     pub snapshot: Option<AfterStopSnapshot>,
+    /// For a scuttled run: the offer to restore a world from before it, and how it closed.
+    pub restore_offer: Option<RestoreOffer>,
 }
 
 impl From<&ExitRecord> for ExitFacts {
@@ -544,6 +560,7 @@ impl From<&ExitRecord> for ExitFacts {
             op_id: record.op_id.clone(),
             crash_record: record.crash_record.clone(),
             snapshot: record.snapshot.clone(),
+            restore_offer: record.restore_offer.clone(),
         }
     }
 }
@@ -687,6 +704,8 @@ pub struct Can {
     /// restart give way, so no start follows.
     pub stop: Permission,
     pub force_stop: Permission,
+    pub scuttle: Permission,
+    pub dismiss_restore: Permission,
     /// Only the state is checked here; the restart's check of its settings and mod list
     /// before its stop may still refuse it, as its start's preflight may after.
     pub restart: Permission,
@@ -976,6 +995,11 @@ pub struct ForceStopParams {
     pub created: String,
 }
 
+/// A scuttle's restore offer, dismissed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RestoreDismissed {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct Discarded {
@@ -1030,6 +1054,8 @@ impl Snapshot {
                 start: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 force_stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                scuttle: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                dismiss_restore: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 restart: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 capture: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 mount: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
@@ -1071,6 +1097,14 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "force_stop" => {
             let params = METHODS.force_stop.params(method, params)?;
             METHODS.force_stop.result(method, orders.force_stop(params).await?)
+        }
+        "scuttle" => {
+            let params = METHODS.scuttle.params(method, params)?;
+            METHODS.scuttle.result(method, orders.scuttle(params).await?)
+        }
+        "dismiss_restore" => {
+            let NoParams {} = METHODS.dismiss_restore.params(method, params)?;
+            METHODS.dismiss_restore.result(method, orders.dismiss_restore().await?)
         }
         "preflight" => {
             let NoParams {} = METHODS.preflight.params(method, params)?;
@@ -1153,7 +1187,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 17);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
@@ -1201,6 +1235,7 @@ mod tests {
             op_id: Some("stop-1".into()),
             crash_record: None,
             snapshot: Some(AfterStopSnapshot::Taken("after-stop 2026-11-08T00-01-00Z".into())),
+            restore_offer: None,
         };
         let started = Started { pid: 8, created: "2026-11-08T00:02:00.0000000Z".into(), game_port: Some(7777), query_port: None, ports_as_asked: false };
         let outcomes = [
