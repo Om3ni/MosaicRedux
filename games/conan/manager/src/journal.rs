@@ -2,7 +2,11 @@
 //! facts, as append-only JSON lines (`conan-automation.md` §6, `conan-recovery.md` §3 step
 //! 5). It answers "why is my server shown as Foreign?" and, later, "why did it restart at
 //! 3 am?". It's the history the GUI shows; the memoir (`memoir.rs`) is the diagnostics.
-//! Bounded to ten files of 4 MiB (user decision, 2026-10-25).
+//! Bounded to ten files of 4 MiB (user decision, 2026-10-25). It's read back too: `op_status`
+//! finds an ended operation's `op_done` here (`conan-recovery.md` §5).
+
+use std::fs;
+use std::io::ErrorKind;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
@@ -49,6 +53,34 @@ impl Journal {
             Error::new(Code::DataFolder, format!("Can't write the journal: {error}")).with_os_error(&error)
         })
     }
+
+    /// The newest `event` entry whose `key` holds `value`, from the current file back through
+    /// the rolled ones; None when no file holds one. A file that exists but can't be read, or a
+    /// line that names `value` but isn't JSON, is an error: what it holds isn't known, and is
+    /// never taken for "not there" (`CLAUDE.md` §4).
+    pub fn newest(&self, event: &str, key: &str, value: &str) -> Result<Option<Map<String, Value>>> {
+        for n in 0..KEEP {
+            let path = self.file.path(n);
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                // Fewer files than the journal may keep have been written so far.
+                Err(error) if error.kind() == ErrorKind::NotFound => continue,
+                Err(error) => {
+                    return Err(Error::new(Code::DataFolder, format!("Can't read the journal file {}: {error}", path.display())).with_os_error(&error));
+                }
+            };
+            // Only a line naming the value can be the one; the rest aren't parsed.
+            for line in text.lines().rev().filter(|line| line.contains(value)) {
+                let entry: Map<String, Value> = serde_json::from_str(line).map_err(|error| {
+                    Error::new(Code::DataFolder, format!("A line of the journal file {} isn't JSON: {error}", path.display()))
+                })?;
+                if entry.get("event").and_then(Value::as_str) == Some(event) && entry.get(key).and_then(Value::as_str) == Some(value) {
+                    return Ok(Some(entry));
+                }
+            }
+        }
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
@@ -69,6 +101,27 @@ mod tests {
         assert_eq!(lines[0]["state"], json!("foreign"));
         assert!(lines[0]["at"].as_str().expect("at").ends_with('Z'));
         assert_eq!(lines[1]["event"], json!("adopted"));
+        std::fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn the_newest_matching_entry_is_found_back_through_rolled_files_and_a_torn_one_is_an_error() {
+        let (root, quarters) = Quarters::scratch("journal-newest");
+        let mut journal = Journal::open(&quarters).expect("open");
+        journal.record("op_done", json!({"op_id": "stop-1", "n": 1})).expect("record");
+        journal.record("op_done", json!({"op_id": "stop-1", "n": 2})).expect("record");
+        journal.record("stop_requested", json!({"op_id": "stop-2"})).expect("record");
+        let found = journal.newest("op_done", "op_id", "stop-1").expect("read").expect("found");
+        assert_eq!(found["n"], json!(2), "the newest");
+        assert_eq!(journal.newest("op_done", "op_id", "stop-2").expect("read"), None, "another event of that op isn't it");
+        assert_eq!(journal.newest("op_done", "op_id", "stop-9").expect("read"), None);
+        // An older, rolled file is searched too.
+        let rolled = journal.file.path(1);
+        std::fs::write(&rolled, format!("{}\n", json!({"at": "x", "event": "op_done", "op_id": "start-1"}))).expect("plant a rolled file");
+        assert!(journal.newest("op_done", "op_id", "start-1").expect("read").is_some());
+        // A line naming the op that isn't JSON leaves its outcome unknown, never absent.
+        std::fs::write(&rolled, "{\"event\":\"op_done\",\"op_id\":\"start-1\"\n").expect("plant a torn line");
+        assert!(journal.newest("op_done", "op_id", "start-1").is_err());
         std::fs::remove_dir_all(root).expect("clean up");
     }
 }

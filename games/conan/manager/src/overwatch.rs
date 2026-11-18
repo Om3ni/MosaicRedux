@@ -2,9 +2,9 @@
 //! the ledger and the world (`conan-recovery.md` §3); from then on it keeps the state true. It
 //! watches the run it knows (its process handle, control window, ports and log) and re-takes
 //! the census while it knows of none. It carries out the commands that change the record or
-//! the server (Adopt, Discard, Adopt-ledger, Start, Stop, Force) and answers the start
-//! preflight. It publishes every change as a snapshot, and journals every decision with its
-//! reason.
+//! the server (Adopt, Discard, Adopt-ledger, Start, Stop, Force, Restart) and answers the start
+//! preflight and `op_status`. It publishes every change as a snapshot, and journals every
+//! decision with its reason.
 //!
 //! It runs on its own thread, the watchkeeper, because every observation is a blocking
 //! Windows call. Its one clock is how often it looks (`TICK`). No transition is triggered by
@@ -20,7 +20,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use mosaic_core::conduit::{Error as WireError, code as conduit_code};
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::assay;
@@ -33,8 +33,8 @@ use crate::inquest::{self, Inquiry, LastSeen};
 use crate::install::{CONTROL_WINDOW_CLASS, Install};
 use crate::journal::Journal;
 use crate::ledger::{
-    self, ExitRecord, Footprint, Ledger, Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, SpawnedStub,
-    StartStage, StopRecord,
+    self, ExitRecord, Footprint, Ledger, Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, RestartRecord,
+    RestartStage, SpawnedStub, StartStage, StopRecord,
 };
 use crate::memoir::Memoir;
 use crate::muster;
@@ -45,13 +45,14 @@ use crate::os::terminate::{self, Termination};
 use crate::os::window::{self, Closing};
 use crate::protocol::{
     Activity, AdoptLedgerParams, AdoptParams, Adopted, AssayFacts, AssayResult, Can, Discarded, Event, ExitFacts,
-    ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpOutcome, OpProgress, OpResult,
-    OrphanFacts, Permission, Preflight, ServerFacts, StartFacts, StartRequested, Started, State, StopFacts,
-    StopRequested, code,
+    ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpOutcome, OpProgress, OpResult, OpStatus,
+    OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
+    StartRequested, Started, State, StopFacts, StopRequested, code,
 };
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
 use crate::reckoning::{self, Acknowledgement, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
+use crate::relief::{self, AfterStop, Step};
 use crate::reveille;
 use crate::run_log::{self, Heard, Said, Tail};
 use crate::standing_orders::Ports;
@@ -74,6 +75,8 @@ enum Order {
     Stop(Reply<StopRequested>),
     ForceStop(ForceStopParams, Reply<StopRequested>),
     Preflight(Reply<Preflight>),
+    Restart(Reply<RestartRequested>),
+    OpStatus(OpStatusParams, Reply<OpStatus>),
     /// Wakes it to see the stop flag.
     Wake,
 }
@@ -119,6 +122,14 @@ impl Orders {
 
     pub async fn preflight(&self) -> std::result::Result<Preflight, WireError> {
         self.ask(Order::Preflight).await
+    }
+
+    pub async fn restart(&self) -> std::result::Result<RestartRequested, WireError> {
+        self.ask(Order::Restart).await
+    }
+
+    pub async fn op_status(&self, params: OpStatusParams) -> std::result::Result<OpStatus, WireError> {
+        self.ask(|reply| Order::OpStatus(params, reply)).await
     }
 
     async fn ask<T>(&self, order: impl FnOnce(Reply<T>) -> Order) -> std::result::Result<T, WireError> {
@@ -238,6 +249,11 @@ struct Watchkeeper {
     /// The stub this manager process spawned, held until its server is identified, so its exit
     /// code is known if it dies first.
     stub: Option<Process>,
+    /// The restart this manager process recorded, by `op_id`: only its start ever follows its
+    /// stop (`relief::next`; D6, extended).
+    relieving: Option<String>,
+    /// How a restart ended, decided, while the write that removes its record is retried.
+    relief_ending: Option<OpDone>,
     /// Finished operations' outcomes, announced once the snapshot that holds them is published.
     done: Vec<OpDone>,
 }
@@ -270,6 +286,8 @@ impl Watchkeeper {
             stop_posted: None,
             force_accepted: None,
             stub: None,
+            relieving: None,
+            relief_ending: None,
             done: Vec::new(),
         };
         keeper.refresh_orphans();
@@ -307,6 +325,11 @@ impl Watchkeeper {
             return;
         }
         if let Err(error) = self.confirm_force() {
+            self.verdict = self.unwritable(error).verdict;
+            self.publish();
+            return;
+        }
+        if let Err(error) = self.relieve() {
             self.verdict = self.unwritable(error).verdict;
             self.publish();
             return;
@@ -640,8 +663,6 @@ impl Watchkeeper {
             },
             _ => None,
         };
-        self.keep(Ledger { operation: None, ..ledger })?;
-        self.stub = None;
         let message = match exit_code {
             Some(code) => format!("The server's stub exited (code {code}) before its server was identified"),
             None => "The server's stub exited before its server was identified".to_string(),
@@ -655,9 +676,29 @@ impl Watchkeeper {
         if let Some(code) = exit_code {
             error = error.with("exit_code", code);
         }
-        self.memoir.note(format!("overwatch: start {} failed: {}", operation.op_id, error.message));
-        self.record("start_failed", json!({"op_id": operation.op_id, "stage": operation.stage, "stub_pid": stub_pid, "stub_exit_code": exit_code}));
-        self.done.push(OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
+        let done = OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) };
+        let facts = json!({"op_id": operation.op_id, "stage": operation.stage, "stub_pid": stub_pid, "stub_exit_code": exit_code});
+        self.end_start(ledger, done, "start_failed", facts)?;
+        self.stub = None;
+        Ok(())
+    }
+
+    /// A start has ended with `done`: its record goes, and a restart whose start it was ends with
+    /// it, in the same write. Then each is said, the start first: `event` with its facts, then
+    /// its outcome, then the restart's.
+    fn end_start(&mut self, ledger: Ledger, done: OpDone, event: &str, facts: Value) -> Result<()> {
+        let (restart, ended) = relief::after_start(ledger.restart.as_deref(), &done, ledger.last_exit.as_deref());
+        self.keep(Ledger { operation: None, restart: restart.map(Box::new), ..ledger })?;
+        self.record(event, facts);
+        let how = match &done.outcome {
+            OpOutcome::Ok(_) => "the server is ready".to_string(),
+            OpOutcome::Err(error) => format!("{}: {}", error.code, error.message),
+        };
+        self.memoir.note(format!("overwatch: start {} ended: {how}", done.op_id));
+        self.finish(done);
+        if let Some(ended) = ended {
+            self.restart_ended(ended);
+        }
         Ok(())
     }
 
@@ -667,7 +708,6 @@ impl Watchkeeper {
         let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
         let ledger = ledger.clone();
         let (Some(operation), Some(run)) = (ledger.operation.clone(), ledger.run.clone()) else { return Ok(()) };
-        self.keep(Ledger { operation: None, ..ledger })?;
         let said = self.said;
         let started = Started {
             pid: run.pid,
@@ -676,17 +716,16 @@ impl Watchkeeper {
             query_port: said.and_then(|said| said.query_port),
             ports_as_asked: reveille::as_asked(operation.ports, said),
         };
-        self.memoir.note(format!("overwatch: start {}: server {} is ready", operation.op_id, run.pid));
-        self.record("start_done", json!({
+        let facts = json!({
             "op_id": operation.op_id,
             "pid": run.pid,
             "asked": operation.ports,
             "game_port": started.game_port,
             "query_port": started.query_port,
             "ports_as_asked": started.ports_as_asked,
-        }));
-        self.done.push(OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Ok(OpResult::Started(started)) });
-        Ok(())
+        });
+        let done = OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Ok(OpResult::Started(started)) };
+        self.end_start(ledger, done, "start_done", facts)
     }
 
     /// A start recorded as `spawning` with no stub on record: the manager stopped between that
@@ -696,13 +735,10 @@ impl Watchkeeper {
         let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
         let ledger = ledger.clone();
         let Some(operation) = ledger.operation.clone() else { return Ok(()) };
-        self.keep(Ledger { operation: None, ..ledger })?;
         let why = "the manager stopped while the stub was being created, and a start is never retried from there";
         let error = WireError::new(code::START_INTERRUPTED, format!("The start was interrupted: {why}")).with("op_id", &operation.op_id);
-        self.memoir.note(format!("overwatch: start {} abandoned: {why}", operation.op_id));
-        self.record("start_interrupted", json!({"op_id": operation.op_id, "stage": operation.stage, "why": why}));
-        self.done.push(OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
-        Ok(())
+        let done = OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) };
+        self.end_start(ledger, done, "start_interrupted", json!({"op_id": operation.op_id, "stage": operation.stage, "why": why}))
     }
 
     /// A stop or a force took the place of a start still under way: one operation at a time
@@ -712,7 +748,7 @@ impl Watchkeeper {
             .with("op_id", &start.op_id)
             .with("by", by);
         self.record("start_abandoned", json!({"op_id": start.op_id, "stage": start.stage, "by": by}));
-        self.done.push(OpDone { op_id: start.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
+        self.finish(OpDone { op_id: start.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
     }
 
     /// A prepared stop whose post was never confirmed cannot be delivered by recovery.
@@ -728,7 +764,7 @@ impl Watchkeeper {
             .with("op_id", &op_id);
         self.memoir.note(format!("overwatch: stop {op_id} withdrawn: {why}"));
         self.record("stop_not_delivered", json!({"op_id": op_id, "pid": pid, "code": code::STOP_NOT_DELIVERED, "why": why}));
-        self.done.push(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Err(error) });
+        self.finish(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Err(error) });
         Ok(())
     }
 
@@ -781,11 +817,13 @@ impl Watchkeeper {
     /// world passes. Then a dead run's crash record, then the ledger, then the journal, so
     /// neither the journal nor the snapshot ever holds what the ledger doesn't. The stop's
     /// `op_done` is announced once the snapshot holding the same outcome is published. A
-    /// watched run's memory peaks become the install's footprint in the same write.
+    /// watched run's memory peaks become the install's footprint in the same write. A restart
+    /// moves on in that write too: its stop verified, it's recorded `stopped`, and its start
+    /// follows (`relieve`); otherwise it ends there, as does one whose start this run was.
     fn end_run(&mut self, run: &RecordedRun, exit: Exit, event: &str, last_seen: Option<LastSeen>, peaks: Option<Peaks>) -> Result<()> {
-        let (stop, start) = match &self.ledger {
-            LedgerRead::Fine(ledger) => (ledger.stop.clone(), ledger.operation.clone()),
-            _ => (None, None),
+        let (stop, start, restart) = match &self.ledger {
+            LedgerRead::Fine(ledger) => (ledger.stop.clone(), ledger.operation.clone(), ledger.restart.clone()),
+            _ => (None, None, None),
         };
         let op_id = stop.map(|stop| stop.op_id);
         let exit = match (exit.class, &op_id) {
@@ -812,19 +850,9 @@ impl Watchkeeper {
             peak_commit: peaks.commit,
             observed: record.observed,
         }));
-        if let LedgerRead::Fine(ledger) = &self.ledger {
-            let footprint = footprint.or_else(|| ledger.footprint.clone());
-            let next = Ledger { run: None, stop: None, operation: None, last_exit: Some(Box::new(record)), footprint, ..ledger.clone() };
-            self.keep(next)?;
-        }
         let why = exit.reason.map(|reason| format!(" ({reason})")).unwrap_or_default();
-        self.memoir.note(format!("overwatch: run {} ended: {:?}{why}", run.pid, exit.class));
-        self.record(event, json!(&facts));
-        self.stop_posted = None;
-        self.force_accepted = None;
-        self.pulse = Pulse::default();
-        if let Some(start) = start {
-            // The run ended before it was ready: its start failed (lifecycle §3 step 4).
+        // The run ended before it was ready: its start failed (lifecycle §3 step 4).
+        let start_failed = start.as_ref().map(|start| {
             let mut error = WireError::new(code::START_FAILED, format!("The server exited before it was ready ({}{why})", exit.class.as_str()))
                 .with("op_id", &start.op_id)
                 .with("stage", start.stage.as_str())
@@ -836,13 +864,70 @@ impl Watchkeeper {
             if let Some(code) = exit.exit_code {
                 error = error.with("exit_code", code);
             }
+            OpDone { op_id: start.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) }
+        });
+        let (restart, restart_ended) = match restart.as_deref() {
+            Some(restart) if restart.stage == RestartStage::Stopping && op_id.as_deref() == Some(restart.stop.as_str()) => {
+                match relief::after_stop(restart, &facts) {
+                    AfterStop::StartFollows(stopped) => (Some(Box::new(stopped)), None),
+                    AfterStop::Halted(halted) => (None, Some(halted)),
+                }
+            }
+            other => match &start_failed {
+                Some(failed) => {
+                    let (kept, ended) = relief::after_start(other, failed, None);
+                    (kept.map(Box::new), ended)
+                }
+                None => (other.cloned().map(Box::new), None),
+            },
+        };
+        let follows = restart.as_ref().filter(|restart| restart.stage == RestartStage::Stopped).map(|restart| (restart.op_id.clone(), restart.stop.clone()));
+        if let LedgerRead::Fine(ledger) = &self.ledger {
+            let footprint = footprint.or_else(|| ledger.footprint.clone());
+            let next = Ledger { run: None, stop: None, operation: None, restart, last_exit: Some(Box::new(record)), footprint, ..ledger.clone() };
+            self.keep(next)?;
+        }
+        self.memoir.note(format!("overwatch: run {} ended: {:?}{why}", run.pid, exit.class));
+        self.record(event, json!(&facts));
+        self.stop_posted = None;
+        self.force_accepted = None;
+        self.pulse = Pulse::default();
+        if let (Some(start), Some(failed)) = (start, start_failed) {
             self.record("start_failed", json!({"op_id": start.op_id, "stage": start.stage, "pid": run.pid, "class": exit.class, "exit_code": exit.exit_code}));
-            self.done.push(OpDone { op_id: start.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error) });
+            self.finish(failed);
         }
         if let Some(op_id) = op_id {
-            self.done.push(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Ok(OpResult::Stopped(facts)) });
+            self.finish(OpDone { op_id, kind: OpKind::Stop, outcome: OpOutcome::Ok(OpResult::Stopped(facts)) });
+        }
+        if let Some((op_id, stop)) = follows {
+            self.memoir.note(format!("overwatch: restart {op_id}: its stop {stop} is verified; its start follows once nothing runs from the install"));
+            self.record("restart_stopped", json!({"op_id": op_id, "stop": stop}));
+        }
+        if let Some(ended) = restart_ended {
+            self.restart_ended(ended);
         }
         Ok(())
+    }
+
+    /// An operation has ended: its outcome is journaled whole, so `op_status` can answer for it
+    /// later (`conan-recovery.md`, amendment of 2026-11-08, slice 4.3 opening, item 5), and it's
+    /// announced once the snapshot that holds it is published.
+    fn finish(&mut self, done: OpDone) {
+        self.record("op_done", json!(&done));
+        self.done.push(done);
+    }
+
+    /// Says how a restart ended, once its record is gone.
+    fn restart_ended(&mut self, done: OpDone) {
+        let how = match &done.outcome {
+            OpOutcome::Ok(_) => "the server is ready again".to_string(),
+            OpOutcome::Err(error) => format!("{}: {}", error.code, error.message),
+        };
+        self.memoir.note(format!("overwatch: restart {} ended: {how}", done.op_id));
+        if self.relieving.as_deref() == Some(done.op_id.as_str()) {
+            self.relieving = None;
+        }
+        self.finish(done);
     }
 
     /// The last of the clean-exit checks (lifecycle §4.5). Its findings are journaled; a copy
@@ -891,7 +976,16 @@ impl Watchkeeper {
     /// reported, never a reason to leave the exit unclassified: the server is gone either way.
     fn hold_inquest(&mut self, run: &RecordedRun, exit: &Exit, last_seen: Option<LastSeen>) -> Option<String> {
         let tail = self.tail.as_ref().filter(|tail| run.log_open_stamp.as_deref() == Some(tail.stamp()));
-        match inquest::record(&self.quarters, Inquiry { run, exit, tail, last_seen }) {
+        // Read before the write that forgets them.
+        let under_way = match &self.ledger {
+            LedgerRead::Fine(ledger) => json!({
+                "stop": ledger.stop.as_deref().map(StopFacts::from),
+                "start": ledger.operation.as_deref().map(StartFacts::from),
+                "restart": ledger.restart.as_deref().map(RestartFacts::from),
+            }),
+            _ => Value::Null,
+        };
+        match inquest::record(&self.quarters, Inquiry { run, exit, tail, last_seen, under_way }) {
             Ok(recorded) => {
                 for problem in recorded.problems {
                     self.memoir.note(format!("overwatch: pruning crash records: {problem}"));
@@ -987,13 +1081,14 @@ impl Watchkeeper {
             Some(unclean) if self.wal && self.verdict == Verdict::Stopped => Some(unclean.facts.clone()),
             _ => None,
         };
-        let (last_exit, stop, start) = match &self.ledger {
+        let (last_exit, stop, start, restart) = match &self.ledger {
             LedgerRead::Fine(ledger) => {
                 let stop = ledger.run.as_ref().and(ledger.stop.as_deref()).map(StopFacts::from);
                 let start = ledger.operation.as_deref().map(StartFacts::from);
-                (ledger.last_exit.as_deref().map(ExitFacts::from), stop, start)
+                let restart = ledger.restart.as_deref().map(RestartFacts::from);
+                (ledger.last_exit.as_deref().map(ExitFacts::from), stop, start, restart)
             }
-            _ => (None, None, None),
+            _ => (None, None, None, None),
         };
         let activity = self.activity();
         self.bulletin.revise(|snapshot| {
@@ -1003,6 +1098,7 @@ impl Watchkeeper {
             snapshot.server = server;
             snapshot.stop = stop;
             snapshot.start = start;
+            snapshot.restart = restart;
             snapshot.activity = activity;
             snapshot.last_exit = last_exit;
             snapshot.unclean_world = unclean_world;
@@ -1084,9 +1180,38 @@ impl Watchkeeper {
             discard_ledger: permission(self.may_discard()),
             adopt_ledger: permission(self.may_adopt_ledger()),
             start: permission(self.may_start()),
-            stop: permission(self.may_stop().map(|_| ())),
+            stop: permission(self.may_ask_stop()),
             force_stop: permission(self.may_force().map(|_| ())),
+            restart: permission(self.may_restart().map(|_| ())),
         }
+    }
+
+    /// Whether a Stop does something now: it begins a stop (`may_stop`), or makes a restart give
+    /// way (amendment of 2026-11-08, slice 4.3 opening, item 3): during the restart's stop it joins
+    /// that stop, and between its stop and its start it ends the restart. A plain stop under way
+    /// is only joined, so it shows `stopping`.
+    fn may_ask_stop(&self) -> std::result::Result<(), &'static str> {
+        let ledger = ledger_fine(&self.ledger)?;
+        let gives_way = ledger.restart.as_ref().is_some_and(|restart| matches!(restart.stage, RestartStage::Stopping | RestartStage::Stopped));
+        if gives_way && !ledger.stop.as_ref().is_some_and(|stop| stop.force_pending) {
+            return Ok(());
+        }
+        self.may_stop().map(|_| ())
+    }
+
+    /// The PID of the managed run a restart would stop: as for a stop, and with a log its stop
+    /// can be verified by, or the restart could only ever halt with the server stopped
+    /// (`conan-recovery.md`, amendment of 2026-11-08, slice 4.3 opening, items 2 and 7). One
+    /// under way is joined by a repeat; the flag says `restarting`.
+    fn may_restart(&self) -> std::result::Result<u32, &'static str> {
+        if ledger_fine(&self.ledger)?.restart.is_some() {
+            return Err(code::RESTARTING);
+        }
+        let pid = self.may_stop()?;
+        if *self.verdict.beneath() == Verdict::Unknown(Unknown::LogMissing) {
+            return Err(Unknown::LogMissing.code());
+        }
+        Ok(pid)
     }
 
     /// The PID of the managed run a stop would close: alive, with its control window, and no
@@ -1140,7 +1265,16 @@ impl Watchkeeper {
     /// Whether a start may begin: the install is Stopped, its ledger reads, and nothing is under
     /// way. The preflight, which the start runs next, may still refuse it.
     fn may_start(&self) -> std::result::Result<(), &'static str> {
+        self.may_start_for(None)
+    }
+
+    /// As `may_start`, for the start of the restart `relieving`, which doesn't stand in its own
+    /// start's way. Any other restart on record does, until its start exists (`restarting`).
+    fn may_start_for(&self, relieving: Option<&str>) -> std::result::Result<(), &'static str> {
         let ledger = ledger_fine(&self.ledger)?;
+        if ledger.restart.as_ref().is_some_and(|restart| Some(restart.op_id.as_str()) != relieving) {
+            return Err(code::RESTARTING);
+        }
         if ledger.operation.is_some() {
             return Err(code::STARTING);
         }
@@ -1174,8 +1308,11 @@ impl Watchkeeper {
         }
     }
 
+    /// A ledger naming a run, or a restart under way (whose stop's outcome its start's result
+    /// reads), isn't replaced by a moved install's.
     fn may_adopt_ledger(&self) -> std::result::Result<(), &'static str> {
-        if ledger_fine(&self.ledger)?.run.is_some() {
+        let ledger = ledger_fine(&self.ledger)?;
+        if ledger.run.is_some() || ledger.restart.is_some() {
             return Err(code::LEDGER_IN_USE);
         }
         if self.orphans.is_empty() {
@@ -1216,6 +1353,12 @@ impl Watchkeeper {
             Order::Preflight(reply) => {
                 let _ = reply.send(self.preflight());
             }
+            Order::Restart(reply) => {
+                let _ = reply.send(self.restart());
+            }
+            Order::OpStatus(params, reply) => {
+                let _ = reply.send(self.op_status(params));
+            }
             Order::Wake => {}
         }
     }
@@ -1231,10 +1374,20 @@ impl Watchkeeper {
             return Ok(StartRequested { op_id: operation.op_id.clone(), joined: true, warnings: Vec::new() });
         }
         self.may_start().map_err(refusal)?;
+        self.begin_start(None)
+    }
+
+    /// The start itself, once its guard has passed: the preflight, then the stub, created
+    /// suspended and recorded before it has run, then resumed (§4.1). `restart`: the restart whose
+    /// start this is, recorded `starting` in the same write as the start's `spawning`, and in
+    /// each of the start's writes after. A failure is the result, with the record rolled back as
+    /// it was before the start.
+    fn begin_start(&mut self, restart: Option<&RestartRecord>) -> std::result::Result<StartRequested, WireError> {
         let preflight = self.preflight()?;
+        let restart_id = restart.map(|restart| restart.op_id.clone());
         if let Some((first, rest)) = preflight.refusals.split_first() {
             let codes: Vec<&str> = preflight.refusals.iter().map(|refused| refused.code.as_str()).collect();
-            self.record("start_refused", json!({"refusals": codes}));
+            self.record("start_refused", json!({"refusals": codes, "restart": restart_id}));
             return Err(refused_by(first, rest));
         }
         let Some(ports) = preflight.ports.as_ref().map(|ports| Ports { game: ports.game, query: ports.query }) else {
@@ -1251,11 +1404,14 @@ impl Watchkeeper {
             ports,
             stub: None,
         };
+        // Every write of the start carries its restart's record as `starting`.
+        let starting = restart.map(|restart| Box::new(RestartRecord { stage: RestartStage::Starting, start: Some(op_id.clone()), ..restart.clone() }));
+        let base = Ledger { restart: starting.or_else(|| current.restart.clone()), ..current.clone() };
         // Write before act (§1.3): a start that can't be recorded never begins.
-        self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..current.clone() }).map_err(|error| error.wire().clone())?;
+        self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..base.clone() }).map_err(|error| error.wire().clone())?;
         let arguments = reveille::arguments(ports);
         let warnings: Vec<&str> = preflight.warnings.iter().map(|warning| warning.code.as_str()).collect();
-        self.record("start_requested", json!({"op_id": op_id, "ports": ports, "arguments": arguments, "warnings": warnings}));
+        self.record("start_requested", json!({"op_id": op_id, "ports": ports, "arguments": arguments, "warnings": warnings, "restart": restart_id}));
         let suspended = match spawn::suspended(&self.install.stub(), &arguments, self.install.root()) {
             Ok(suspended) => suspended,
             Err(error) => return Err(self.unstart(&current, &op_id, StartStage::Spawning, error.wire().clone())),
@@ -1272,7 +1428,7 @@ impl Watchkeeper {
         operation.stage = StartStage::Spawned;
         operation.stub = Some(stub.clone());
         // On record before it runs (§4.1): a stub that can't be recorded never runs.
-        if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..current.clone() }) {
+        if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..base.clone() }) {
             return Err(self.abandon_spawn(suspended, &current, &op_id, error.wire().clone()));
         }
         self.record("stub_spawned", json!({"op_id": op_id, "pid": stub.pid, "created": Ticks(stub.created).to_string(), "thread": stub.thread}));
@@ -1283,7 +1439,7 @@ impl Watchkeeper {
         self.record("stub_resumed", json!({"op_id": op_id, "pid": stub.pid}));
         self.stub = Some(suspended.into_process());
         operation.stage = StartStage::Identifying;
-        if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation)), ..current }) {
+        if let Err(error) = self.keep(Ledger { operation: Some(Box::new(operation)), ..base }) {
             // The stub runs already. `spawned` is recovered as `identifying` is, by an
             // idempotent resume and then identification, so the next look carries on.
             self.memoir.note(format!("overwatch: start {op_id}: the stub runs, but its stage isn't recorded yet: {error}"));
@@ -1342,23 +1498,55 @@ impl Watchkeeper {
     /// Lifecycle §4.1: the stop is recorded, then `WM_CLOSE` is posted to the run's control
     /// window. Nothing waits here; the overwatch sees it through, look by look, to the exit.
     /// A stop already under way is joined (`conan-recovery.md` §5): its `op_id` is returned
-    /// and nothing is sent twice.
+    /// and nothing is sent twice. A restart gives way to it (amendment of 2026-11-08, slice 4.3
+    /// opening, item 3): during its stop, that stop is joined and no start will follow; between
+    /// its stop and its start, its stop has ended, and is joined all the same.
     fn stop(&mut self) -> std::result::Result<StopRequested, WireError> {
-        if let LedgerRead::Fine(Ledger { run: Some(_), stop: Some(stop), .. }) = &self.ledger {
-            if stop.force_pending {
-                return Err(refusal(code::FORCE_OUTCOME_UNCONFIRMED));
+        let joined = match &self.ledger {
+            LedgerRead::Fine(Ledger { run: Some(_), stop: Some(stop), .. }) => {
+                if stop.force_pending {
+                    return Err(refusal(code::FORCE_OUTCOME_UNCONFIRMED));
+                }
+                Some(stop.op_id.clone())
             }
-            return Ok(StopRequested { op_id: stop.op_id.clone(), joined: true });
+            LedgerRead::Fine(Ledger { restart: Some(restart), .. }) if restart.stage == RestartStage::Stopped => Some(restart.stop.clone()),
+            _ => None,
+        };
+        if let Some(op_id) = joined {
+            self.give_way(&op_id);
+            return Ok(StopRequested { op_id, joined: true });
         }
         let pid = self.may_stop().map_err(refusal)?;
+        let op_id = self.deliver_stop(pid, new_op_id("stop"), None)?;
+        Ok(StopRequested { op_id, joined: false })
+    }
+
+    /// A restart on record gives way to `by`, the stop a Stop has just joined: no start will
+    /// follow it. Its ending is said once its record is gone; a write that fails is retried at the
+    /// next look, before anything else of the restart happens (`relieve`), and a manager lost
+    /// meanwhile never continues it (D6, extended), so the joined stop stands either way.
+    fn give_way(&mut self, by: &str) {
+        let Some(restart) = ledger_fine(&self.ledger).ok().and_then(|ledger| ledger.restart.as_deref().cloned()) else { return };
+        if let Err(error) = self.end_restart(relief::abandoned(&restart, by)) {
+            self.memoir.note(format!("overwatch: restart {} gave way to {by}, but its record can't be removed yet: {error}", restart.op_id));
+            self.ledger_failure = Some(error.to_string());
+        }
+    }
+
+    /// Lifecycle §4.1: the stop is recorded, then `WM_CLOSE` is posted to the run's control
+    /// window. Nothing waits here; the overwatch sees it through, look by look, to the exit.
+    /// Returns the stop's `op_id`. `restart`: the restart this stop begins, recorded in the same
+    /// write. A start under way gives way to the stop, and so does a restart whose start it was.
+    fn deliver_stop(&mut self, pid: u32, op_id: String, restart: Option<RestartRecord>) -> std::result::Result<String, WireError> {
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
-        let op_id = new_op_id("stop");
         let log_mark = self.log_mark(current.run.as_ref());
         let record = StopRecord { log_mark, ..StopRecord::new(op_id.clone(), Ticks::now().to_string()) };
         // A stop takes the place of a start still under way: one operation at a time (§4).
         let abandoned = current.operation.as_deref().cloned();
+        let replaced = current.restart.as_deref().cloned();
         // Write before act: if the stop can't be recorded, nothing is posted (§1.3).
-        self.keep(Ledger { stop: Some(Box::new(record)), operation: None, ..current.clone() }).map_err(|error| error.wire().clone())?;
+        let next = Ledger { stop: Some(Box::new(record)), operation: None, restart: restart.map(Box::new), ..current.clone() };
+        self.keep(next).map_err(|error| error.wire().clone())?;
         let refused = match window::close(pid, CONTROL_WINDOW_CLASS) {
             Ok(Closing::Posted) => {
                 self.stop_posted = Some(op_id.clone());
@@ -1373,7 +1561,10 @@ impl Watchkeeper {
                 if let Some(start) = abandoned {
                     self.start_abandoned(&start, &op_id);
                 }
-                return Ok(StopRequested { op_id, joined: false });
+                if let Some(replaced) = replaced {
+                    self.restart_ended(relief::abandoned(&replaced, &op_id));
+                }
+                return Ok(op_id);
             }
             Ok(Closing::NoWindow) => refusal(code::NO_CONTROL_WINDOW),
             Err(error) => error.wire().clone(),
@@ -1416,9 +1607,10 @@ impl Watchkeeper {
             None => (StopRecord { force_pending: true, ..StopRecord::new(new_op_id("stop"), requested_at) }, false),
         };
         let op_id = record.op_id.clone();
-        // A force takes the place of a start still under way, as a stop does.
+        // A force takes the place of a start still under way, as a stop does, and of a restart.
         let abandoned = current.operation.as_deref().cloned();
-        if let Err(error) = self.keep(Ledger { stop: Some(Box::new(record)), operation: None, ..current.clone() }) {
+        let replaced = current.restart.as_deref().cloned();
+        if let Err(error) = self.keep(Ledger { stop: Some(Box::new(record)), operation: None, restart: None, ..current.clone() }) {
             // A reported replace failure may still have left the intent on disk. No OS
             // call has been made, so try to remove that record while its origin is known.
             if matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.stop.as_ref().is_some_and(|stop| stop.op_id == op_id && stop.force_pending))
@@ -1446,6 +1638,9 @@ impl Watchkeeper {
                 if let Some(start) = abandoned {
                     self.start_abandoned(&start, &op_id);
                 }
+                if let Some(replaced) = replaced {
+                    self.restart_ended(relief::abandoned(&replaced, &op_id));
+                }
                 return Ok(StopRequested { op_id, joined });
             }
             Ok(Termination::Exited) => refusal(code::NOT_RUNNING),
@@ -1468,6 +1663,124 @@ impl Watchkeeper {
         };
         self.record("force_not_delivered", json!({"op_id": op_id, "pid": pid, "code": refused.code}));
         Err(refused)
+    }
+
+    /// Lifecycle §5 and `conan-recovery.md` §4.3: a restart is an ordinary stop, recorded with
+    /// the restart's own record, then, once that stop is verified, an ordinary start (`relieve`).
+    /// Refused before anything is touched when it couldn't finish: a run whose stop couldn't be
+    /// verified, or settings or a mod list its start would refuse (amendment of 2026-11-08,
+    /// slice 4.3 opening, item 2). A restart already under way is joined (§5).
+    fn restart(&mut self) -> std::result::Result<RestartRequested, WireError> {
+        if let LedgerRead::Fine(Ledger { restart: Some(restart), .. }) = &self.ledger {
+            return Ok(RestartRequested { op_id: restart.op_id.clone(), joined: true });
+        }
+        let pid = self.may_restart().map_err(refusal)?;
+        let refusals = muster::before_stop(&self.install, &self.quarters);
+        if let Some((first, rest)) = refusals.split_first() {
+            let codes: Vec<&str> = refusals.iter().map(|refused| refused.code.as_str()).collect();
+            self.record("restart_refused", json!({"refusals": codes}));
+            return Err(refused_by(first, rest));
+        }
+        let (op_id, stop) = (new_op_id("restart"), new_op_id("stop"));
+        let record = RestartRecord { op_id: op_id.clone(), requested_at: Ticks::now().to_string(), stage: RestartStage::Stopping, stop: stop.clone(), start: None };
+        self.deliver_stop(pid, stop.clone(), Some(record))?;
+        self.relieving = Some(op_id.clone());
+        self.memoir.note(format!("overwatch: restart {op_id}: its stop {stop} is posted; its start follows only a verified stop"));
+        self.record("restart_requested", json!({"op_id": op_id, "stop": stop, "pid": pid}));
+        Ok(RestartRequested { op_id, joined: false })
+    }
+
+    /// Moves a restart on (`relief::next`): its start, once its stop is verified and nothing runs
+    /// from the install; its end, when a manager that didn't record it finds it before its start
+    /// began (D6, extended). Runs before each look, on the state the last one reckoned. An ending
+    /// already decided whose record couldn't be removed is written first, and nothing else of the
+    /// restart happens until it is. A ledger write that fails is the result.
+    fn relieve(&mut self) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else { return Ok(()) };
+        let restart = ledger.restart.as_deref().cloned();
+        if let Some(ending) = self.relief_ending.take() {
+            if restart.as_ref().is_some_and(|restart| restart.op_id == ending.op_id) {
+                return self.end_restart(ending);
+            }
+            // A write reported failed may still have replaced the file (`conan-recovery.md`,
+            // amendment of 2026-11-01, item 1): its record is gone, so its ending is said.
+            self.restart_ended(ending);
+            return Ok(());
+        }
+        let Some(restart) = restart else { return Ok(()) };
+        let ours = self.relieving.as_deref() == Some(restart.op_id.as_str());
+        match relief::next(&restart, &self.verdict, ours) {
+            Step::Wait => Ok(()),
+            Step::Interrupt => {
+                self.memoir.note(format!(
+                    "overwatch: restart {} found {} by a manager that didn't record it: Start not resumed automatically",
+                    restart.op_id,
+                    restart.stage.as_str()
+                ));
+                self.end_restart(relief::interrupted(&restart))
+            }
+            Step::Start => {
+                let begun = self.may_start_for(Some(&restart.op_id)).map_err(refusal).and_then(|()| self.begin_start(Some(&restart)));
+                match begun {
+                    Ok(started) => {
+                        self.memoir.note(format!("overwatch: restart {}: its start {} has begun", restart.op_id, started.op_id));
+                        Ok(())
+                    }
+                    // Never tried again: the restart ends with why, and the server stays stopped.
+                    Err(error) => {
+                        self.relieving = None;
+                        self.end_restart(relief::start_refused(&restart, &error))
+                    }
+                }
+            }
+        }
+    }
+
+    /// Removes a restart's record, then says how it ended. A write that fails keeps the ending
+    /// in memory, and `relieve` writes it again before anything else of the restart happens.
+    fn end_restart(&mut self, ending: OpDone) -> Result<()> {
+        let LedgerRead::Fine(ledger) = &self.ledger else {
+            self.relief_ending = Some(ending);
+            return Ok(());
+        };
+        if let Err(error) = self.keep(Ledger { restart: None, ..ledger.clone() }) {
+            self.relief_ending = Some(ending);
+            return Err(error);
+        }
+        self.restart_ended(ending);
+        Ok(())
+    }
+
+    /// Where an operation stands (`conan-recovery.md` §5, amendment of 2026-11-08, slice 4.3
+    /// opening, item 5): under way, from the ledger; ended, from its `op_done` in the journal.
+    /// With the ledger unreadable, an operation under way can't be ruled out, so an `op_id` the
+    /// journal doesn't hold isn't called unknown.
+    fn op_status(&mut self, params: OpStatusParams) -> std::result::Result<OpStatus, WireError> {
+        let id = params.op_id;
+        let status = |kind| OpStatus { op_id: id.clone(), kind, stop: None, start: None, restart: None, outcome: None };
+        if let LedgerRead::Fine(ledger) = &self.ledger {
+            if let Some(restart) = ledger.restart.as_deref().filter(|restart| restart.op_id == id) {
+                return Ok(OpStatus { restart: Some(RestartFacts::from(restart)), ..status(OpKind::Restart) });
+            }
+            if let (Some(_), Some(stop)) = (&ledger.run, ledger.stop.as_deref())
+                && stop.op_id == id
+            {
+                return Ok(OpStatus { stop: Some(StopFacts::from(stop)), ..status(OpKind::Stop) });
+            }
+            if let Some(start) = ledger.operation.as_deref().filter(|start| start.op_id == id) {
+                return Ok(OpStatus { start: Some(StartFacts::from(start)), ..status(OpKind::Start) });
+            }
+        }
+        if let Some(mut entry) = self.journal.newest("op_done", "op_id", &id).map_err(|error| error.wire().clone())? {
+            entry.remove("at");
+            entry.remove("event");
+            let done: OpDone = serde_json::from_value(Value::Object(entry)).map_err(|error| {
+                WireError::new(conduit_code::INTERNAL, format!("The journal's outcome for {id} can't be read: {error}")).with("op_id", &id)
+            })?;
+            return Ok(OpStatus { outcome: Some(done.outcome), ..status(done.kind) });
+        }
+        ledger_fine(&self.ledger).map_err(refusal)?;
+        Err(WireError::new(code::OP_UNKNOWN, format!("No operation {id} is under way, and the journal holds no outcome for it")).with("op_id", &id))
     }
 
     /// The start preflight (lifecycle §3, amendment of 2026-11-01): read every fact, judge
@@ -1717,6 +2030,11 @@ fn refusal(reason: &'static str) -> WireError {
         code::ALREADY_RUNNING => "A server Mosaic manages is already running from this install",
         code::STARTING => "A start is under way, and its server isn't identified yet",
         code::INSTALL_IN_USE => "A server Mosaic doesn't manage is running from this install",
+        code::RESTARTING => "A restart is under way; its start follows its stop",
+        // For a restart: it would stop the server and then leave it stopped.
+        missing if missing == Unknown::LogMissing.code() => {
+            "The server's log can't be found, so its readiness can't be read and a stop of it could never be verified"
+        }
         ledger if [Unknown::LedgerMissing, Unknown::LedgerUnreadable, Unknown::LedgerNewer].iter().any(|why| why.code() == ledger) => {
             "The manager's ledger can't be read, so it won't change it"
         }

@@ -89,7 +89,25 @@ pub fn gather(
         Ok(ports) => holders(*ports)?,
         Err(_) => Vec::new(),
     };
-    let mods = modlist::read(install).map(|entries| {
+    let mods = mod_lines(install);
+    Ok(Facts { ports, holders, residents, suspects, unclean_world, mods, available: memory::available(), footprint })
+}
+
+/// What a restart checks before its stop is sent: the refusals its start would meet that no
+/// stop can change, from the instance's settings and its mod list (`conan-recovery.md`,
+/// amendment of 2026-11-08, slice 4.3 opening, item 2). A held port or a process in the folder
+/// says nothing while the server itself runs; the start's own preflight judges those once it
+/// has gone. Judged by the same rules as the preflight's.
+pub fn before_stop(install: &Install, quarters: &Quarters) -> Vec<WireError> {
+    let mut refusals = Vec::new();
+    judge_settings(&standing_orders::read(quarters).map(|orders| orders.ports), &mut refusals);
+    judge_mods(mod_lines(install), &mut refusals);
+    refusals
+}
+
+/// `modlist.txt`'s lines, each with whether it leads to a file the server could read.
+fn mod_lines(install: &Install) -> Result<Option<Vec<ModLine>>> {
+    modlist::read(install).map(|entries| {
         entries.map(|entries| {
             let lines = entries.into_iter().map(|entry| ModLine {
                 line: entry.line,
@@ -98,8 +116,38 @@ pub fn gather(
             });
             lines.collect()
         })
-    });
-    Ok(Facts { ports, holders, residents, suspects, unclean_world, mods, available: memory::available(), footprint })
+    })
+}
+
+/// Settings that can't be read refuse a start; otherwise, the ports they name.
+fn judge_settings(ports: &Result<Ports>, refusals: &mut Vec<WireError>) -> Option<PortFacts> {
+    match ports {
+        Ok(ports) => Some(PortFacts { game: ports.game, query: ports.query }),
+        Err(error) => {
+            refusals.push(error.wire().clone());
+            None
+        }
+    }
+}
+
+/// Every mod line that doesn't lead to a readable file refuses a start, as a list that can't be
+/// read does; otherwise, the mods in order.
+fn judge_mods(mods: Result<Option<Vec<ModLine>>>, refusals: &mut Vec<WireError>) -> Option<Vec<String>> {
+    match mods {
+        Ok(None) => None,
+        Ok(Some(lines)) => {
+            for line in &lines {
+                if let Err(unresolved) = &line.resolved {
+                    refusals.push(unresolved_mod(line, unresolved));
+                }
+            }
+            Some(lines.into_iter().map(|line| line.path).collect())
+        }
+        Err(error) => {
+            refusals.push(error.wire().clone());
+            None
+        }
+    }
 }
 
 /// Every process holding a UDP endpoint on either port, at any address.
@@ -154,13 +202,7 @@ pub fn judge(facts: Facts) -> Preflight {
         refusals.push(WireError::new(code::CENSUS_INCOMPLETE, message).with("pid", suspect.pid).with("image", &suspect.image));
     }
 
-    let ports = match &facts.ports {
-        Ok(ports) => Some(PortFacts { game: ports.game, query: ports.query }),
-        Err(error) => {
-            refusals.push(error.wire().clone());
-            None
-        }
-    };
+    let ports = judge_settings(&facts.ports, &mut refusals);
     for holder in &facts.holders {
         let who = holder.image.clone().unwrap_or_else(|| format!("PID {}", holder.pid));
         let message = format!("UDP port {}, the {} port, is held by {who}", holder.port, holder.kind);
@@ -171,21 +213,7 @@ pub fn judge(facts: Facts) -> Preflight {
         refusals.push(refusal);
     }
 
-    let mods = match facts.mods {
-        Ok(None) => None,
-        Ok(Some(lines)) => {
-            for line in &lines {
-                if let Err(unresolved) = &line.resolved {
-                    refusals.push(unresolved_mod(line, unresolved));
-                }
-            }
-            Some(lines.into_iter().map(|line| line.path).collect())
-        }
-        Err(error) => {
-            refusals.push(error.wire().clone());
-            None
-        }
-    };
+    let mods = judge_mods(facts.mods, &mut refusals);
 
     if let Some(world) = &facts.unclean_world {
         warnings.push(unclean(world));

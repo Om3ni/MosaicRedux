@@ -291,7 +291,8 @@ async fn an_outside_request_the_server_dies_during_is_unverified_with_a_crash_re
     assert_eq!((last["class"].clone(), last["reason"].clone()), (json!("stopped_unverified"), json!("exit_code_nonzero")));
     assert_eq!((last["exit_code"].clone(), last["recoverable"].clone()), (json!(3), json!(false)));
     let record = crash_record(&stage, last);
-    assert_eq!(record["format"], json!(2));
+    assert_eq!(record["format"], json!(3));
+    assert_eq!(record["under_way"], json!({"stop": null, "start": null, "restart": null}), "nothing of Mosaic's was under way");
     let classification = &record["classification"];
     assert_eq!((classification["exit_requested"].clone(), classification["stop_requested"].clone()), (json!(true), json!(false)), "asked, but not by Mosaic");
     drop(manager);

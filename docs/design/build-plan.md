@@ -505,3 +505,9 @@ window and the active operation and countdown.
    gate.
 3. **The live boot of 4.2 is on the Funcom DSL test install** (the user's choice), with
    non-default ports: it settles the *verify* on `-Port=`/`-QueryPort=`.
+
+## Amendment — user decision, 2026-11-08, later (slice 4.3 opening)
+
+The rest of `conan-recovery.md` §4.10 that the 2.3 amendment left to "4.3 and 10.4" is divided:
+**4.3** adds the active operation to the crash record; **10.1** the countdown, which it brings;
+**10.4** the trailing vitals window (`vitals.jsonl`), which crash recovery reads.

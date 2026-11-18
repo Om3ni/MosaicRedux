@@ -5,9 +5,9 @@
 //! (`CLAUDE.md` §4).
 //!
 //! Slice 2.3 keeps `run` and `last_exit`; slice 3.1 writes `stop`; slice 4.1, `footprint`;
-//! slice 4.2, `operation` for a Start, and the stop's `log_mark`. The other fields of §1.2 (`countdown`, …) arrive with
-//! the slices that write them; a field this manager doesn't know makes the ledger unreadable,
-//! never silently dropped.
+//! slice 4.2, `operation` for a Start, and the stop's `log_mark`; slice 4.3, `restart`. The
+//! other fields of §1.2 (`countdown`, …) arrive with the slices that write them; a field this
+//! manager doesn't know makes the ledger unreadable, never silently dropped.
 
 use std::fs;
 use std::io::ErrorKind;
@@ -28,9 +28,10 @@ use crate::standing_orders::Ports;
 /// Format 5 separates force intent from confirmed termination. Format 6 adds `footprint`
 /// (`conan-recovery.md`, amendment of 2026-11-01). Format 7 adds `operation`, for a Start
 /// (amendment of 2026-11-08). Format 8 adds `stop.log_mark` (amendment of 2026-11-08, later).
-pub const FORMAT: u32 = 8;
-/// Every format this manager reads: its own, and the seven before it.
-const READS: [u32; 8] = [1, 2, 3, 4, 5, 6, 7, FORMAT];
+/// Format 9 adds `restart` (amendment of 2026-11-08, slice 4.3 opening).
+pub const FORMAT: u32 = 9;
+/// Every format this manager reads: its own, and the eight before it.
+const READS: [u32; 9] = [1, 2, 3, 4, 5, 6, 7, 8, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +62,48 @@ pub struct Ledger {
     /// abandoned. Slice 4.2 writes the first kind, Start (§4.1). Boxed, as `last_exit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub operation: Option<Box<Operation>>,
+    /// A restart under way: an ordinary stop, then an ordinary start, each in its own record
+    /// with its own `op_id` (`conan-recovery.md` §4.3, amendment of 2026-11-08, slice 4.3
+    /// opening). Written with its stop's record, before `WM_CLOSE`. Boxed, as `last_exit` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<Box<RestartRecord>>,
+}
+
+/// A restart, as recorded: how far it has got, and the stop and start it's made of.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestartRecord {
+    pub op_id: String,
+    pub requested_at: String,
+    pub stage: RestartStage,
+    /// Its stop's `op_id`.
+    pub stop: String,
+    /// Its start's `op_id`, from `starting` on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+}
+
+/// How far a restart has got.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum RestartStage {
+    /// Its stop is under way: the `stop` record is its.
+    Stopping,
+    /// Its stop ended verified, in the same write as this stage; its start hasn't begun.
+    Stopped,
+    /// Its start is under way: the start `operation` is its.
+    Starting,
+}
+
+impl RestartStage {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RestartStage::Stopping => "stopping",
+            RestartStage::Stopped => "stopped",
+            RestartStage::Starting => "starting",
+        }
+    }
 }
 
 /// An operation in progress, as recorded (§1.2). `requested_by` and `authorizes` arrive with
@@ -254,7 +297,7 @@ pub enum Read {
 
 impl Ledger {
     pub fn new(install: String) -> Ledger {
-        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None }
+        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None, restart: None }
     }
 }
 
@@ -375,8 +418,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":9,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(9));
+        fs::write(quarters.path(FILE), r#"{"format":10,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(10));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -441,6 +484,27 @@ mod tests {
         let next = Ledger { stop: Some(Box::new(StopRecord { log_mark: Some(18_446), ..*stop })), ..ledger };
         write(quarters.dir(), &next).expect("write");
         assert!(fs::read_to_string(quarters.path(FILE)).expect("read").contains(r#""log_mark": 18446"#));
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_8_ledger_has_no_restart_and_a_restart_s_record_reads_back() {
+        let (root, quarters) = Quarters::scratch("ledger-restart");
+        fs::write(quarters.path(FILE), serde_json::json!({"format": 8, "install": INSTALL}).to_string()).expect("plant");
+        let Read::Fine(ledger) = read(quarters.dir(), INSTALL) else { panic!("a format-8 ledger reads") };
+        assert_eq!((ledger.format, ledger.restart.as_ref()), (FORMAT, None));
+        let restart = RestartRecord {
+            op_id: "restart-1".into(),
+            requested_at: "2026-11-08T00:00:00.0000000Z".into(),
+            stage: RestartStage::Starting,
+            stop: "stop-1".into(),
+            start: Some("start-1".into()),
+        };
+        let next = Ledger { restart: Some(Box::new(restart)), ..ledger };
+        write(quarters.dir(), &next).expect("write");
+        let text = fs::read_to_string(quarters.path(FILE)).expect("read");
+        assert!(text.contains(r#""stage": "starting""#) && text.contains(r#""start": "start-1""#), "{text}");
         assert_eq!(read(quarters.dir(), INSTALL), Read::Fine(next));
         fs::remove_dir_all(root).expect("clean up");
     }

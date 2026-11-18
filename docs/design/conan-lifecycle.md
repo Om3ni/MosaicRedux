@@ -367,7 +367,7 @@ Recommended by the engineer, decided by the user, before slice 4.1. They settle 
    suspended, recorded, then resumed. §9's *verify* (the stub may reset the mask) moves with
    them.
 
-**Build choices within this contract (engineer, 2026-11-08), for the user's review:**
+**Build choices within this contract (engineer, 2026-11-08), approved by the user on 2026-11-17:**
 
 3. **Detached means outside every job.** The stub is created with `CREATE_BREAKAWAY_FROM_JOB`,
    `DETACHED_PROCESS` and `CREATE_NEW_PROCESS_GROUP`, inherits no handles, and runs in the
@@ -408,7 +408,7 @@ Recommended by the engineer, decided by the user, before slice 4.1. They settle 
    finding 6, and its update of the same day). A timer on the window was considered and
    rejected: it would make elapsed time trigger a transition (`CLAUDE.md` §2).
 
-**Build choices within it (engineer, 2026-11-08), for the user's review:**
+**Build choices within it (engineer, 2026-11-08), approved by the user on 2026-11-17:**
 
 2. **"After the stop was asked for" is a place in the log, not a time.** When a stop is
    recorded, before `WM_CLOSE` is posted, the manager reads how long the run's log is and keeps
@@ -439,3 +439,16 @@ Stopping with reason `stopping_outside_mosaic`, window or none, until it exits. 
 with that reason, and force waits for Stalled. If it dies on the way out it's Stopped
 (unverified), never Crashed, and never restarted. The details are in `conan-recovery.md`,
 amendment of the same date.
+
+## Amendment — user decisions, 2026-11-08, later: Restart (slice 4.3 opening)
+
+§5's Restart is built as `conan-recovery.md`'s amendment of the same date describes: an
+ordinary stop, then an ordinary start, with a record of its own. What it changes in use:
+- **A restart that can't finish is refused before anything is touched:** a run whose stop
+  couldn't be verified (no log), or settings or a mod list the start would refuse.
+- **No verified stop, no start** (§5, unchanged): the server stays stopped, and the restart
+  ends `restart_halted` with the stop's outcome.
+- **A Stop or a force during a restart wins:** the restart ends `restart_abandoned`, and the
+  stop already under way is joined, never repeated.
+- **A manual restart whose manager was lost before its start began is never continued**
+  (`conan-recovery.md` D6, extended): Start is offered instead.

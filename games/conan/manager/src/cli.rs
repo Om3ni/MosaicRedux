@@ -5,7 +5,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use mosaic_core::conduit::client::Client;
+use mosaic_core::conduit::client::{Client, SNAPSHOT_EVENT};
 use mosaic_core::conduit::{Error as ConduitError, Role, code as conduit_code};
 use serde_json::{Value, json};
 
@@ -20,6 +20,8 @@ Usage: mosaic-conan status --install <folder>
        mosaic-conan stop --install <folder>
        mosaic-conan force-stop --install <folder> --pid <number> --created <time>
        mosaic-conan preflight --install <folder>
+       mosaic-conan restart --install <folder>
+       mosaic-conan op-status --install <folder> --op-id <id>
        mosaic-conan serve --install <folder>
 
   serve       Run as this install's manager until Ctrl+C. Refused if another
@@ -49,12 +51,22 @@ Usage: mosaic-conan status --install <folder>
               mod that can't be read) and what it would go ahead despite (an
               unclean last exit, too little memory). Prints the report as JSON.
               Changes nothing. Requires serve.
+  restart     Ask the manager to stop the server as stop does and, once that stop is
+              verified, start it as start does. Refused before anything is touched
+              if the stop couldn't be verified, or the settings or a mod would refuse
+              the start. Waits for the server to be ready again and prints how the old
+              run ended and the new server, as JSON. Ctrl+C stops the waiting only.
+              Requires serve, started outside any job (never under cargo).
+  op-status   Ask the manager where an operation stands, by the op_id a start,
+              stop or restart answered with: its record while it's under way, or
+              its outcome once it has ended. Prints it as JSON. Requires serve.
 
 Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
-start: the server is ready); 1 manager or install error, or a refusal; 2 usage;
-3 the server stopped, but the stop couldn't be verified (stop only); 4 something
-would refuse a start (preflight only); 5 the start failed: the server, or its
-stub, exited before it was ready (start only).";
+start and restart: the server is ready); 1 manager or install error, or a refusal;
+2 usage; 3 the server stopped, but the stop couldn't be verified (stop, and restart,
+which then doesn't start it); 4 something would refuse a start (preflight only);
+5 the start failed: the server, or its stub, exited before it was ready, or a
+restart's start was refused or failed (start and restart).";
 
 /// The exit code of a stop that ended unverified (`USAGE`).
 const UNVERIFIED: u8 = 3;
@@ -71,6 +83,8 @@ pub enum Command {
     Stop { install: PathBuf },
     ForceStop { install: PathBuf, pid: u32, created: String },
     Preflight { install: PathBuf },
+    Restart { install: PathBuf },
+    OpStatus { install: PathBuf, op_id: String },
     Serve { install: PathBuf },
     Help,
 }
@@ -92,6 +106,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             Ok(Command::ForceStop { install, pid, created })
         }
         Some(word) if word == "preflight" => Ok(Command::Preflight { install: install_argument("preflight", args)? }),
+        Some(word) if word == "restart" => Ok(Command::Restart { install: install_argument("restart", args)? }),
+        Some(word) if word == "op-status" => {
+            let (install, op_id) = op_arguments(args)?;
+            Ok(Command::OpStatus { install, op_id })
+        }
         Some(word) if word == "serve" => Ok(Command::Serve { install: install_argument("serve", args)? }),
         Some(word) => {
             let shown = word.to_string_lossy();
@@ -128,6 +147,28 @@ fn process_arguments(command: &str, mut args: impl Iterator<Item = OsString>) ->
         install.ok_or_else(|| usage(format!("{command} needs --install <folder>")))?,
         pid.ok_or_else(|| usage(format!("{command} needs --pid <number>")))?,
         created.ok_or_else(|| usage(format!("{command} needs --created <time>")))?,
+    ))
+}
+
+/// `--install <folder> --op-id <id>`, each exactly once: an operation, by the id its request
+/// answered with.
+fn op_arguments(mut args: impl Iterator<Item = OsString>) -> Result<(PathBuf, String)> {
+    let mut install = None;
+    let mut op_id = None;
+    while let Some(arg) = args.next() {
+        let value = args.next().ok_or_else(|| usage(format!("{arg:?} needs a value")))?;
+        match arg.to_str() {
+            Some("--install") if install.is_none() => install = Some(PathBuf::from(value)),
+            Some("--op-id") if op_id.is_none() => {
+                let text = value.into_string().ok().filter(|text| !text.is_empty());
+                op_id = Some(text.ok_or_else(|| usage("--op-id needs an operation's id"))?);
+            }
+            _ => return Err(usage(format!("Unknown or repeated argument {}", arg.to_string_lossy()))),
+        }
+    }
+    Ok((
+        install.ok_or_else(|| usage("op-status needs --install <folder>"))?,
+        op_id.ok_or_else(|| usage("op-status needs --op-id <id>"))?,
     ))
 }
 
@@ -191,6 +232,19 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             print_json(&preflight)?;
             Ok(if preflight["clear"] == json!(true) { ExitCode::SUCCESS } else { ExitCode::from(REFUSED) })
         }
+        Command::Restart { install } => {
+            let restarted = see_through(&install, "restart", Value::Null)?;
+            print_json(&restarted)?;
+            if restarted["started"]["ports_as_asked"] != json!(true) {
+                eprintln!("the server didn't announce the ports it was asked to bind; see started.game_port and started.query_port");
+            }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::OpStatus { install, op_id } => {
+            let status = ask(&install, "op_status", json!({"op_id": op_id}))?;
+            print_json(&status)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Serve { install } => {
             let install = Install::open(&install).map_err(CliError::Local)?;
             daemon::run(&install, |pipe| {
@@ -205,8 +259,10 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         if error.is_usage() {
             eprintln!("\n{USAGE}");
             ExitCode::from(2)
-        } else if error.code() == crate::protocol::code::START_FAILED {
+        } else if [crate::protocol::code::START_FAILED, crate::protocol::code::RESTART_START_FAILED].contains(&error.code()) {
             ExitCode::from(START_FAILED)
+        } else if error.code() == crate::protocol::code::RESTART_HALTED {
+            ExitCode::from(UNVERIFIED)
         } else {
             ExitCode::FAILURE
         }
@@ -252,7 +308,9 @@ fn ask(path: &std::path::Path, method: &str, params: Value) -> std::result::Resu
 }
 
 /// Asks for a long operation and waits for its `op_done`, however long that takes: the
-/// manager decides when it's over, never a clock here. Returns its outcome.
+/// manager decides when it's over, never a clock here. Returns its outcome. A restart's
+/// progress is its stop's and its start's, followed by the `op_id`s the snapshot's `restart`
+/// names. An operation joined may have ended already, so `op_status` is asked first.
 fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::result::Result<Value, CliError> {
     converse(path, |mut client| async move {
         let started = client.call(method, params).await?;
@@ -261,13 +319,29 @@ fn see_through(path: &std::path::Path, method: &str, params: Value) -> std::resu
             eprintln!("warning[{}]: {}", warning["code"].as_str().unwrap_or("?"), warning["message"].as_str().unwrap_or(""));
         }
         let op_id = started["op_id"].clone();
+        if started["joined"] == json!(true) {
+            let status = client.call("op_status", json!({"op_id": op_id})).await?;
+            if !status["outcome"].is_null() {
+                return finished(&status["outcome"]);
+            }
+        }
+        let mut followed = vec![op_id.clone()];
         let mut told = None;
         loop {
             let (event, data) = client.next_event().await?;
-            if data["op_id"] != op_id {
+            if event == SNAPSHOT_EVENT && data["restart"]["op_id"] == op_id {
+                for half in [&data["restart"]["stop"], &data["restart"]["start"]] {
+                    if !half.is_null() && !followed.contains(half) {
+                        followed.push(half.clone());
+                    }
+                }
+                continue;
+            }
+            if !followed.contains(&data["op_id"]) {
                 continue;
             }
             match event.as_str() {
+                "op_done" if data["op_id"] != op_id => {}
                 "op_progress" => {
                     // On stderr, and only when it changes: stdout carries the outcome alone.
                     let progress = (data["acknowledged"].clone(), data["stage"].clone(), data["activity"].clone());
@@ -359,6 +433,11 @@ mod tests {
         assert_eq!(parse(args(&["stop", "--install", r"C:\Conan"])).expect("parse"), Command::Stop { install: PathBuf::from(r"C:\Conan") });
         assert_eq!(parse(args(&["start", "--install", r"C:\Conan"])).expect("parse"), Command::Start { install: PathBuf::from(r"C:\Conan") });
         assert_eq!(parse(args(&["preflight", "--install", r"C:\Conan"])).expect("parse"), Command::Preflight { install: PathBuf::from(r"C:\Conan") });
+        assert_eq!(parse(args(&["restart", "--install", r"C:\Conan"])).expect("parse"), Command::Restart { install: PathBuf::from(r"C:\Conan") });
+        assert_eq!(
+            parse(args(&["op-status", "--op-id", "restart-1", "--install", r"C:\Conan"])).expect("parse"),
+            Command::OpStatus { install: PathBuf::from(r"C:\Conan"), op_id: "restart-1".into() }
+        );
         assert_eq!(
             parse(args(&["force-stop", "--install", r"C:\Conan", "--created", "2026-10-25T00:00:00.0000000Z", "--pid", "100"])).expect("parse"),
             Command::ForceStop { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
@@ -383,7 +462,13 @@ mod tests {
             &["start", "--install", "a", "--now"][..],
             &["preflight", "--install", "a", "--clear"][..],
             &["force-stop", "--install", "a", "--pid", "1"][..],
-            &["restart", "--install", "a"][..],
+            &["restart"][..],
+            &["restart", "--install", "a", "--now"][..],
+            &["op-status", "--install", "a"][..],
+            &["op-status", "--op-id", "x"][..],
+            &["op-status", "--install", "a", "--op-id", ""][..],
+            &["op-status", "--install", "a", "--op-id", "x", "--op-id", "y"][..],
+            &["reboot", "--install", "a"][..],
             &["adopt", "--install", "a", "--pid", "0", "--created", "now"][..],
             &["adopt", "--install", "a", "--pid", "1"][..],
             &["adopt", "--install", "a", "--pid", "1", "--created", "now", "--pid", "2"][..],

@@ -7,6 +7,8 @@ export type StopRequested = {
  */
 op_id: string, 
 /**
- * A stop was already under way and this request joined it; nothing was sent twice.
+ * A stop was already under way and this request joined it; nothing was sent twice. A
+ * joined stop may have ended already, as a restart's has once its server has gone:
+ * `op_status` then has its outcome.
  */
 joined: boolean, };

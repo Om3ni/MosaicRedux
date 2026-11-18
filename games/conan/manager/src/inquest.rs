@@ -7,9 +7,10 @@
 //! crash id, and the run's last log lines. One folder per crash,
 //! `crashes\<run created, UTC>-<pid>\` in the install's quarters; the newest `KEEP` are kept.
 //!
-//! First version (slice 2.3, user decision 2026-10-25). Two parts of §4.10 join with the
-//! slices that make them possible: the trailing vitals window (`vitals.jsonl`) needs the
-//! sampling history, and the active operation and countdown need the operations (4.3, 10.4).
+//! First version (slice 2.3, user decision 2026-10-25); the operations under way joined in 4.3.
+//! Two parts of §4.10 join with the slices that make them possible (`build-plan.md`, amendment of
+//! 2026-11-08, slice 4.3 opening): the countdown with 10.1, which brings countdowns, and the
+//! trailing vitals window (`vitals.jsonl`) with 10.4, which reads it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -34,8 +35,10 @@ const PARTIAL: &str = ".partial";
 pub const KEEP: usize = 20;
 /// The format of `crash.json`, for whatever reads it later. 2 adds
 /// `classification.exit_requested`: the run's log shows its exit requested, whoever asked
-/// (`conan-recovery.md`, amendment of 2026-11-08, an exit requested outside Mosaic).
-const FORMAT: u32 = 2;
+/// (`conan-recovery.md`, amendment of 2026-11-08, an exit requested outside Mosaic). 3 adds
+/// `under_way`: the stop, start and restart on record when the run died (amendment of
+/// 2026-11-08, slice 4.3 opening, item 6).
+const FORMAT: u32 = 3;
 const TICKS_PER_SECOND: f64 = 10_000_000.0;
 /// A record folder's name begins with the run's creation time as `Ticks::compact` writes it
 /// (`d` is a digit), then `-` and the PID: `2026-10-26T01-36-28Z-28488`.
@@ -82,6 +85,9 @@ pub struct Inquiry<'a> {
     pub tail: Option<&'a Tail>,
     /// Only for an exit the manager watched.
     pub last_seen: Option<LastSeen>,
+    /// The operations on record when it died, `{stop, start, restart}`, as the snapshot shows
+    /// them; each null when none was under way.
+    pub under_way: Value,
 }
 
 pub struct Recorded {
@@ -150,6 +156,7 @@ fn findings(inquiry: &Inquiry<'_>) -> Value {
             "world_files_left": exit.world_files_left,
         },
         "last_seen": inquiry.last_seen.as_ref().map(|seen| seen.facts.clone()),
+        "under_way": inquiry.under_way.clone(),
         "log_tail": inquiry.tail.map(|tail| json!({
             "file": LOG_TAIL,
             "lines": tail.recent().count(),
@@ -275,15 +282,16 @@ mod tests {
     fn a_crash_is_recorded_once_with_what_its_exit_code_means() {
         let (root, quarters) = Quarters::scratch("inquest-once");
         let run = run(134_000_000_000_000_000);
-        let recorded = record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None }).expect("record");
+        let recorded = record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None, under_way: Value::Null }).expect("record");
         let written: Value = serde_json::from_slice(&fs::read(recorded.path.join(RECORD)).expect("read")).expect("json");
         assert_eq!(written["exit"]["exit_code_hex"], json!("0xC0000005"));
         assert_eq!(written["exit"]["meaning"], json!("access violation (STATUS_ACCESS_VIOLATION)"));
         assert_eq!(written["classification"]["world_files_left"], json!(true));
-        assert_eq!((written["format"].clone(), written["classification"]["exit_requested"].clone()), (json!(2), json!(false)));
+        assert_eq!((written["format"].clone(), written["classification"]["exit_requested"].clone()), (json!(3), json!(false)));
+        assert_eq!(written["under_way"], Value::Null);
         assert_eq!(written["log_tail"], Value::Null, "no log was found, and none is invented");
         // A retry finds it in place and leaves it as written.
-        let again = record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None }).expect("again");
+        let again = record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None, under_way: Value::Null }).expect("again");
         assert_eq!(again.path, recorded.path);
         assert_eq!(fs::read(again.path.join(RECORD)).expect("read"), serde_json::to_vec_pretty(&written).expect("json"));
         fs::remove_dir_all(root).expect("clean up");
@@ -295,7 +303,7 @@ mod tests {
         let mut paths = Vec::new();
         for n in 0..KEEP as u64 + 2 {
             let run = run(134_000_000_000_000_000 + n * 10_000_000);
-            paths.push(record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None }).expect("record"));
+            paths.push(record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None, under_way: Value::Null }).expect("record"));
         }
         let last = paths.last().expect("the last");
         assert_eq!(last.pruned.len(), 1, "one over the limit each time");
@@ -320,7 +328,7 @@ mod tests {
         let mut kept = Vec::new();
         for n in 0..KEEP as u64 {
             let run = run(134_000_000_000_000_000 + n * 10_000_000);
-            kept.push(record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None }).expect("record"));
+            kept.push(record(&quarters, Inquiry { run: &run, exit: &CRASHED, tail: None, last_seen: None, under_way: Value::Null }).expect("record"));
         }
         assert!(kept.iter().all(|recorded| recorded.pruned.is_empty()), "the strangers never count toward the limit");
         assert!(strangers.iter().all(|name| folder.join(name).exists()), "and are never removed");

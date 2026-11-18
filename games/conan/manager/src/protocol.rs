@@ -10,13 +10,13 @@ use serde_json::Value;
 use crate::assay::Assay;
 use crate::calendar::Ticks;
 use crate::census;
-use crate::ledger::{ExitRecord, Operation, Origin, StartStage, StopRecord};
+use crate::ledger::{ExitRecord, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord};
 use crate::overwatch::Orders;
 use crate::reckoning::ExitClass;
 
 /// The methods an observer may call. Everything else, including a method that doesn't
 /// exist, is refused to an observer, so a future command is never open to one by default.
-pub const QUERIES: &[&str] = &["snapshot"];
+pub const QUERIES: &[&str] = &["snapshot", "op_status"];
 
 /// This build's version, as the welcome and the snapshot report it.
 pub const MANAGER_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -55,6 +55,18 @@ pub struct Methods {
     /// despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
     /// the world into the manager's own folder to check it.
     pub preflight: Method<NoParams, Preflight>,
+    /// Restart the managed server: an ordinary stop, verified, then an ordinary start
+    /// (lifecycle §5, `conan-recovery.md` §4.3 and its amendment of 2026-11-08, slice 4.3
+    /// opening). Answers at once with the restart's `op_id`; its stop and its start each send
+    /// their own `op_progress` and `op_done`, with the `op_id`s the snapshot's `restart` names,
+    /// and the restart's `op_done` comes last. Refused before anything is touched when the stop
+    /// couldn't be verified, or the start would be refused for a reason a stop can't change. A
+    /// restart already under way is joined.
+    pub restart: Method<NoParams, RestartRequested>,
+    /// Where an operation stands: under way, with its record, or ended, with the outcome its
+    /// `op_done` carried, for a client that missed it (`conan-recovery.md` §5). `op_unknown`
+    /// for an `op_id` the journal doesn't hold. Open to observers.
+    pub op_status: Method<OpStatusParams, OpStatus>,
 }
 
 pub const METHODS: Methods = Methods {
@@ -66,6 +78,8 @@ pub const METHODS: Methods = Methods {
     stop: Method::NEW,
     force_stop: Method::NEW,
     preflight: Method::NEW,
+    restart: Method::NEW,
+    op_status: Method::NEW,
 };
 
 /// The codes this manager's methods and `can` flags add to the conduit's.
@@ -119,6 +133,23 @@ pub mod code {
     /// The manager stopped while a start was recorded as `spawning`; it's never retried
     /// (`conan-recovery.md` §4.1).
     pub const START_INTERRUPTED: &str = "start_interrupted";
+    /// A restart is under way and its start doesn't exist yet: a Start waits for it. Once its
+    /// start exists, a Start joins that.
+    pub const RESTARTING: &str = "restarting";
+    /// The restart's stop ended unverified, or was never delivered: no start follows, and the
+    /// server stays stopped (lifecycle §5). `params` name the stop, and how its run ended.
+    pub const RESTART_HALTED: &str = "restart_halted";
+    /// The restart's start was refused or failed after its stop: the server is stopped.
+    /// `params` name the start, if it began, and the code it ended with.
+    pub const RESTART_START_FAILED: &str = "restart_start_failed";
+    /// A stop or a force asked for during the restart took its place (`by`).
+    pub const RESTART_ABANDONED: &str = "restart_abandoned";
+    /// The manager was lost before the restart's start began, and a manual restart is never
+    /// continued by the next one (`conan-recovery.md` D6, amendment of 2026-11-08, slice 4.3
+    /// opening). Start is offered instead.
+    pub const RESTART_INTERRUPTED: &str = "restart_interrupted";
+    /// No operation with that `op_id` is under way, and the journal holds no outcome for it.
+    pub const OP_UNKNOWN: &str = "op_unknown";
 
     // The preflight's refusals. `settings_unreadable` and `modlist_unreadable` are the
     // manager's own error codes (`error::Code`).
@@ -159,8 +190,8 @@ pub enum Event {
     /// takes on its own clock while it lasts, to the clients connected then.
     OpProgress(OpProgress),
     /// A long operation has ended (`gui-plumbing.md` §2). Sent once, to the clients connected
-    /// then; a stop that ended a run leaves the same outcome in the snapshot's `last_exit`,
-    /// with its `op_id`.
+    /// then, and journaled whole, so `op_status` answers it later; a stop that ended a run
+    /// leaves the same outcome in the snapshot's `last_exit`, with its `op_id`.
     OpDone(OpDone),
 }
 
@@ -178,7 +209,9 @@ pub struct OpProgress {
     pub stage: Option<StartStage>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+/// Read back from the journal by `op_status`, so it deserializes as it serializes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct OpDone {
     pub op_id: String,
@@ -189,7 +222,7 @@ pub struct OpDone {
 /// `{"ok": …}` with the operation's result, or `{"err": …}` with why it ended without one: the
 /// shape of a response's result (`mosaic_core::conduit::Outcome`). A client reads the result
 /// by `kind`.
-#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum OpOutcome {
@@ -198,21 +231,34 @@ pub enum OpOutcome {
 }
 
 /// A finished operation's result: a stop's is how the run ended; a start's, the server it
-/// started.
-#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+/// started; a restart's, both. Each shape denies fields it doesn't have, so a result read back
+/// from the journal is never taken for another kind's.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(untagged)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum OpResult {
     Stopped(ExitFacts),
     Started(Started),
+    Restarted(Restarted),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum OpKind {
     Start,
     Stop,
+    Restart,
+}
+
+/// A restart's result: how its stop ended the old run (verified, or there'd be no start), and
+/// the server its start brought up, ready.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Restarted {
+    pub stopped: ExitFacts,
+    pub started: Started,
 }
 
 /// Every message this manager sends.
@@ -242,6 +288,9 @@ pub struct Snapshot {
     pub stop: Option<StopFacts>,
     /// The start Mosaic asked for that's under way; null when none is.
     pub start: Option<StartFacts>,
+    /// The restart Mosaic asked for that's under way, naming the stop and the start it's made
+    /// of (`stop` and `start` above, while each is under way); null when none is.
+    pub restart: Option<RestartFacts>,
     /// What moved in the managed run's CPU time and I/O at the latest tick; null until
     /// two samples exist or that tick's sample failed.
     pub activity: Option<Activity>,
@@ -362,8 +411,34 @@ impl From<&Operation> for StartFacts {
     }
 }
 
-/// A start's result: the server it started, ready.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RestartFacts {
+    pub op_id: String,
+    /// When it was asked for, ISO 8601 UTC.
+    pub requested_at: String,
+    pub stage: RestartStage,
+    /// Its stop's `op_id`.
+    pub stop: String,
+    /// Its start's `op_id`, once its start has begun.
+    pub start: Option<String>,
+}
+
+impl From<&RestartRecord> for RestartFacts {
+    fn from(record: &RestartRecord) -> RestartFacts {
+        RestartFacts {
+            op_id: record.op_id.clone(),
+            requested_at: record.requested_at.clone(),
+            stage: record.stage,
+            stop: record.stop.clone(),
+            start: record.start.clone(),
+        }
+    }
+}
+
+/// A start's result: the server it started, ready.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct Started {
     pub pid: u32,
@@ -384,7 +459,8 @@ pub struct Activity {
     pub io: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct ExitFacts {
     pub class: ExitClass,
@@ -556,8 +632,13 @@ pub struct Can {
     pub adopt_ledger: Permission,
     /// Only the state is checked here; the start's preflight may still refuse it.
     pub start: Permission,
+    /// Allowed during a restart's stop, and between its stop and its start: a Stop then makes the
+    /// restart give way, so no start follows.
     pub stop: Permission,
     pub force_stop: Permission,
+    /// Only the state is checked here; the restart's check of its settings and mod list
+    /// before its stop may still refuse it, as its start's preflight may after.
+    pub restart: Permission,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -616,8 +697,41 @@ pub struct StopRequested {
     /// The stop's id: its outcome arrives as `op_done` with this id, and stays in
     /// `last_exit.op_id`.
     pub op_id: String,
-    /// A stop was already under way and this request joined it; nothing was sent twice.
+    /// A stop was already under way and this request joined it; nothing was sent twice. A
+    /// joined stop may have ended already, as a restart's has once its server has gone:
+    /// `op_status` then has its outcome.
     pub joined: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RestartRequested {
+    /// The restart's id: its outcome arrives as `op_done` with this id, after its stop's and
+    /// its start's.
+    pub op_id: String,
+    /// A restart was already under way and this request joined it; nothing was sent twice.
+    pub joined: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct OpStatusParams {
+    pub op_id: String,
+}
+
+/// Where an operation stands. Under way: `outcome` is null, and its record, as the snapshot
+/// shows it, is the one of `stop`, `start` or `restart` that `kind` names. Ended: `outcome` is
+/// what its `op_done` carried, and the records are null.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct OpStatus {
+    pub op_id: String,
+    pub kind: OpKind,
+    pub stop: Option<StopFacts>,
+    pub start: Option<StartFacts>,
+    pub restart: Option<RestartFacts>,
+    pub outcome: Option<OpOutcome>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
@@ -667,6 +781,7 @@ impl Snapshot {
             server: None,
             stop: None,
             start: None,
+            restart: None,
             activity: None,
             last_exit: None,
             unclean_world: None,
@@ -681,6 +796,7 @@ impl Snapshot {
                 start: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 force_stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                restart: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -722,6 +838,14 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "preflight" => {
             let NoParams {} = METHODS.preflight.params(method, params)?;
             METHODS.preflight.result(method, orders.preflight().await?)
+        }
+        "restart" => {
+            let NoParams {} = METHODS.restart.params(method, params)?;
+            METHODS.restart.result(method, orders.restart().await?)
+        }
+        "op_status" => {
+            let params = METHODS.op_status.params(method, params)?;
+            METHODS.op_status.result(method, orders.op_status(params).await?)
         }
         _ => Err(Error::new(conduit_code::UNKNOWN_METHOD, format!("This manager has no method {method:?}")).with("method", method)),
     }
@@ -772,7 +896,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 8);
+        assert_eq!(names.len(), 10);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
@@ -792,15 +916,50 @@ mod tests {
 
     #[tokio::test]
     async fn an_observer_cannot_command() {
-        for method in ["adopt", "discard_ledger", "adopt_ledger", "start", "stop", "force_stop", "preflight", "no_such_method"] {
+        for method in ["adopt", "discard_ledger", "adopt_ledger", "start", "stop", "force_stop", "preflight", "restart", "no_such_method"] {
             let error = ask(Role::Observer, method, Value::Null).await.expect_err("refused");
             assert_eq!(error.code, conduit_code::OBSERVER_CANNOT_COMMAND, "{method}");
         }
     }
 
     #[tokio::test]
+    async fn an_observer_may_ask_where_an_operation_stands() {
+        // Past the observer check, to the overwatch, which these orders never reach.
+        let error = ask(Role::Observer, "op_status", json!({"op_id": "stop-1"})).await.expect_err("unheard");
+        assert_eq!(error.code, code::OVERWATCH_UNAVAILABLE);
+        let error = ask(Role::Observer, "op_status", Value::Null).await.expect_err("params");
+        assert_eq!(error.code, conduit_code::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn every_kind_of_outcome_reads_back_as_the_kind_it_was() {
+        let stopped = ExitFacts {
+            class: ExitClass::StoppedByMosaic,
+            reason: None,
+            pid: 7,
+            created: "2026-11-08T00:00:00.0000000Z".into(),
+            exit_code: Some(0),
+            recoverable: false,
+            observed: "2026-11-08T00:01:00.0000000Z".into(),
+            op_id: Some("stop-1".into()),
+            crash_record: None,
+        };
+        let started = Started { pid: 8, created: "2026-11-08T00:02:00.0000000Z".into(), game_port: Some(7777), query_port: None, ports_as_asked: false };
+        let outcomes = [
+            OpDone { op_id: "stop-1".into(), kind: OpKind::Stop, outcome: OpOutcome::Ok(OpResult::Stopped(stopped.clone())) },
+            OpDone { op_id: "start-1".into(), kind: OpKind::Start, outcome: OpOutcome::Ok(OpResult::Started(started.clone())) },
+            OpDone { op_id: "restart-1".into(), kind: OpKind::Restart, outcome: OpOutcome::Ok(OpResult::Restarted(Restarted { stopped, started })) },
+            OpDone { op_id: "restart-2".into(), kind: OpKind::Restart, outcome: OpOutcome::Err(Error::new(code::RESTART_HALTED, "halted").with("stop", "stop-2")) },
+        ];
+        for done in outcomes {
+            let written = serde_json::to_value(&done).expect("json");
+            assert_eq!(serde_json::from_value::<OpDone>(written.clone()).expect("reads back"), done, "{written}");
+        }
+    }
+
+    #[tokio::test]
     async fn unknown_methods_bad_params_and_an_absent_overwatch_are_typed_errors() {
-        assert_eq!(ask(Role::Operator, "restart", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
+        assert_eq!(ask(Role::Operator, "reboot", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
         assert_eq!(ask(Role::Operator, "stop", json!({"now": true})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "force_stop", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unheard").code, code::OVERWATCH_UNAVAILABLE);

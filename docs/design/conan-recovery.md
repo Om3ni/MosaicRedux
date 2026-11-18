@@ -593,8 +593,8 @@ format-1 to format-5 ledger reads as one with no footprint.
 
 ## Amendment (2026-11-08, slice 4.2)
 
-Build choices within §4.1, recorded with the lifecycle amendment of the same date, for the
-user's review.
+Build choices within §4.1, recorded with the lifecycle amendment of the same date, approved by
+the user on 2026-11-17.
 
 1. **The ledger's `format` becomes 7: `operation`, for a Start:** `{op_id, kind: "start",
    requested_at, stage, ports, stub}`, where `stage` is `spawning`, `spawned`, `identifying`
@@ -621,7 +621,7 @@ user's review.
 ## Amendment (2026-11-08, later: stop acknowledgement)
 
 Build choices within the lifecycle amendment of the same date (the user's decision that either
-fact acknowledges a stop), for the user's review.
+fact acknowledges a stop), approved by the user on 2026-11-17.
 
 1. **The ledger's `format` becomes 8: `stop.log_mark`,** the length of the run's log when the
    stop was recorded, before `WM_CLOSE` was posted. A format-1 to format-7 stop reads with no
@@ -654,7 +654,7 @@ fact acknowledges a stop), for the user's review.
    and the post's confirmation would have withdrawn a stop the server had taken, shown the run
    Running while it tore down, and classed its exit as outside Mosaic.
 
-**Build choices within it (engineer, 2026-11-08), for the user's review:**
+**Build choices within it (engineer, 2026-11-08), approved by the user the same day:**
 
 2. **`stop.posted` now means delivered,** with no format change. It's true after a confirmed
    post, or after delivery proven by the log; the journal's `stop_delivery_confirmed` says
@@ -705,3 +705,80 @@ fact acknowledges a stop), for the user's review.
    every look and after a manager restart. A run with no log found is reckoned as before. No
    `op_progress` is sent, since no operation of Mosaic's is under way; the journal's `state`
    entry carries the reason.
+
+## Amendment (user, 2026-11-08, slice 4.3 opening: Restart and `op_status`)
+
+Recommended by the engineer and decided by the user before slice 4.3, in which Restart (§4.3)
+and `op_status` (§5) are built.
+
+1. **A restart is its own record, made of an ordinary stop and an ordinary start** (amends
+   §1.2, §4's "the ledger's single `operation` field" and §4.3). The ledger's `format` becomes
+   **9**: `restart {op_id, requested_at, stage, stop, start}`, where `stage` is `stopping`,
+   `stopped` or `starting`, `stop` is its stop's `op_id`, and `start` its start's, once it has
+   one. Its stop is an ordinary `stop` record and its start an ordinary start `operation`, each
+   with its own `op_id`, progress and `op_done`; the restart has a third `op_id` and its own
+   `op_done`. Its record is written with its stop's, before `WM_CLOSE`; `stopped` in the same
+   write that records the stop's verified exit; `starting` in the same write as its start's
+   `spawning`. One operation is still under way at a time: a restart's stop and its start never
+   overlap. Why: every `op_id` ends exactly once, and a Stop pressed during a restart joins the
+   stop already under way. The rejected alternative, one `op_id` across both halves inside
+   `operation`, would end one `op_id` twice and put restart-only branches into the stop and the
+   start.
+2. **A restart that can't finish is refused before its stop is sent:** when the run has no log
+   its stop could be verified by (`log_missing`), or when its start would be refused for a
+   reason a stop can't change: `settings.json` or `modlist.txt` can't be read, or a mod line
+   isn't an absolute path, names a mod that's missing, or one that can't be read (the
+   preflight's own refusals, `conan-lifecycle.md`, amendment of 2026-11-01, item 5). A held port
+   or a process in the folder can only be judged once the server has gone, so the start's own
+   preflight checks them, as any start's does. Why: otherwise a typo in `modlist.txt` makes
+   Restart mean "stop and stay down".
+3. **A Stop or a force during a restart: the restart gives way,** and ends `restart_abandoned`,
+   naming the operation that took its place. During its stop, a Stop joins that stop, so nothing
+   is posted twice, and a force joins it as a force joins any stop. During its start, either
+   takes the start's place, as it would any start's (`conan-lifecycle.md`, amendment of
+   2026-11-08, item 6). Why: "I want it down" never waits for a boot, which a hang could make
+   endless.
+4. **D6 extended: a manual restart whose manager was lost before its start began is never
+   continued.** Found at reconciliation during its stop, the stop is seen through as any
+   recorded stop is; found `stopped`, the install is Stopped, verified. Either way the restart
+   ends `restart_interrupted`, journaled with "Start not resumed automatically", and Start is
+   offered. Found `starting`, its start is watched to its end as any start is (D5), and the
+   restart ends with it. Until slice 10.1 every restart is manual.
+5. **`op_status {op_id}`** (§5): an operation under way is answered from the ledger, with its
+   record as the snapshot shows it; one that has ended from the journal, where every `op_done`
+   is now also written whole, as one `op_done` entry, and `op_status` finds it. An `op_id` the
+   journal doesn't hold is the typed error `op_unknown`: it keeps ten files of 4 MiB, and holds no
+   `op_done` entry from before this build. A journal file that can't be read is an error, never
+   "unknown". Observers may ask: it's status, as the snapshot is. The rejected alternative, a
+   separate bounded file of outcomes, is faster to read but a second record of what the journal
+   already holds.
+6. **`crash.json` format 3 adds `under_way`:** the stop, start and restart on record when the
+   run died, as the snapshot shows them (§4.10's "active operation"). The countdown joins with
+   10.1, which brings countdowns, and `vitals.jsonl` with 10.4, which reads it (`build-plan.md`,
+   amendment of the same date).
+
+**Build choices (engineer), approved by the user with the decisions above:**
+
+7. **Guards.** Restart is allowed exactly when Stop is, and refused with Stop's codes; also
+   `not_running` when nothing runs (Start is the way), and `log_missing` (item 2). A repeated
+   Restart joins the one under way. During a plain stop it's refused `stopping`; during a plain
+   start it's allowed, and its stop takes the start's place as a Stop's would. While a restart
+   is on record and its start doesn't exist yet, Start is refused `restarting`; once it exists, a
+   Start joins it, as it joins any. `can.stop` is allowed during a restart's stop and between its
+   stop and its start, since a Stop then makes the restart give way (item 3), though a plain
+   stop under way shows `stopping`.
+8. **When the start follows.** At the first look after the verified stop at which nothing runs
+   from the install: never on a timer. A lone stub is waited for: the old run's stub exits in
+   the same 0.5 s sample as its server in every observed stop
+   (`conan-official-launcher-shutdown.md`). A server found instead refuses the start, as
+   `install_in_use`. A Stop in that moment ends the restart and joins its stop, which has
+   already ended (`op_status` has its outcome).
+9. **Outcomes.** `{ok: {stopped, started}}`: how the old run ended, and the server started.
+   Otherwise `restart_halted` (its stop ended unverified or was never delivered; the server
+   stays stopped), `restart_start_failed` (its start was refused, or failed; the params name
+   the start and its code), `restart_abandoned` or `restart_interrupted`. The warnings its
+   start's preflight goes ahead despite are journaled with that start's `start_requested`, as
+   any start's are.
+10. **What clients see.** The snapshot's `restart {op_id, requested_at, stage, stop, start}` and
+    `can.restart`. A restart sends no `op_progress` of its own; its stop and start send theirs.
+    The CLI gains `restart` and `op-status`.

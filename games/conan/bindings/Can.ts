@@ -10,4 +10,14 @@ export type Can = { adopt: Permission, discard_ledger: Permission, adopt_ledger:
 /**
  * Only the state is checked here; the start's preflight may still refuse it.
  */
-start: Permission, stop: Permission, force_stop: Permission, };
+start: Permission, 
+/**
+ * Allowed during a restart's stop, and between its stop and its start: a Stop then makes the
+ * restart give way, so no start follows.
+ */
+stop: Permission, force_stop: Permission, 
+/**
+ * Only the state is checked here; the restart's check of its settings and mod list
+ * before its stop may still refuse it, as its start's preflight may after.
+ */
+restart: Permission, };

@@ -6,6 +6,7 @@ import type { ExitFacts } from "./ExitFacts";
 import type { LedgerFacts } from "./LedgerFacts";
 import type { ManagerInfo } from "./ManagerInfo";
 import type { OrphanFacts } from "./OrphanFacts";
+import type { RestartFacts } from "./RestartFacts";
 import type { ServerFacts } from "./ServerFacts";
 import type { StartFacts } from "./StartFacts";
 import type { State } from "./State";
@@ -44,6 +45,11 @@ stop: StopFacts | null,
  * The start Mosaic asked for that's under way; null when none is.
  */
 start: StartFacts | null, 
+/**
+ * The restart Mosaic asked for that's under way, naming the stop and the start it's made
+ * of (`stop` and `start` above, while each is under way); null when none is.
+ */
+restart: RestartFacts | null, 
 /**
  * What moved in the managed run's CPU time and I/O at the latest tick; null until
  * two samples exist or that tick's sample failed.

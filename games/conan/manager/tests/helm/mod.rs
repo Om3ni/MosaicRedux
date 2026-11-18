@@ -5,16 +5,18 @@
 #![allow(dead_code)]
 
 use std::fs;
+use std::net::UdpSocket;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use mosaic_conan::census;
 use mosaic_conan::install::Install;
 use mosaic_core::conduit::client::Client;
 use mosaic_core::conduit::{Error, Role};
 use serde_json::{Value, json};
 
 use crate::common::{Manager, data_root};
-use crate::stage::Stage;
+use crate::stage::{EmptyStage, Stage};
 
 /// How long a test waits for the manager to see a change. Its own tick is one second.
 pub const PATIENCE: Duration = Duration::from_secs(20);
@@ -93,4 +95,80 @@ pub fn journal(install: &Path) -> Vec<Value> {
 /// The journal's event names, in order.
 pub fn journal_events(install: &Path) -> Vec<String> {
     journal(install).iter().map(|entry| entry["event"].as_str().expect("event").to_string()).collect()
+}
+
+/// The journal holds these events in this order (others may come between).
+pub fn in_order(install: &Path, events: &[&str]) {
+    let journaled = journal_events(install);
+    let mut from = 0;
+    for event in events {
+        let at = journaled[from..].iter().position(|seen| seen == event);
+        let at = at.unwrap_or_else(|| panic!("{event} isn't journaled after the event before it: {journaled:?}"));
+        from += at + 1;
+    }
+}
+
+pub fn last_journaled(install: &Path, event: &str) -> Value {
+    journal(install).into_iter().rfind(|entry| entry["event"] == json!(event)).unwrap_or_else(|| panic!("{event} isn't journaled"))
+}
+
+/// How many processes run from the install now.
+pub fn residents(install: &Path) -> usize {
+    census::take(&Install::open(install).expect("open the install")).expect("a census").residents.len()
+}
+
+/// Two UDP ports nothing holds now.
+pub fn free_ports() -> [u16; 2] {
+    let (first, second) = (UdpSocket::bind("127.0.0.1:0").expect("bind"), UdpSocket::bind("127.0.0.1:0").expect("bind"));
+    [first.local_addr().expect("addr").port(), second.local_addr().expect("addr").port()]
+}
+
+/// Names the instance's ports in its settings, as a start passes them to the stub.
+pub fn name_ports(install: &Path, ports: [u16; 2]) {
+    let orders = json!({"format": 1, "ports": {"game": ports[0], "query": ports[1]}});
+    fs::write(quarters(install).join("settings.json"), orders.to_string()).expect("write settings.json");
+}
+
+/// A manager on an empty stage, with `vars` for the servers it starts, settled Stopped with a
+/// start allowed, and free ports named.
+pub async fn ready(stage: &EmptyStage, vars: &[(&str, &str)]) -> (Manager, Client, [u16; 2]) {
+    let manager = Manager::start_with_env(stage.root.clone(), vars);
+    let (mut client, snapshot) = connect(&manager).await;
+    let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
+    assert_eq!(stopped["can"]["start"], json!({"allowed": true, "reason": null}));
+    let ports = free_ports();
+    name_ports(&stage.root, ports);
+    (manager, client, ports)
+}
+
+/// Reads events until the operation's `op_done`, and returns its outcome with the start stages
+/// its `op_progress` told along the way.
+pub async fn outcome_of(client: &mut Client, op_id: &Value) -> (Value, Vec<String>) {
+    let mut stages: Vec<String> = Vec::new();
+    let waited = tokio::time::timeout(PATIENCE, async {
+        loop {
+            let (event, data) = client.next_event().await.expect("an event");
+            if data["op_id"] != *op_id {
+                continue;
+            }
+            match event.as_str() {
+                "op_progress" => {
+                    if let Some(stage) = data["stage"].as_str()
+                        && stages.last().map(String::as_str) != Some(stage)
+                    {
+                        stages.push(stage.to_string());
+                    }
+                }
+                "op_done" => return data["outcome"].clone(),
+                _ => {}
+            }
+        }
+    });
+    let outcome = waited.await.expect("the operation never ended");
+    (outcome, stages)
+}
+
+/// Where an operation stands, as the manager's `op_status` says.
+pub async fn op_status(client: &mut Client, op_id: &Value) -> Result<Value, Error> {
+    client.call("op_status", json!({"op_id": op_id})).await
 }

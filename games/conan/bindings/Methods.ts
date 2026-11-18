@@ -7,7 +7,10 @@ import type { Adopted } from "./Adopted";
 import type { Discarded } from "./Discarded";
 import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
+import type { OpStatus } from "./OpStatus";
+import type { OpStatusParams } from "./OpStatusParams";
 import type { Preflight } from "./Preflight";
+import type { RestartRequested } from "./RestartRequested";
 import type { Snapshot } from "./Snapshot";
 import type { StartRequested } from "./StartRequested";
 import type { StopRequested } from "./StopRequested";
@@ -58,4 +61,20 @@ force_stop: Method<ForceStopParams, StopRequested>,
  * despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
  * the world into the manager's own folder to check it.
  */
-preflight: Method<NoParams, Preflight>, };
+preflight: Method<NoParams, Preflight>, 
+/**
+ * Restart the managed server: an ordinary stop, verified, then an ordinary start
+ * (lifecycle §5, `conan-recovery.md` §4.3 and its amendment of 2026-11-08, slice 4.3
+ * opening). Answers at once with the restart's `op_id`; its stop and its start each send
+ * their own `op_progress` and `op_done`, with the `op_id`s the snapshot's `restart` names,
+ * and the restart's `op_done` comes last. Refused before anything is touched when the stop
+ * couldn't be verified, or the start would be refused for a reason a stop can't change. A
+ * restart already under way is joined.
+ */
+restart: Method<NoParams, RestartRequested>, 
+/**
+ * Where an operation stands: under way, with its record, or ended, with the outcome its
+ * `op_done` carried, for a client that missed it (`conan-recovery.md` §5). `op_unknown`
+ * for an `op_id` the journal doesn't hold. Open to observers.
+ */
+op_status: Method<OpStatusParams, OpStatus>, };

@@ -354,6 +354,9 @@ async fn a_prepared_stop_is_withdrawn_without_an_automatic_post() {
     assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_reposted"));
     let withdrawn = journal(&stage.root).into_iter().find(|entry| entry["event"] == json!("stop_not_delivered")).expect("withdrawn");
     assert_eq!(withdrawn["op_id"], json!(op_id));
+    // A withdrawn stop leaves no last_exit; op_status answers for it (`conan-recovery.md` §5).
+    let status = helm::op_status(&mut client, &json!(op_id)).await.expect("op_status");
+    assert_eq!((status["kind"].clone(), status["outcome"]["err"]["code"].clone()), (json!("stop"), json!("stop_not_delivered")), "{status}");
     drop(manager);
 }
 

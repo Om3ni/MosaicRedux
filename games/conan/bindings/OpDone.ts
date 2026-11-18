@@ -2,4 +2,7 @@
 import type { OpKind } from "./OpKind";
 import type { OpOutcome } from "./OpOutcome";
 
+/**
+ * Read back from the journal by `op_status`, so it deserializes as it serializes.
+ */
 export type OpDone = { op_id: string, kind: OpKind, outcome: OpOutcome, };

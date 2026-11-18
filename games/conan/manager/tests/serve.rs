@@ -116,7 +116,7 @@ async fn an_observer_may_ask_for_status_but_not_command() {
     assert!(client.call("snapshot", Value::Null).await.is_ok());
 
     let (mut operator, _) = Client::connect(&manager.pipe, "cli", Role::Operator).await.expect("connect");
-    assert_eq!(operator.call("restart", Value::Null).await.expect_err("no such method").code, code::UNKNOWN_METHOD);
+    assert_eq!(operator.call("reboot", Value::Null).await.expect_err("no such method").code, code::UNKNOWN_METHOD);
     // The same command an observer was refused reaches an operator's manager, which refuses
     // it for its own reason: nothing runs in this install.
     assert_eq!(operator.call("stop", Value::Null).await.expect_err("nothing to stop").code, "not_running");
