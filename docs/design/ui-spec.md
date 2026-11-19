@@ -1,0 +1,390 @@
+# The shared look for windows and panels (LOCKED 2026-11-19)
+
+Drafted 2026-11-18 from what the Conan window already has (`games/conan/app/src`), the shared
+look in `ui/src`, and screenshots of the frozen PZ app's Home, Mods, Backups, Logs, RCON and
+Settings screens (user, 2026-11-18), which are the reference look and the parity target
+(`gui-plumbing.md` §6: "the current Mosaic look" is shared by every game's GUI), and that app's
+source (`C:\VSCodeProjects\conan-server-launcher`, `pz-frozen`, read only): `src/app.css` and
+its Sidebar, ModManager, BackupsView, Settings and RichTextEditor components, so that panels built in parallel (the mod list first, then the console, the
+server panel, settings, saves and the deploy tab) look and behave as one window. It applies to
+every game's window and to the few controls the Hub has. ❓ marks a decision for the user, with a
+recommendation. Everything not marked ❓ is either already in the code or follows from a rule that
+binds it, and is cited.
+
+It builds on `gui-plumbing.md` (LOCKED; §0, §5, §6 and its amendments) and changes none of it.
+Where this doc names a new `ui/` component, it's a proposal that the slice needing it first builds,
+under the name agreed here.
+
+## 0. The rules this doc can't bend
+
+1. **The window computes nothing about the server** (`CLAUDE.md` §6.4, `gui-plumbing.md` §0).
+   Every state, warning, pending change and permission a panel shows comes from the Overwatch's
+   snapshot or a method's answer. A panel that wants a fact it doesn't have asks for the
+   Overwatch to report it; it never derives it (for example, "other build" is reported per row,
+   never worked out by comparing two build strings in TypeScript).
+2. **A control is greyed only by its `can` flag,** with the flag's reason in words on hover
+   (`codeWords(reason)`, `Controls.svelte`). That holds for every per-row action too: a row's
+   action reads the same flag as the panel's (`can.mount` for a restore row). A greyed control
+   is not a guarantee; the Overwatch enforces every request.
+3. **No colour under `ui/`** (`CLAUDE.md` §5, `check-layers`). Shared styling reads the theme
+   contract (`ui/src/theme/contract.css.ts`); each app's `theme.css.ts` is the one home of its
+   colours. A new colour need is a new contract token, filled by every app's theme in the same
+   slice. Components never take a colour as a prop; they take a tone.
+4. **No `backdrop-filter`, anywhere** (`CLAUDE.md` §9: WebView2 flashes white). Overlays use the
+   near-opaque `surface.scrim`.
+5. **Words for codes come from the Overwatch.** An error shows its `message` as-is; a code with
+   no message (a `can` reason, a state reason) goes through `codeWords`. No second table of
+   English in TypeScript (`ui/src/format.ts`).
+6. **No success before it's confirmed** (`CLAUDE.md`, "Is the status true?"). A long operation's
+   click says "requested"; its end is said once, at `op_done`, in the outcome's own tone
+   (`tidings.ts`).
+7. **Never promise an undo or a guarantee** (user). §5 below turns this into wording rules.
+
+## 1. The window's frame
+
+Already built (`App.svelte`, `ui/src/theme/base.css.ts`):
+
+| Part | What it holds | Notes |
+|---|---|---|
+| **Header** (`topbar`, 62 px) | brand (name, game, version), the install picker, the status pill; at the right the lifecycle controls, a `vrule`, then the one `primary` header action (PZ: Update) | On every screen. Nothing else goes here except the pending chip (§4). |
+| **Rail** (new, §1.1) | one entry per screen, icon over label | On every screen, left of the content. |
+| **Content** (`columns`) | a wide column and a narrow one (1.5 fr : 1 fr), 14 px gap and padding, scrolling together | The **one** scrolling region. A screen never adds a second `<main>`. A screen that is one big panel (Mods, Saves, Logs, RCON) spans both. |
+| **Status strip** (`statusStrip`, 30 px) | left: the install's path (mono); right: "capabilities:" and one dot-and-word per capability in its tone (PZ: Process, SteamCMD, RCON, Files), then the Overwatch's version | Facts only; nothing in it is a control. What each capability's tone is comes from the Overwatch. |
+| **Placeholders** (`placeholder`) | no install, Overwatch not reachable, reaching it | A whole-content message; Unknown is never drawn as Stopped. |
+| **Toasts** | bottom right, above the strip | §6. |
+
+**Columns:** the wide column holds what the screen is about (the server's facts, the mod list);
+the narrow one holds what explains or qualifies it (the last run, the world, records). A panel
+that needs the whole width (a long list, the console) spans both (`grid-column: 1 / -1`), as a
+new `wide` style in `base.css.ts`.
+
+### 1.1 Moving between screens
+
+- **U1, decided (user, 2026-11-18): the left rail for the screens, tabs only inside a screen**
+  ("navigation off the side, then sub navigation up top", as PZ's Settings does). The rail: about 86 px
+  wide, one entry per screen, a line icon over a short label; the current entry on an
+  accent-tinted fill (`accentGlow`, `onAccentGlow`) with a 3 px `accent` bar at the left edge.
+  An entry can carry a small count badge at its top right (PZ's `.nbadge`: "live" on Logs while
+  a stream runs); in Conan, the `info` count of pending changes on the screen that holds them.
+  It's the look the user already runs, it costs far less width than the ~180 px first assumed,
+  and the header stays the same on every screen. Conan's entries, in order: Home, Mods, Saves,
+  Logs, RCON, Settings, Deploy. The chosen entry is the window's own memory (per install), never
+  sent to the Overwatch. A tab row under the header for the screens themselves was rejected.
+- **Inside a screen,** two kinds of secondary navigation, both from PZ:
+  - **A segmented switch** for two or three views of one thing (Logs: "SteamCMD | Server
+    console"): a pill-shaped group in the panel-head row, the current one on `accentGlow`.
+  - **Chips and underline tabs** for a large set (Settings: a chip per file, then category tabs
+    with an icon, a name and a count, the current one underlined in `accent`).
+
+### 1.2 A screen's anatomy
+
+From the PZ screens:
+
+- **Screen head:** the screen's title (15–16 px, 650), a count `badge` where there's a count, a
+  faint meta after a dot ("· all present"), then the screen's actions at the right (`plain`
+  for ordinary, the one `primary` last). A search or filter box sits under the head, full
+  width, when the list can be long.
+- **A callout** for a fact about the state that explains what the screen can't do yet (RCON:
+  "The server isn't running yet. RCON only connects once it has fully started", with "Open
+  server console" at its right): a full-width bar, an icon, text, one `plain` action right.
+  Its text and its showing come from the snapshot, never from the window's own guess. PZ's
+  source has it in four tones, one geometry (`.cfgwarn`, `.cfgstaged`, `.restartprompt`,
+  `.depwarn`): neutral `bg3` for a plain fact; `info` for something waiting that is not wrong
+  (PZ's own comment: "Blue, not amber: nothing is wrong"); `warn` for something that bites; the
+  accent tint for a prompt to act. One `ui/` component with a tone, never four styles.
+- **A danger zone** (PZ's `.dangerzone`, a box with a faint `danger` border and tint) holds the
+  controls that remove or replace things on a settings-like screen (wipe), apart from the rest.
+- **A panel foot** for list-wide actions and a `hint` saying how changes are kept ("Changes
+  auto-save instantly"), as PZ's Mods foot does.
+- **A collapsible panel** (a chevron before the title, PZ's Maps and "Setup & paths") for what
+  is read rarely. Collapsed or open is the window's own memory.
+- **Fields** (Settings, Home's Essentials): label (13 px, 600), the control full width, a
+  faint hint below; a changed field marks its label with an `accent` dot; Settings shows the
+  file's key name in faint mono under the label, and the selected field's help in a narrow
+  pane at the right.
+- **The text editor PZ's Settings already has** (the server description: a small toolbar, a
+  character count against the limit, a warning in `warn` when over it, and a live preview under
+  it) is the pattern for any long text field, Conan's server message and the deploy tab's
+  description and changelog included. Its behaviour is lifted from the frozen app (`pz-frozen`,
+  read only) and rebuilt cleanly as a `ui/` component when its first Conan consumer needs it,
+  never copied as it is (user, 2026-11-18: worth reusing, but the code is sloppy). What the
+  limit is, and what an over-limit value does, come from the Overwatch.
+  - **What's worth keeping** (read in `RichTextEditor.svelte`): the textarea is the one source of
+    truth and the toolbar only inserts markup at the caret, so hand-written text is never
+    regenerated; it grows with its content; a soft length warning; the preview parsed from the
+    same text.
+  - **What splits:** the editor (textarea, toolbar slots, count, preview slot) goes in `ui/`;
+    the markup is a game's (PZ's `<RGB>` and `<LINE>`, `pzRichText.ts`), so its parser and its
+    toolbar buttons stay in that game's app (`CLAUDE.md` §5). Whether Conan's server message
+    has any markup is *verify*.
+
+## 2. Type, spacing and shape
+
+These are the values `base.css.ts` already uses; a new panel uses them and no others.
+
+- **Type:** 15 px brand and dialog titles; 14 px panel titles (650) and body; 13 px buttons and
+  dialog text; 12.5 px small buttons and `muted`; 11–11.5 px `hint` and the strip; 10.5 px
+  fact keys (uppercase, `.7px` tracking). `font.mono` for anything a person might copy or
+  compare: paths, PIDs, times, sha1s, ports, ids.
+- **Spacing:** 14 px between panels and around the content; 12 × 14 px inside a panel; 8–10 px
+  between controls.
+- **Shape:** `radius` (12 px) for panels, dialogs and menus; `radiusSm` (9 px) for buttons,
+  inputs, cards' pictures and toasts; 999 px for pills and tags.
+- **Times are shown in local time,** in one format, from one helper in `format.ts` (it arrives
+  with its first consumer). An ISO string is never shown as it comes off the wire.
+
+## 3. Buttons
+
+Already built: `Button.svelte` with `plain | primary | success | danger` and `md | sm`.
+
+| Variant | For | Rule |
+|---|---|---|
+| `primary` | the one thing the panel or dialog exists to do (Update in the header, Adopt, Restore, Save settings) | **At most one per region** (the header, a panel's head, a dialog). When it has nothing to do yet (Save settings with no edits) it's disabled, which reads as a dimmed accent. |
+| `success` | Start | Only Start. |
+| `plain` | everything ordinary: Stop, Restart, Read again, Dismiss, Cancel | The default. Stop is plain: it's a clean stop, not an end. |
+| `danger` | anything that ends a process without letting it save, or removes or replaces files | Always behind a confirm (§5). Tinted only on hover, so the header doesn't shout. |
+
+- `md` in the header and dialogs; `sm` in a panel's head and inside a row.
+- Header buttons and screen actions carry a leading line icon (PZ: ▶ Start, ■ Stop, ↻ Restart,
+  ⤓ Update, + Add mods); row actions are words, except a row's remove, which is a square `✕`
+  icon button.
+- **Chip buttons** (PZ's restart-warning presets, the RCON cheat sheet): `sm`, `bg3`, in a
+  wrapping row. Each is greyed by its `can` flag like any other control.
+- A button's label is a verb, or a verb and its object: "Restore", "Read again", "Add a mod…".
+  An ellipsis means a picker or a dialog follows.
+- Groups of controls use `buttonGroup`; a `vrule` separates the ordinary from the dangerous.
+
+## 4. Status: the pill, and pending changes
+
+Already built: `StatusPill.svelte`; Conan's words and tones in `presentation.ts`.
+
+- **The pill shows the state** in its tone, pulsing only while something is happening and the
+  snapshot is live. Its meta, in order: the state's reason, else the last exit beside Stopped
+  (`gui-plumbing.md`, amendment of 2026-10-25), else how long it has held.
+- **Tones mean the same thing everywhere:** `ok` done and verified, or running; `info` under
+  way or informational; `warn` needs looking at (Unknown, unverified, a check that didn't pass);
+  `danger` failed, crashed, stalled; `quiet` nothing to say. A tone is chosen in the app's
+  presentation code (it knows the game's states), never in `ui/`.
+
+**Pending changes** (`conan-mods.md` and `conan-config.md`, amendments of 2026-11-18: an edit made
+while the server runs waits for the next stop, with no countdown):
+
+- **On the row:** a pending tag (§7) saying what waits: "added", "removed", "moved from 4",
+  "mode: Direct". A removed row stays in the list, its name struck through and dimmed, until the
+  change applies; an added one is shown where it will go. Position numbers show the queued order
+  as decision 12 describes it (1 2 3 5 4) until it applies.
+- **In the header, U2 decided (user, 2026-11-18): the count goes inside the pill,** not in a
+  chip beside it. It's the pill's last segment, after its meta and a dot, in `info`
+  ("RUNNING for 2 h · 3 pending"), with the count the Overwatch reports; the state, its tone
+  and the meta are unchanged by it. `StatusPill` gains an optional `pending` prop for it. The
+  same count shows as a badge on the rail entry of the screen that holds the changes (PZ's
+  `.nbadge`), kept with the U6 answer (user, 2026-11-19).
+- **On the screen that holds them:** an `info` callout at its top ("2 edits wait for the next
+  stop"), as PZ's Settings does for a raw save (`.cfgstaged`).
+- **U3, decided (user, 2026-11-18): the words are "applies at the next restart",** as the
+  `conan-mods.md` amendment quotes them, on the pill's pending segment's hover and on each
+  pending tag's. (A change still applies at the next stop of any kind, item 2 of that
+  amendment; the wording was weighed against "applies when the server next stops" and kept.)
+- **While Stopped** an edit is written at once: nothing is shown as pending, and its success is
+  said by a toast once the Overwatch answers.
+- The pending list and its count are the Overwatch's (`pending`, `gui-plumbing.md` §2; not yet
+  in the generated `Snapshot`, so step A4 adds it). The window never keeps its own list of what
+  it asked for.
+
+## 5. Confirms
+
+Already built: `Confirm.svelte` (title, text, a confirm button, Cancel; Escape cancels; nothing
+outside the dialog confirms it).
+
+**U6, decided (user, 2026-11-19), as recommended: a dialog, or PZ's second click in place.** PZ confirms in the row: the button turns into
+a `danger` button that names the risk ("Delete?", "Restore from other build?", "Overwrite live
+world?") with Cancel beside it. **Recommended: the dialog for anything that ends a process or
+replaces the world** (Force, Scuttle, Restore, Wipe), since those need the exact target and what
+is kept spelled out; **the second click in place only for deleting a row's own item** (a slot,
+a mod's downloaded files), where the row already names the target, and its label names the
+warning the row carries. The rejected alternative was the dialog for everything.
+
+**Which actions confirm:** ending a process without a save (Force, Scuttle), replacing or
+removing files or the world (Restore, Wipe, deleting a slot), and anything else that can't be
+taken back. **Ordinary actions don't:** Start, Stop, Restart, list edits that are queued or
+written to `modlist.txt` (they can be made again), Dismiss.
+
+**Two tones:**
+
+| Tone | When | Confirm button |
+|---|---|---|
+| `danger` | it ends something or removes something (Force, Scuttle, Wipe, Delete) | `danger` |
+| `primary` | it replaces something but keeps a recovery path the Overwatch takes first (Restore: the replaced world goes into a slot) | `primary` |
+
+**Wording rules:**
+
+1. **Title:** a question naming the action and its object: "Scuttle the server?", "Restore
+   this world?". Never "Are you sure?".
+2. **Text, in this order:** what will happen, naming the exact target (process PID and start
+   time, file name and time written); what is kept, and where; what isn't known. Fix the target
+   when the dialog opens and send that target with the request, so the Overwatch can refuse a
+   changed one (`force_target_changed`, `Controls.svelte`).
+3. **Never promise:** no "undo", "safe", "guaranteed", "nothing will be lost", "you can always",
+   "don't worry". Say what a check proves and what it doesn't ("a passing check means the file
+   is sound, not that it holds the world you want", `Restore.svelte`).
+4. **Confirm button:** the verb and "it", matching the title: "Scuttle it", "Restore it". Never
+   "OK" or "Yes". Cancel is always "Cancel", second.
+5. **Focus:** a `danger` dialog opens with Cancel focused, and Enter never confirms it; a
+   `primary` dialog may focus its confirm.
+
+## 6. Toasts
+
+Already built (`toasts.ts`, `Toasts.svelte`, `run.ts`):
+
+- `ok` and `info` fade; `warn` and `danger` stay until dismissed.
+- A long operation's click says "… requested", with what happens next when it helps ("Stop
+  requested: the server saves and exits in its own time"). Its end is said once, at `op_done`,
+  only for operations this window asked for.
+- A failure is said in the Overwatch's words (`run.ts`). A toast is never the only record of a
+  failure that changes what the window shows: the snapshot shows it too.
+
+## 7. Lists with an action per row
+
+The restore list is the first; mod cards are next; slots, players and the deploy tab's mods
+follow. All of them use one shared component, proposed as **`ui/components/Roll.svelte`** (a
+roll: a list of entries, each with its own action), with a `RollEntry` snippet for the row's
+body. `Facts` stays for named values; it isn't a list with actions.
+
+**Row anatomy, left to right:**
+
+```
+[⋮⋮ pos] [picture]  Name [tag] [tag]                       [action] [✕]
+                    detail line (time · file · id, mono where it's an id or a path)
+                    hint line (only when a tag needs explaining)
+```
+
+This is PZ's Backups and Mods row: tags sit **right after the name**, actions at the far right.
+
+- **`⋮⋮ pos`** (optional): a drag handle and the position number, where order matters (the mod
+  list, decision 12).
+- **`picture`** (optional): §8.
+- **Name** at 13–14 px, 600; **detail** in `menuDetail`'s style (10.5–11 px mono, faint).
+- **Action** on the right, vertically centred, `sm`: one word action, and the `✕` remove where
+  the row can be removed (behind a confirm when it deletes files, §5). The row itself isn't
+  clickable, so a click on the row never acts. On an edited list (mods), the edit actions show
+  on hover, as PZ's do; on a list whose rows exist to be acted on (restore), the action always
+  shows.
+- **Rows are 10 × 14 px padded,** separated by `borderSoft`, hovering to `bgHover`.
+
+**Warnings on a row** ("check failed", "other build", "failed to mount", "not on Steam"):
+
+- **A tag in the warning's tone, with its icon** (PZ: "✓ verified" in `ok`, "⚠ server
+  "servertest"" in `danger`), and the Overwatch's detail as the hint line when the tag alone
+  doesn't explain it. The tag's text is the Overwatch's code in words. A row whose warning
+  bites (a missing mod, a failed mount) also gets PZ's 2 px left edge in `warn`
+  (`.mod.missing`). This was ❓ U4 in the first draft; PZ already does both, so it's settled as
+  PZ has it. The restore list's "(its check: failed)" in the name is a deviation (§11).
+- **PZ worked its warnings out in the window** (`BackupsView.svelte`: `nameMismatch`,
+  `branchMismatch` compare the slot with the server's settings). Conan doesn't: "other build"
+  and the rest are reported per row by the Overwatch (§0.1).
+- **A warning never greys the action on its own.** Only the `can` flag does; a row the user may
+  still act on (restoring a slot whose check failed) keeps its action, and the confirm names the
+  warning.
+- **Which warnings exist is the Overwatch's to report per row.** The window maps a code to a
+  tone in its presentation code (tested in `games/<game>/app/tests/`), as `presentation.ts`
+  does for states.
+
+**Tags** are a new small style in `base.css.ts` (`tag` with `tagTone`), PZ's: 10.5 px, 600,
+5 px corners, a tinted fill (`glow`) and `onGlow` text, an optional leading ✓ or ⚠. Tones: `ok`
+for a verified or downloaded fact, `info` for pending, `warn` for a check that didn't pass,
+`danger` for a failure, and the accent tint, uppercase, for a mod's kind ("WORKSHOP", "LOCAL",
+"DIRECT").
+
+**Empty and loading:** a `hint` line in the panel body that says what was looked for ("No world
+from before the scuttle was found: no backup of Conan's, no archived copy, no slot"), never a
+blank panel. A failed read says it failed; it is never an empty list (`CLAUDE.md` §4).
+
+## 8. Mod cards and their pictures
+
+Decision 13 (`conan-dev-workflow.md`): each mod a card with its 150 × 150 picture, its name beside
+it, its position number to the left. A mod card is a `Roll` row with a picture.
+
+- **The picture box is 150 × 150,** `radiusSm`, `object-fit: cover`, with a 1 px `border` and a
+  `bg3` fill behind it, so a loading or missing picture keeps the row's height and nothing jumps.
+  `loading="lazy"`: a list of a hundred mods loads what's on screen.
+- **Pictures come only from Steam's image host,** named exactly in the window's
+  content-security policy (*verify* the host from a real reply, `conan-dev-workflow.md`,
+  "Settled with the recommendation").
+- **U5, decided (user, 2026-11-18): the placeholder is the mod's initials** in the same box:
+  up to two letters from its name as the Overwatch reports it, 600 weight, `textDim` on `bg3`,
+  centred. The card's hint line still says why there's no picture ("not published", "no
+  picture on Steam", "picture didn't load"), so the initials are never taken for a picture.
+- A picture that fails to load falls back to the placeholder with "picture didn't load". That's
+  presentation, not a fact about the server, and the card's warnings still come from the
+  Overwatch.
+
+## 9. Panels that exist only while a state holds
+
+The restore offer after a scuttle is the first (`restore_offer === "open"`); a halted mount and a
+countdown with Abort will follow.
+
+- **Shown exactly while the Overwatch's state says so,** keyed on the record that opened it
+  (`{#key snapshot.last_exit.observed}`), so a new offer is a fresh panel. The window never keeps
+  one open, or closes one, on its own.
+- **Placement:** the first panel of the content, spanning both columns, above everything else,
+  since it's what needs attention now.
+- **Anatomy:** a title saying what it's for ("Restore a world from before the scuttle"); a first
+  `hint` saying what's known and what isn't; the body; the way out in the panel's head (Dismiss,
+  greyed by its `can` flag).
+- **Enter and leave without animation.** A panel that slides would draw a state that isn't true
+  yet; the snapshot decides, and the panel is there or not.
+
+## 10. Where the code goes
+
+- **Generic look and components in `ui/`** (`Roll`, `tag`, the tabs, the `wide` span): no game
+  names, no colours (`CLAUDE.md` §5).
+- **A game's words and tones in its app,** in plain TypeScript beside the window
+  (`presentation.ts`, `tidings.ts`, `restore.ts`), tested on Node's runner (`gui-plumbing.md`,
+  amendment of 2026-11-17, later, item 7).
+- **A component that only one game needs** stays in that game's app until a second consumer
+  shares its contract.
+
+## 11. Where the window differs from this today
+
+Found while drafting. None is fixed here: each goes in `TODO.md` and is paid in its own slice,
+the first that touches the file.
+
+1. **The restore rows' Restore button isn't greyed by `can.mount`** (`Restore.svelte`). The
+   Overwatch still refuses, but the rule in §0.2 isn't met.
+2. **The restore panel is a second `<main class={columns}>` below the report** (`App.svelte`): a
+   second scrolling region, and below the facts instead of above them (§9).
+3. **Row warnings ride in the label text** ("(its check: failed)", "(from before the last server
+   update)", `restore.ts`) instead of tags (§7).
+4. **Times are shown as ISO strings** (`Restore.svelte`'s "written", `Report.svelte`'s
+   "Started" and "Classified"), not local time (§2).
+5. **`Confirm.svelte` sets no initial focus** (§5.5). What WebView2 focuses by default is
+   *verify*.
+6. **The restore list is drawn with the `Facts` grid,** two columns with a button inside a
+   value, until `Roll` exists (§7).
+7. **The pill's label isn't uppercase;** PZ's is ("STOPPED"). Recommended: uppercase it in
+   `base.css.ts`'s `pill`, so every window matches.
+
+**PZ's `app.css` holds colour literals in its structure rules** (`#ffd0b8`, `rgba(255,122,69,.5)`,
+`#1a1306` …). Each is a contract token when its rule is ported (`gui-plumbing.md` §6).
+
+**Not to copy from PZ:** its Backups screen says "Restoring snapshots the current world first,
+so a restore is itself reversible." That promises an undo (§0.7). The Conan wording names what is
+kept and where ("the scuttled world is moved into a slot first and kept there") and stops
+there. PZ's mod profiles and its Import / Export are also out (`conan-dev-workflow.md`,
+decisions 1 and 2).
+
+## Decisions
+
+1. **U1 (user, 2026-11-18):** a left rail of screens, icon over label, as PZ has it; tabs and
+   segmented switches only as sub-navigation inside a screen, at its top, as PZ's Settings and
+   Logs have them.
+2. **U2 (user, 2026-11-18):** the pending count inside the status pill, not a separate chip.
+3. **U3 (user, 2026-11-18):** pending reads "applies at the next restart".
+4. **U5 (user, 2026-11-18):** a mod with no picture shows its initials.
+
+5. **U6 (user, 2026-11-19):** a dialog for anything that ends a process or replaces the world;
+   PZ's second click in place only for deleting a row's own item. The rail's pending badge stays.
+
+U4 was settled by PZ's look. Every other point is as the code, the locked docs and the PZ app's
+screens and source already have it. The deviations in §11 go in `TODO.md`, each paid in its
+own slice.
