@@ -5,17 +5,15 @@
 
 use std::fs;
 use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use conan_dlo::install::Install;
 use conan_dlo::quarters;
 use mosaic_core::conduit::Error as WireError;
 use serde::Serialize;
 use tauri::AppHandle;
-use tauri_plugin_dialog::DialogExt;
-use tokio::sync::oneshot;
 
-use crate::summons;
+use crate::{picker, summons};
 
 /// The code a roster lookup fails with when the window names an install the records don't.
 pub const UNKNOWN_INSTALL: &str = "unknown_install";
@@ -95,20 +93,11 @@ pub fn installs() -> Result<Roster, WireError> {
 /// then on. Returns the new install's id, or nothing when the picker was closed.
 #[tauri::command]
 pub async fn add_install(app: AppHandle) -> Result<Option<String>, WireError> {
-    let (picked, chosen) = oneshot::channel();
-    app.dialog().file().set_title("Choose a Conan Exiles dedicated server folder").pick_folder(move |folder| {
-        let _ = picked.send(folder);
-    });
-    let Some(folder) = chosen.await.map_err(|_| WireError::new(code::PICKER_CLOSED, "The folder picker closed without answering"))? else {
+    let Some(path) = picker::folder(&app, "Choose a Conan Exiles dedicated server folder").await? else {
         return Ok(None);
     };
-    let path: PathBuf = folder.into_path().map_err(|error| WireError::new(code::PICKER_CLOSED, format!("The folder picker's answer isn't a path: {error}")))?;
     let install = Install::open(&path).map_err(|error| error.wire().clone())?;
     summons::summon(&install).await?;
     Ok(Some(install.id()))
 }
 
-mod code {
-    /// The folder picker ended without an answer the window can use.
-    pub const PICKER_CLOSED: &str = "picker_closed";
-}

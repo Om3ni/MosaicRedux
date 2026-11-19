@@ -97,6 +97,15 @@ pub struct Methods {
     /// Move the world into a new slot, so the next start makes a fresh one (saves §5 and its
     /// amendments). Only while nothing runs from the install.
     pub wipe: Method<WipeParams, Wiped>,
+    /// Replace the mod list with the one given, made from `base` (`conan-mods.md`, A4.1's
+    /// contract). Written at once while nothing runs from the install and the file still holds
+    /// the base; queued otherwise, to apply at the next stop, replacing any edit queued before.
+    pub set_mod_list: Method<SetModListParams, ModListSet>,
+    /// Drop the queued mod-list edit, conflict and all; the file is left as it is.
+    pub discard_mod_list_edit: Method<NoParams, ModListEditDiscarded>,
+    /// Settle a conflict between the queued mod list and the file: keep yours (written, or
+    /// queued again on the file as it is now) or the file's (the queued edit is dropped).
+    pub resolve_mod_list: Method<ResolveModListParams, ModListResolved>,
 }
 
 pub const METHODS: Methods = Methods {
@@ -119,6 +128,9 @@ pub const METHODS: Methods = Methods {
     delete_slot: Method::NEW,
     mount: Method::NEW,
     wipe: Method::NEW,
+    set_mod_list: Method::NEW,
+    discard_mod_list_edit: Method::NEW,
+    resolve_mod_list: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -143,6 +155,17 @@ pub mod code {
     pub const WATCHKEEPER_UNAVAILABLE: &str = "watchkeeper_unavailable";
     /// No server runs from the install.
     pub const NOT_RUNNING: &str = "not_running";
+    /// `modlist.txt` no longer holds the base the edit was made from: the window shows the file
+    /// as it is now, and the edit is made again from it.
+    pub const MODLIST_CHANGED: &str = "modlist_changed";
+    /// A line of the wanted mod list is refused (params: `line`, `why`: `not_absolute`,
+    /// `not_a_pak`, `twice`, `missing`, `unreadable`).
+    pub const MODLIST_LINE_REFUSED: &str = "modlist_line_refused";
+    /// The queued mod list and `modlist.txt` disagree, and the user hasn't chosen: no start
+    /// until they do.
+    pub const MODLIST_CONFLICT: &str = "modlist_conflict";
+    /// There's no queued mod-list edit, or no conflict, to act on.
+    pub const NO_MODLIST_EDIT: &str = "no_modlist_edit";
     /// The server running isn't one this Overwatch manages: Adopt it first.
     pub const NOT_MANAGED: &str = "not_managed";
     /// A stop is already under way (a repeated `stop` joins it instead).
@@ -388,6 +411,8 @@ pub struct Snapshot {
     /// How players reach the server and what it runs: never a secret (the passwords are a
     /// method of their own, `passwords`).
     pub reach: ReachFacts,
+    /// The mod list, as `modlist.txt` holds it, with the edit queued for the next stop.
+    pub mod_list: ModListFacts,
     pub can: Can,
 }
 
@@ -487,6 +512,106 @@ pub struct ModsFacts {
     /// Listed but not mounted by a run that's Running: the mods that failed to load.
     pub not_mounted: Vec<String>,
     pub problem: Option<String>,
+}
+
+/// The mod list (`conan-mods.md`, A4.1's contract).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModListFacts {
+    /// The lines `modlist.txt` holds, in order; empty with no file.
+    pub lines: Vec<ModLineFacts>,
+    /// The file's base, for an edit made from these lines; null when it can't be read
+    /// (`problem` says why), and then no edit is taken.
+    pub base: Option<String>,
+    pub problem: Option<String>,
+    /// What an edit sent now does: `now` written at once, `at_next_stop` queued.
+    pub applies: EditApplies,
+    pub pending: Option<PendingModList>,
+    /// Why the docket can't be read, when it can't: an edit may be waiting that isn't shown.
+    pub pending_problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum EditApplies {
+    Now,
+    AtNextStop,
+}
+
+/// One line of the mod list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModLineFacts {
+    pub path: String,
+    /// Its `.pak` file's stem, until the mod's own name is read (A4.3).
+    pub name: String,
+    /// The Workshop item its folder names; null for a Local line.
+    pub workshop_id: Option<String>,
+    /// Why its file can't be read: `not_absolute`, `missing` or `unreadable`; null when it can.
+    pub problem: Option<String>,
+    /// Whether the run that's Running mounted it; null with no such run, or before its mods
+    /// mounted.
+    pub mounted: Option<bool>,
+}
+
+/// The edit queued for the next stop.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct PendingModList {
+    /// The lines queued, each as the file's lines are described.
+    pub lines: Vec<ModLineFacts>,
+    pub queued_at: String,
+    /// The file's lines when it turned out to hold something other than the edit's base: the
+    /// user chooses (`resolve_mod_list`). Null while there's no conflict.
+    pub conflict: Option<Vec<ModLineFacts>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SetModListParams {
+    /// The base of the file the edit was made from, as the snapshot gave it.
+    pub base: String,
+    /// Every line wanted, in order.
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModListSet {
+    /// True: written now. False: queued for the next stop.
+    pub written: bool,
+    /// Where the replaced file was kept, when one was written over.
+    pub kept: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModListEditDiscarded {
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum ModListKeep {
+    Yours,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ResolveModListParams {
+    pub keep: ModListKeep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModListResolved {
+    /// True: yours was written now. False: yours is queued again, or the file's was kept.
+    pub written: bool,
 }
 
 /// The join and admin passwords from the server's inis (`charter`), for the window to show
@@ -1222,6 +1347,7 @@ impl Snapshot {
             report: None,
             metrics: None,
             reach: ReachFacts::unread(),
+            mod_list: ModListFacts { lines: Vec::new(), base: None, problem: None, applies: EditApplies::AtNextStop, pending: None, pending_problem: None },
             can: Can {
                 adopt: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 discard_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
@@ -1284,6 +1410,18 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "passwords" => {
             let NoParams {} = METHODS.passwords.params(method, params)?;
             METHODS.passwords.result(method, orders.passwords().await?)
+        }
+        "set_mod_list" => {
+            let params = METHODS.set_mod_list.params(method, params)?;
+            METHODS.set_mod_list.result(method, orders.set_mod_list(params).await?)
+        }
+        "discard_mod_list_edit" => {
+            let NoParams {} = METHODS.discard_mod_list_edit.params(method, params)?;
+            METHODS.discard_mod_list_edit.result(method, orders.discard_mod_list_edit().await?)
+        }
+        "resolve_mod_list" => {
+            let params = METHODS.resolve_mod_list.params(method, params)?;
+            METHODS.resolve_mod_list.result(method, orders.resolve_mod_list(params).await?)
         }
         "public_address" => {
             // Asked here, off the watchkeeper's thread: the outside service may take seconds, and
@@ -1376,7 +1514,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 19);
+        assert_eq!(names.len(), 22);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

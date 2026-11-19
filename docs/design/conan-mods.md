@@ -144,3 +144,55 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment — user decisions, 2026-11-19: step A4 opening, and A4.1's contract
+
+The user accepted every recommendation at A4's opening ("Those recs are good as is").
+
+1. **A4 is three slices,** each gated and shown before the next: **A4.1** the mod list in the
+   window (cards, reordering, a local `.pak` added by path, edits queued while the server runs;
+   no SteamCMD); **A4.2** Mosaic's own SteamCMD, Workshop downloads at start, the server's build
+   (installed and latest, on the Server card), the update check and apply at every start and
+   restart with the snapshot first, and the branch; **A4.3** the Workshop: the search window,
+   adding by link or id, pictures.
+2. **SteamCMD is one copy per install, in that install's Mosaic data folder** (build plan R1,
+   accepted). Never `C:\Mosaic`'s, never the frozen app's (`CLAUDE.md` §12).
+3. **The branch (Legacy or Enhanced) is a per-install setting** shown beside the build; the branch
+   names are read from SteamCMD's app info, never guessed (A4.2).
+4. **SteamCMD is downloaded from Valve's own URL once per install,** the file named and sized for
+   the user's approval the first time.
+5. **Map mods are deferred** (user: no map mod replaces the main map today; everything is
+   additive). The Map dropdown and the scrub of unchosen map mods (`conan-config.md`, A7 opening,
+   item 2) are built when the user's own map mod exists, from its files.
+6. **A4.1's live proof:** the list edited while the DSL test server runs, the edit queued,
+   applied at the restart, `modlist.txt` written only while Stopped. Approved at the time.
+
+### A4.1's contract (the engineer's, from the rules above and §1)
+
+- **The model:** each `modlist.txt` line is a **Workshop** entry when its path runs through
+  `\workshop\content\440900\<digits>\` (the id is those digits), otherwise **Local**. Its name,
+  until A4.3 reads the packed `modinfo.json`, is the `.pak` file's stem. Whether its file resolves
+  is reported per line; a running server's mounted mods are matched to lines (A5's
+  `not_mounted`).
+- **One edit, the whole list:** the window sends the list it wants with the **base** it was made
+  from (a hash of the file's bytes, or "absent"). The Overwatch checks every path: absolute,
+  ending in `.pak`, no line twice (compared case-insensitively, as Windows paths are). A line
+  that's being **added** must resolve to a readable file; a line already in the list is kept
+  even if its file is missing (a Workshop mod not downloaded yet), and is reported.
+- **While Stopped it's written at once,** if the file still holds the base (else
+  `modlist_changed`, and the window shows the file as it is now). The writer keeps the format
+  observed in both installs: CRLF, no BOM, a final newline; atomic (a temporary file, then a
+  rename). The file it replaces is kept first in the install's data folder (`modlists\`, the
+  newest 20), so a write can be undone by hand.
+- **Otherwise it's queued** in the install's data folder (`pending-modlist.json`: the base, the
+  list, when), so it survives an Overwatch restart. A later edit replaces the queued one and
+  keeps the first base. Shown as pending, "applies at the next stop"; it can be discarded.
+- **It applies at the next stop of any kind and before every start** (amendment of 2026-11-18,
+  item 2): the file still holds the base → written; the file already holds the queued list →
+  dropped; anything else → a **conflict**, kept with all three lists, and a start is refused
+  (`modlist_conflict`) until the user keeps theirs or the file's. Never resolved silently.
+- **The snapshot** carries the list, the pending edit, a conflict, and whether an edit now is
+  written or queued. The window computes none of it (`CLAUDE.md` §6.4).
+- **Not in A4.1:** the countdown for a `modlist.txt` edited outside Mosaic (§2) comes with the
+  schedules (A9), which own countdowns; Copy mode for Local mods (§3) with A4.2's start-time
+  work; pictures and Workshop names with A4.3.

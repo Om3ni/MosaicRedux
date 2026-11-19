@@ -17,6 +17,7 @@ pub mod charter;
 pub mod claim;
 pub mod cli;
 pub mod daemon;
+pub mod docket;
 pub mod error;
 pub mod hold;
 pub mod identity;

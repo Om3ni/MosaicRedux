@@ -10,6 +10,9 @@ import type { DeleteSlotParams } from "./DeleteSlotParams";
 import type { Discarded } from "./Discarded";
 import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
+import type { ModListEditDiscarded } from "./ModListEditDiscarded";
+import type { ModListResolved } from "./ModListResolved";
+import type { ModListSet } from "./ModListSet";
 import type { MountParams } from "./MountParams";
 import type { Mounted } from "./Mounted";
 import type { OpStatus } from "./OpStatus";
@@ -17,8 +20,10 @@ import type { OpStatusParams } from "./OpStatusParams";
 import type { Passwords } from "./Passwords";
 import type { Preflight } from "./Preflight";
 import type { PublicAddress } from "./PublicAddress";
+import type { ResolveModListParams } from "./ResolveModListParams";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
+import type { SetModListParams } from "./SetModListParams";
 import type { SlotDeleted } from "./SlotDeleted";
 import type { Slots } from "./Slots";
 import type { Snapshot } from "./Snapshot";
@@ -136,4 +141,19 @@ mount: Method<MountParams, Mounted>,
  * Move the world into a new slot, so the next start makes a fresh one (saves §5 and its
  * amendments). Only while nothing runs from the install.
  */
-wipe: Method<WipeParams, Wiped>, };
+wipe: Method<WipeParams, Wiped>, 
+/**
+ * Replace the mod list with the one given, made from `base` (`conan-mods.md`, A4.1's
+ * contract). Written at once while nothing runs from the install and the file still holds
+ * the base; queued otherwise, to apply at the next stop, replacing any edit queued before.
+ */
+set_mod_list: Method<SetModListParams, ModListSet>, 
+/**
+ * Drop the queued mod-list edit, conflict and all; the file is left as it is.
+ */
+discard_mod_list_edit: Method<NoParams, ModListEditDiscarded>, 
+/**
+ * Settle a conflict between the queued mod list and the file: keep yours (written, or
+ * queued again on the file as it is now) or the file's (the queued edit is dropped).
+ */
+resolve_mod_list: Method<ResolveModListParams, ModListResolved>, };

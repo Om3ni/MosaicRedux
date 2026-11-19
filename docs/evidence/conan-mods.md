@@ -62,3 +62,22 @@ mod list's cards (`docs/design/conan-dev-workflow.md`, update of 2026-11-17).
 - *Not read:* the pak index. Locating `modinfo.json` through it (pak version, index layout,
   whether entries can be compressed or encrypted) is *verify*; a text search is evidence only,
   never the mechanism.
+
+
+## Update 2026-11-19: build 26672347 words its mounts differently
+
+Read from the DSL install's `ConanSandbox.log` after the update to build 26672347 (Steam), during
+step A4.1's live proof.
+
+- **The older line is gone:** `LogModManager: Mounting mod pak file: <path>` (finding 7 of
+  `conan-server-stats-2026-11-19.md`) appears 0 times in a boot of this build.
+- **The new line, once per mod, in list order:** `LogModManager: Mod '<name>' (<folder>) mounted
+  successfully from <path>.` The name is the mod's own (`Tot ! Enhanced Sudo 1.3.85`), the folder
+  its folder name (`ModAdmin`), and a full stop follows the path. Before it, per mod:
+  `Validating mod file: <path>`, `skip extracting …` or an extraction, and `Mounting mod '<name>'
+  (folder '<folder>', Steam Workshop ID <id>)`. A local mod's line names a Workshop id too: the
+  cook of `VivariumAdminAssets` loaded by path gave `3808258565`, its packed `modinfo.json`'s.
+- **Consequence fixed the same day:** the Overwatch read only the older line, so on this build it
+  saw no mounts, and a mod that failed to load would not have been reported. It now reads both
+  (`run_log.rs`, `mounted_path`). What this build logs for a mod that **fails** to mount is not
+  observed yet (*verify*).

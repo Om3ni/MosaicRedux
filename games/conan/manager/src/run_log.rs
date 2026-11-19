@@ -29,8 +29,12 @@ const EXIT_REQUESTED: &str = "]LogCore: Engine exit requested";
 /// (`docs/evidence/conan-run-identity.md`, crash reporting, update of 2026-10-25).
 const CRASH_GUID: &str = "Session CrashGUID >";
 const CRASH_GUID_PREFIX: &str = "UECC-";
-/// A mod the server mounted at boot (`docs/evidence/conan-server-stats-2026-11-19.md` finding 7).
+/// A mod the server mounted at boot, as builds before 26672347 said it
+/// (`docs/evidence/conan-server-stats-2026-11-19.md` finding 7).
 const MOUNTED_MOD: &str = "LogModManager: Mounting mod pak file: ";
+/// The same, as build 26672347 says it: `LogModManager: Mod '<name>' (<folder>) mounted
+/// successfully from <path>.` (`docs/evidence/conan-mods.md`, update of 2026-11-19).
+const MOUNTED_MOD_SINCE: &str = ") mounted successfully from ";
 /// The most mounted mods a run's record keeps; far more than any mod list holds.
 const MOST_MODS: usize = 512;
 /// How many of the run's last lines are kept for its crash record (`conan-recovery.md`
@@ -332,13 +336,24 @@ impl Tail {
                 self.startup = Some(report);
             } else if let Some(report) = crate::sitrep::status(line) {
                 self.status = Some(report);
-            } else if let Some((_, path)) = line.split_once(MOUNTED_MOD)
+            } else if let Some(path) = mounted_path(line)
                 && self.mounted.len() < MOST_MODS
             {
-                self.mounted.push(path.trim_end_matches('\r').trim().to_string());
+                self.mounted.push(path.to_string());
             }
         }
     }
+}
+
+/// The `.pak` path a mount line names, in either build's wording.
+fn mounted_path(line: &str) -> Option<&str> {
+    let line = line.trim_end_matches('\r').trim_end();
+    if let Some((_, path)) = line.split_once(MOUNTED_MOD) {
+        return Some(path.trim());
+    }
+    let (head, path) = line.split_once(MOUNTED_MOD_SINCE)?;
+    // The sentence's full stop follows the path.
+    head.contains("LogModManager: Mod '").then(|| path.strip_suffix('.').unwrap_or(path).trim())
 }
 
 fn number_after(line: &str, marker: &str) -> Option<u16> {
@@ -355,6 +370,17 @@ fn unreadable(path: &Path, error: &std::io::Error) -> Error {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn a_mounted_mod_is_read_in_either_build_s_wording() {
+        let older = "[2026.11.18-04.39.46:120][  0]LogModManager: Mounting mod pak file: C:\\Mods\\Sigil.pak\r";
+        assert_eq!(mounted_path(older), Some(r"C:\Mods\Sigil.pak"));
+        let since = "[2026.11.19-10.49.54:124][  0]LogModManager: Mod 'Tot ! Enhanced Sudo 1.3.85' (ModAdmin) mounted successfully from C:\\DSL\\steamapps\\workshop\\content\\440900\\3721090132\\ModAdmin.pak.";
+        assert_eq!(mounted_path(since), Some(r"C:\DSL\steamapps\workshop\content\440900\3721090132\ModAdmin.pak"));
+        let named_like_it = "[2026.11.19-10.49.54:124][  0]LogTemp: Mod 'X' (Y) mounted successfully from C:\\X.pak.";
+        assert_eq!(mounted_path(named_like_it), None, "only the mod manager's line");
+        assert_eq!(mounted_path("LogModManager: Validating mod file: C:\\X.pak"), None);
+    }
 
     /// Real lines from a DSL boot (`conan-run-identity.md`, 2026-10-25, later).
     const BOOT: &str = "\u{feff}Log file open, 10/25/26 19:27:36\r\n\

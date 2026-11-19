@@ -11,7 +11,7 @@ use mosaic_core::conduit::Error as WireError;
 
 use super::Watchkeeper;
 use crate::calendar::Ticks;
-use crate::protocol::{MetricsFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StatusFacts};
+use crate::protocol::{MetricsFacts, ModListFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StatusFacts};
 use crate::reckoning::Verdict;
 
 /// How often the server is asked who is on, and the machine's addresses and the mod list re-read.
@@ -94,9 +94,9 @@ impl Watchkeeper {
         })
     }
 
-    /// How players reach the server and the mods it runs. The addresses and the mod list are
-    /// re-read every `ASK_EVERY`; the mounted mods come from the run's log at every look.
-    pub(super) fn reach_facts(&mut self) -> ReachFacts {
+    /// How players reach the server and the mods it runs. The addresses are re-read every
+    /// `ASK_EVERY`; the mods are the snapshot's own mod list (`outfitting`), summed up.
+    pub(super) fn reach_facts(&mut self, mod_list: &ModListFacts) -> ReachFacts {
         let now = Ticks::now();
         let fresh = self.lookout.reach.as_ref().is_some_and(|(at, _)| now.0.saturating_sub(at.0) < ASK_EVERY.as_secs() * TICKS_PER_SECOND);
         if !fresh {
@@ -104,13 +104,7 @@ impl Watchkeeper {
                 Ok(found) => (found.iter().map(ToString::to_string).collect(), None),
                 Err(error) => (Vec::new(), Some(error.message().to_string())),
             };
-            let (listed, problem) = match crate::modlist::read(&self.install) {
-                Ok(Some(entries)) => (Some(entries.iter().map(|entry| entry.path.display().to_string()).collect::<Vec<_>>()), None),
-                Ok(None) => (Some(Vec::new()), None),
-                Err(error) => (None, Some(error.message().to_string())),
-            };
-            let mods = ModsFacts { listed: listed.as_ref().map(|paths| paths.len() as u32), mounted: None, not_mounted: listed.unwrap_or_default(), problem };
-            self.lookout.reach = Some((now, ReachFacts { local_addresses, local_problem, game_port: None, settings_ports: None, ports_differ: false, mods }));
+            self.lookout.reach = Some((now, ReachFacts { local_addresses, local_problem, ..ReachFacts::unread() }));
         }
         let Some((_, kept)) = &self.lookout.reach else { return ReachFacts::unread() };
         let mut reach = kept.clone();
@@ -119,16 +113,13 @@ impl Watchkeeper {
         reach.game_port = announced_game.or(set.map(|ports| ports.game));
         reach.ports_differ = set.is_some_and(|ports| announced_game.is_some_and(|game| game != ports.game) || announced_query.is_some_and(|query| query != ports.query));
         reach.settings_ports = set;
-        // `not_mounted` holds the listed paths until a running run's mounts are known.
-        let listed = std::mem::take(&mut reach.mods.not_mounted);
         let mounted = self.tail.as_ref().filter(|_| self.watched.is_some()).map(|tail| tail.mounted().to_vec());
-        if let Some(mounted) = &mounted
-            && matches!(self.verdict.beneath(), Verdict::Running)
-        {
-            let loaded: Vec<String> = mounted.iter().map(|path| path.to_lowercase()).collect();
-            reach.mods.not_mounted = listed.into_iter().filter(|path| !loaded.contains(&path.to_lowercase())).collect();
-        }
-        reach.mods.mounted = mounted;
+        reach.mods = ModsFacts {
+            listed: mod_list.base.as_ref().map(|_| mod_list.lines.len() as u32),
+            mounted,
+            not_mounted: mod_list.lines.iter().filter(|line| line.mounted == Some(false)).map(|line| line.path.clone()).collect(),
+            problem: mod_list.problem.clone(),
+        };
         reach
     }
 

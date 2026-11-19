@@ -227,7 +227,9 @@ start, never written into a game file (`CLAUDE.md` §12).
    and queued while it runs. Siptah's separate path is shown only if a live check shows the
    server still loads it on its own. *Verify* before it's built (step A4's mod list): how a mod
    is recognised as a map mod, and the map path it gives for the first argument, both read from
-   the mod's own files; never guessed from its name.
+   the mod's own files; never guessed from its name. **Deferred (user, 2026-11-19):** no map mod
+   replaces the main map today, so the dropdown and the scrub wait for the user's own map mod
+   (`conan-mods.md`, A4 opening, item 5); Map stays a read-out on the Server card.
 3. Decided: **Region** offers Funcom's launcher's list, 0 Europe to 5 Japan, and shows any other number
    the file holds as itself, never rewritten.
 4. Decided: **The join password is written to `Engine.ini` only.** `ServerSettings.ini`'s empty

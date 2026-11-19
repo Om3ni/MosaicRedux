@@ -31,6 +31,9 @@ Usage: DLO status --install <folder>
        DLO mount --install <folder> (--slot <name> | --conan-backup <file> | --archived <file>)
                  [--accept-damaged-world] [--accept-damaged-source] [--accept-other-build]
        DLO wipe --install <folder> [--delete-rolling-backups] [--accept-damaged-world]
+       DLO set-mod-list --install <folder> --base <base> --list <file>
+       DLO discard-mod-list-edit --install <folder>
+       DLO resolve-mod-list --install <folder> --keep (yours | file)
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
               Overwatch already holds the install, or if run as administrator.
@@ -95,6 +98,16 @@ Usage: DLO status --install <folder>
               --delete-rolling-backups also deletes Conan's rolling backups after;
               never its upgrade snapshot. Only while nothing runs from the install.
               Requires serve.
+  set-mod-list
+              Replace the mod list with the one in <file>, one .pak path per line,
+              made from <base> (status prints it as mod_list.base). Written at once
+              while nothing runs from the install; otherwise queued, and written at
+              the next stop. Each line is checked first. Requires serve.
+  discard-mod-list-edit
+              Drop the mod-list edit queued for the next stop. Requires serve.
+  resolve-mod-list
+              When modlist.txt was edited while an edit waited, keep yours or the
+              file's. No start until one is kept. Requires serve.
 
 Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
 start and restart: the server is ready); 1 Overwatch or install error, or a refusal;
@@ -128,6 +141,9 @@ pub enum Command {
     DeleteSlot { install: PathBuf, name: String },
     Mount { install: PathBuf, params: Value },
     Wipe { install: PathBuf, params: Value },
+    SetModList { install: PathBuf, base: String, list: PathBuf },
+    DiscardModListEdit { install: PathBuf },
+    ResolveModList { install: PathBuf, keep: String },
     Help,
 }
 
@@ -181,6 +197,19 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
                 "accept_other_build": given.switched("--accept-other-build"),
             });
             Ok(Command::Mount { install: given.install, params })
+        }
+        Some(word) if word == "set-mod-list" => {
+            let given = HoldArguments::parse("set-mod-list", args, &["--base", "--list"], &[])?;
+            let named = |name: &str| given.values.get(name).cloned().ok_or_else(|| usage(format!("set-mod-list needs {name}")));
+            let (base, list) = (named("--base")?, PathBuf::from(named("--list")?));
+            Ok(Command::SetModList { install: given.install, base, list })
+        }
+        Some(word) if word == "discard-mod-list-edit" => Ok(Command::DiscardModListEdit { install: install_argument("discard-mod-list-edit", args)? }),
+        Some(word) if word == "resolve-mod-list" => {
+            let given = HoldArguments::parse("resolve-mod-list", args, &["--keep"], &[])?;
+            let keep = given.values.get("--keep").cloned().filter(|keep| keep == "yours" || keep == "file");
+            let keep = keep.ok_or_else(|| usage("resolve-mod-list needs --keep yours or --keep file"))?;
+            Ok(Command::ResolveModList { install: given.install, keep })
         }
         Some(word) if word == "wipe" => {
             let given = HoldArguments::parse("wipe", args, &[], &["--delete-rolling-backups", "--accept-damaged-world"])?;
@@ -390,6 +419,20 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Command::Wipe { install, params } => {
             print_json(&ask(&install, "wipe", params)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SetModList { install, base, list } => {
+            let text = std::fs::read_to_string(&list).map_err(|error| CliError::Local(Error::file(Code::Usage, "read", &list, &error)))?;
+            let paths: Vec<&str> = text.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+            print_json(&ask(&install, "set_mod_list", json!({"base": base, "paths": paths}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::DiscardModListEdit { install } => {
+            print_json(&ask(&install, "discard_mod_list_edit", Value::Null)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::ResolveModList { install, keep } => {
+            print_json(&ask(&install, "resolve_mod_list", json!({"keep": keep}))?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { install } => {
@@ -644,6 +687,27 @@ mod tests {
             &["mount", "--install", "a", "--slot", "x", "--slot", "y"][..],
             &["wipe", "--install", "a", "--accept-damaged-world", "--accept-damaged-world"][..],
             &["wipe", "--install", "a", "--force"][..],
+        ] {
+            assert_eq!(parse(args(bad)).expect_err("usage").code(), Code::Usage, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_mod_list_commands_parse() {
+        assert_eq!(
+            parse(args(&["set-mod-list", "--install", "a", "--base", "absent", "--list", "mods.txt"])).expect("parse"),
+            Command::SetModList { install: "a".into(), base: "absent".into(), list: "mods.txt".into() }
+        );
+        assert_eq!(parse(args(&["discard-mod-list-edit", "--install", "a"])).expect("parse"), Command::DiscardModListEdit { install: "a".into() });
+        assert_eq!(
+            parse(args(&["resolve-mod-list", "--install", "a", "--keep", "file"])).expect("parse"),
+            Command::ResolveModList { install: "a".into(), keep: "file".into() }
+        );
+        for bad in [
+            &["set-mod-list", "--install", "a", "--base", "b"][..],
+            &["set-mod-list", "--install", "a", "--list", "l"][..],
+            &["resolve-mod-list", "--install", "a", "--keep", "mine"][..],
+            &["resolve-mod-list", "--install", "a"][..],
         ] {
             assert_eq!(parse(args(bad)).expect_err("usage").code(), Code::Usage, "{bad:?}");
         }

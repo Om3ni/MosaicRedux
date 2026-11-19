@@ -6,6 +6,7 @@ import type { CapabilityFacts } from "./CapabilityFacts";
 import type { ExitFacts } from "./ExitFacts";
 import type { LedgerFacts } from "./LedgerFacts";
 import type { MetricsFacts } from "./MetricsFacts";
+import type { ModListFacts } from "./ModListFacts";
 import type { OrphanFacts } from "./OrphanFacts";
 import type { OverwatchInfo } from "./OverwatchInfo";
 import type { ReachFacts } from "./ReachFacts";
@@ -109,4 +110,8 @@ metrics: MetricsFacts | null,
  * How players reach the server and what it runs: never a secret (the passwords are a
  * method of their own, `passwords`).
  */
-reach: ReachFacts, can: Can, };
+reach: ReachFacts, 
+/**
+ * The mod list, as `modlist.txt` holds it, with the edit queued for the next stop.
+ */
+mod_list: ModListFacts, can: Can, };

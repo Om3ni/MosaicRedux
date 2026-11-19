@@ -9,6 +9,7 @@
 use mosaic_core::conduit::Error as WireError;
 
 use crate::calendar::Ticks;
+use crate::docket::{self, Docket};
 use crate::census::{self, Role};
 use crate::error::Result;
 use crate::install::Install;
@@ -62,6 +63,8 @@ pub struct Facts {
     pub unclean_world: Option<AssayFacts>,
     /// None: there's no `modlist.txt`.
     pub mods: Result<Option<Vec<ModLine>>>,
+    /// The mod-list edit queued for the next stop (`docket`).
+    pub docket: Result<Option<Docket>>,
     pub available: Result<Available>,
     /// What the last run watched to its exit needed. Err: the ledger that says so can't be
     /// read, which refuses a start as it does every mutation (`conan-recovery.md` §1.4), and
@@ -90,7 +93,8 @@ pub fn gather(
         Err(_) => Vec::new(),
     };
     let mods = mod_lines(install);
-    Ok(Facts { ports, holders, residents, suspects, unclean_world, mods, available: memory::available(), footprint })
+    let docket = docket::read(quarters);
+    Ok(Facts { ports, holders, residents, suspects, unclean_world, mods, docket, available: memory::available(), footprint })
 }
 
 /// What a restart checks before its stop is sent: the refusals its start would meet that no
@@ -102,7 +106,22 @@ pub fn before_stop(install: &Install, quarters: &Quarters) -> Vec<WireError> {
     let mut refusals = Vec::new();
     judge_settings(&standing_orders::read(quarters).map(|orders| orders.ports), &mut refusals);
     judge_mods(mod_lines(install), &mut refusals);
+    judge_docket(&docket::read(quarters), &mut refusals);
     refusals
+}
+
+/// A queued mod-list edit in conflict with the file refuses a start until the user chooses
+/// (`conan-mods.md`, A4.1's contract); a docket that can't be read refuses it too, as an edit
+/// may be waiting that nobody can see (`CLAUDE.md` §4).
+fn judge_docket(docket: &Result<Option<Docket>>, refusals: &mut Vec<WireError>) {
+    match docket {
+        Ok(Some(Docket { conflict: Some(_), .. })) => refusals.push(WireError::new(
+            code::MODLIST_CONFLICT,
+            "The mod list queued for this stop and modlist.txt disagree; keep yours or the file's before starting",
+        )),
+        Ok(_) => {}
+        Err(error) => refusals.push(error.wire().clone()),
+    }
 }
 
 /// `modlist.txt`'s lines, each with whether it leads to a file the server could read.
@@ -214,6 +233,7 @@ pub fn judge(facts: Facts) -> Preflight {
     }
 
     let mods = judge_mods(facts.mods, &mut refusals);
+    judge_docket(&facts.docket, &mut refusals);
 
     if let Some(world) = &facts.unclean_world {
         warnings.push(unclean(world));
@@ -316,6 +336,7 @@ mod tests {
             suspects: Vec::new(),
             unclean_world: None,
             mods: Ok(None),
+            docket: Ok(None),
             available: Ok(Available { physical: 20 * GIB, commit: 40 * GIB }),
             footprint: Ok(Some(Footprint { pid: 21708, created: 134_000_000_000_000_000, peak_working_set: 9 * GIB, peak_commit: 11 * GIB, observed: 134_000_000_100_000_000 })),
         }
@@ -323,6 +344,17 @@ mod tests {
 
     fn codes(errors: &[WireError]) -> Vec<&str> {
         errors.iter().map(|error| error.code.as_str()).collect()
+    }
+
+    #[test]
+    fn a_mod_list_conflict_or_an_unreadable_docket_refuses_a_start_and_a_queued_edit_does_not() {
+        let docket = |conflict: Option<Vec<std::path::PathBuf>>| Docket { base: "b".into(), paths: Vec::new(), queued_at: "t".into(), conflict };
+        let preflight = judge(Facts { docket: Ok(Some(docket(None))), ..clear() });
+        assert!(preflight.clear, "a queued edit is settled before the preflight, never a refusal");
+        let preflight = judge(Facts { docket: Ok(Some(docket(Some(Vec::new())))), ..clear() });
+        assert_eq!(codes(&preflight.refusals), vec![code::MODLIST_CONFLICT]);
+        let preflight = judge(Facts { docket: Err(Error::new(Code::DataFolder, "unreadable")), ..clear() });
+        assert_eq!(codes(&preflight.refusals), vec!["data_folder"]);
     }
 
     #[test]

@@ -514,6 +514,28 @@ export const rollHead = style({ display: "flex", alignItems: "center", gap: "7px
 export const rollName = style({ fontSize: "13.5px", fontWeight: 600, overflowWrap: "anywhere" });
 export const rollDetail = style({ fontSize: "10.5px", color: vars.text.textFaint, fontFamily: vars.font.mono, overflowWrap: "anywhere" });
 export const rollActions = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "8px" });
+/** What sits before a row's body: its position, a handle. */
+export const rollLead = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "8px" });
+/** A row being dragged to a new place, and the row it would land on. */
+export const rollRowDragging = style({ opacity: 0.45 });
+export const rollRowDropTarget = style({ boxShadow: `inset 0 2px 0 ${vars.accent.accent}` });
+/** A small number typed in place: a row's position (PZ's position box). */
+export const numberInput = style({
+  width: "46px",
+  height: "26px",
+  padding: "0 6px",
+  borderRadius: "6px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg,
+  color: vars.text.text,
+  fontFamily: vars.font.mono,
+  fontSize: "12.5px",
+  textAlign: "center",
+  selectors: {
+    "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
+    "&:disabled": { opacity: 0.5 },
+  },
+});
 
 // ---- the status strip's capabilities (`ui-spec.md` §1) ---------------------------------
 

@@ -46,8 +46,9 @@ export function installs(): Promise<Roster> {
   return invoke<Roster>("installs");
 }
 
-/** Asks for a folder and starts its Overwatch. The new install's id, or null if the picker was
- * closed. */
-export function addInstall(): Promise<string | null> {
-  return invoke<string | null>("add_install");
+/** The shell's pickers: `install` asks for a folder and starts its Overwatch, answering the new
+ * install's id; `pak` asks for a mod's `.pak`, answering its path, which the Overwatch checks when
+ * the list is set. Null when the picker was closed. */
+export function choose(what: "install" | "pak"): Promise<string | null> {
+  return invoke<string | null>(what === "install" ? "add_install" : "pick_pak");
 }

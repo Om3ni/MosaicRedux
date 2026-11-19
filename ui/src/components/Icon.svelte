@@ -2,7 +2,7 @@
      amendment of 2026-11-19, item 6). Inline SVG, so no icon library is needed. Its colour is the
      text's around it. -->
 <script lang="ts" module>
-  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide";
+  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add";
 </script>
 
 <script lang="ts">
@@ -36,6 +36,12 @@
     <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" /><circle cx="12" cy="12" r="3" />
   {:else if name === "hide"}
     <path d="M3 3l18 18" /><path d="M10.6 5.1A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.7 17.7 0 0 1-3.1 4.1" /><path d="M6.6 6.6A17.6 17.6 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6" /><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2" />
+  {:else if name === "remove"}
+    <path d="M6 6l12 12" /><path d="M18 6 6 18" />
+  {:else if name === "grip"}
+    <circle cx="9" cy="6" r="1" /><circle cx="15" cy="6" r="1" /><circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="9" cy="18" r="1" /><circle cx="15" cy="18" r="1" />
+  {:else if name === "add"}
+    <path d="M12 5v14" /><path d="M5 12h14" />
   {:else if name === "restart"}
     <path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" />
   {/if}

@@ -49,6 +49,7 @@ use crate::protocol::{
     OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
     StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
+use crate::protocol::{ModListEditDiscarded, ModListResolved, ModListSet, ResolveModListParams, SetModListParams};
 use crate::protocol::{Capability, CapabilityFacts, CapabilityStatus, CaptureParams, Captured, Passwords, DeleteSlotParams, MountParams, Mounted, RestoreDismissed, SlotDeleted, Slots, WipeParams, Wiped};
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
@@ -60,6 +61,7 @@ use crate::standing_orders::Ports;
 use crate::vitals;
 
 mod lookout;
+mod outfitting;
 mod stowing;
 
 /// How often the watchkeeper looks when nothing asks it to.
@@ -89,6 +91,9 @@ enum Order {
     DeleteSlot(DeleteSlotParams, Reply<SlotDeleted>),
     Mount(MountParams, Reply<Mounted>),
     Wipe(WipeParams, Reply<Wiped>),
+    SetModList(SetModListParams, Reply<ModListSet>),
+    DiscardModListEdit(Reply<ModListEditDiscarded>),
+    ResolveModList(ResolveModListParams, Reply<ModListResolved>),
     /// Wakes it to see the stop flag.
     Wake,
 }
@@ -174,6 +179,18 @@ impl Orders {
 
     pub async fn wipe(&self, params: WipeParams) -> std::result::Result<Wiped, WireError> {
         self.ask(|reply| Order::Wipe(params, reply)).await
+    }
+
+    pub async fn set_mod_list(&self, params: SetModListParams) -> std::result::Result<ModListSet, WireError> {
+        self.ask(|reply| Order::SetModList(params, reply)).await
+    }
+
+    pub async fn discard_mod_list_edit(&self) -> std::result::Result<ModListEditDiscarded, WireError> {
+        self.ask(Order::DiscardModListEdit).await
+    }
+
+    pub async fn resolve_mod_list(&self, params: ResolveModListParams) -> std::result::Result<ModListResolved, WireError> {
+        self.ask(|reply| Order::ResolveModList(params, reply)).await
     }
 
     async fn ask<T>(&self, order: impl FnOnce(Reply<T>) -> Order) -> std::result::Result<T, WireError> {
@@ -306,6 +323,9 @@ struct Watchkeeper {
     archive_problem: Option<String>,
     /// What the watch sees of a running server, between looks (`lookout`).
     lookout: lookout::Lookout,
+    /// Why the queued mod-list edit couldn't be settled at the last try; cleared by one that
+    /// could (`outfitting`).
+    docket_problem: Option<String>,
 }
 
 impl Watchkeeper {
@@ -342,6 +362,7 @@ impl Watchkeeper {
             stowage_problem: None,
             archive_problem: None,
             lookout: lookout::Lookout::default(),
+            docket_problem: None,
         };
         keeper.refresh_orphans();
         keeper
@@ -411,6 +432,8 @@ impl Watchkeeper {
         // snapshot taken, before anything new (a restart's start) can begin at the next look.
         self.resume_stowage();
         self.settle_snapshot();
+        // Then the mod-list edit queued for this stop, once the files may be written.
+        self.settle_docket();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -1167,7 +1190,8 @@ impl Watchkeeper {
         let capabilities = self.capabilities(&troubles);
         let report = self.report_facts();
         let metrics = self.metrics_facts();
-        let reach = self.reach_facts();
+        let mod_list = self.mod_list_facts();
+        let reach = self.reach_facts(&mod_list);
         self.bulletin.revise(|snapshot| {
             snapshot.state = state;
             snapshot.reason = reason.map(str::to_string);
@@ -1189,6 +1213,7 @@ impl Watchkeeper {
             snapshot.report = report;
             snapshot.metrics = metrics;
             snapshot.reach = reach;
+            snapshot.mod_list = mod_list;
         });
     }
 
@@ -1510,6 +1535,15 @@ impl Watchkeeper {
             Order::Mount(params, reply) => {
                 let _ = reply.send(self.mount(params));
             }
+            Order::SetModList(params, reply) => {
+                let _ = reply.send(self.set_mod_list(params));
+            }
+            Order::DiscardModListEdit(reply) => {
+                let _ = reply.send(self.discard_mod_list_edit());
+            }
+            Order::ResolveModList(params, reply) => {
+                let _ = reply.send(self.resolve_mod_list(params));
+            }
             Order::Wipe(params, reply) => {
                 let _ = reply.send(self.wipe(params));
             }
@@ -1539,6 +1573,8 @@ impl Watchkeeper {
     /// each of the start's writes after. A failure is the result, with the record rolled back as
     /// it was before the start.
     fn begin_start(&mut self, restart: Option<&RestartRecord>) -> std::result::Result<StartRequested, WireError> {
+        // A mod-list edit queued for this stop goes in before the server boots and reads it.
+        self.settle_docket();
         let preflight = self.preflight()?;
         let restart_id = restart.map(|restart| restart.op_id.clone());
         if let Some((first, rest)) = preflight.refusals.split_first() {

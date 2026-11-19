@@ -40,10 +40,11 @@
   import type { Snapshot } from "../../bindings/Snapshot";
   import Controls from "./Controls.svelte";
   import Home from "./Home.svelte";
+  import Mods from "./Mods.svelte";
   import { capabilityLook, exitPhrase, stateLook } from "./presentation.ts";
   import Restore from "./Restore.svelte";
   import { tidings } from "./tidings.ts";
-  import { addInstall, installs, watch } from "./transport.ts";
+  import { choose, installs, watch } from "./transport.ts";
 
   let roster = $state<Roster | undefined>();
   let selected = $state<string | undefined>();
@@ -53,18 +54,9 @@
   let now = $state(Date.now());
   /** The operations this window asked for, whose outcomes it says when they end. */
   const asked = new Set<string>();
-  /** The screen shown, the window's own memory (`ui-spec.md` §1.1). Only Home is built so far. */
+  /** The screen shown, the window's own memory (`ui-spec.md` §1.1). Home and Mods are built so far. */
   let screen = $state("home");
   const NOT_BUILT = "not built yet";
-  const screens: RailEntry[] = [
-    { id: "home", label: "Home", icon: "home" },
-    { id: "mods", label: "Mods", icon: "mods", unavailable: NOT_BUILT },
-    { id: "saves", label: "Saves", icon: "saves", unavailable: NOT_BUILT },
-    { id: "logs", label: "Logs", icon: "logs", unavailable: NOT_BUILT },
-    { id: "rcon", label: "RCON", icon: "rcon", unavailable: NOT_BUILT },
-    { id: "settings", label: "Settings", icon: "settings", unavailable: NOT_BUILT },
-    { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
-  ];
   let stopWatching: (() => void) | undefined;
 
   const ticking = setInterval(() => (now = Date.now()), 1000);
@@ -82,6 +74,16 @@
   );
   const chosen = $derived(roster?.installs.find((known) => known.id === selected));
   const snapshot = $derived(connection.status === "connected" ? connection.snapshot : undefined);
+  // The Mods entry counts the edit queued for the next stop (`ui-spec.md` §1.1, the rail badge).
+  const screens: RailEntry[] = $derived([
+    { id: "home", label: "Home", icon: "home" },
+    { id: "mods", label: "Mods", icon: "mods", badge: snapshot?.mod_list.pending ? 1 : undefined },
+    { id: "saves", label: "Saves", icon: "saves", unavailable: NOT_BUILT },
+    { id: "logs", label: "Logs", icon: "logs", unavailable: NOT_BUILT },
+    { id: "rcon", label: "RCON", icon: "rcon", unavailable: NOT_BUILT },
+    { id: "settings", label: "Settings", icon: "settings", unavailable: NOT_BUILT },
+    { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
+  ]);
   const look = $derived(snapshot ? stateLook(snapshot.state) : stateLook("unknown"));
   const meta = $derived.by(() => {
     if (!snapshot) return connection.status === "connecting" ? "reaching the Overwatch" : "Overwatch not reachable";
@@ -128,7 +130,7 @@
   }
 
   async function add() {
-    const added = await run(addInstall, { ok: "Install added: its Overwatch is running" });
+    const added = await run(() => choose("install"), { ok: "Install added: its Overwatch is running" });
     if (added) await refresh(added);
   }
 
@@ -157,12 +159,12 @@
   <div class={content}>
   {#if snapshot}
     <main class={columns}>
-      {#if client && snapshot.state === "stopped" && snapshot.last_exit?.restore_offer === "open"}
+      {#if client && screen === "home" && snapshot.state === "stopped" && snapshot.last_exit?.restore_offer === "open"}
         {#key snapshot.last_exit.observed}
           <div class={wide}><Restore {client} {snapshot} /></div>
         {/key}
       {/if}
-      {#if client}<Home {client} {snapshot} {now} />{/if}
+      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client}<Home {client} {snapshot} {now} />{/if}
     </main>
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>

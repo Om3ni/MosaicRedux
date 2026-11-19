@@ -1,0 +1,226 @@
+//! Outfitting: the mod list as the window edits it (`conan-mods.md`, A4.1's contract). An edit
+//! is the whole list, made from a base. It's written while nothing runs from the install, and
+//! otherwise kept in the docket until the next stop, then written if the file still holds its
+//! base, dropped if the file already holds it, or put to the user as a conflict. The server
+//! reads `modlist.txt` only at boot, and owns it while it runs (`CLAUDE.md` §4).
+
+use std::path::PathBuf;
+
+use mosaic_core::conduit::Error as WireError;
+use serde_json::json;
+
+use super::{Watchkeeper, ledger_fine};
+use crate::calendar::Ticks;
+use crate::docket::{self, Docket};
+use crate::ledger::RestartStage;
+use crate::modlist::{self, Kind, Listing, Refusal, Settling};
+use crate::os::file;
+use crate::protocol::{
+    EditApplies, ModLineFacts, ModListEditDiscarded, ModListFacts, ModListKeep, ModListResolved, ModListSet, PendingModList, ResolveModListParams,
+    SetModListParams, code,
+};
+use crate::reckoning::Verdict;
+
+type Answer<T> = std::result::Result<T, WireError>;
+
+impl Watchkeeper {
+    /// Whether the server's own files may be written now: exactly when the world may be touched,
+    /// and also between a restart's verified stop and its start, which is when a queued edit
+    /// meant for "the next stop" belongs (`conan-mods.md`, amendment of 2026-11-18, item 2).
+    pub(super) fn may_write_server_files(&self) -> std::result::Result<(), &'static str> {
+        match self.may_touch_world(None) {
+            Err(code::RESTARTING) if self.between_restart() => Ok(()),
+            other => other,
+        }
+    }
+
+    /// A restart whose stop is verified and whose start hasn't begun, with nothing else on
+    /// record and no server running.
+    fn between_restart(&self) -> bool {
+        let Ok(ledger) = ledger_fine(&self.ledger) else { return false };
+        let stopped = ledger.restart.as_ref().is_some_and(|restart| restart.stage == RestartStage::Stopped);
+        stopped && ledger.run.is_none() && ledger.operation.is_none() && ledger.stop.is_none() && ledger.stowage.is_none() && self.verdict.beneath() == &Verdict::Stopped
+    }
+
+    pub(super) fn set_mod_list(&mut self, params: SetModListParams) -> Answer<ModListSet> {
+        ledger_fine(&self.ledger).map_err(super::refusal)?;
+        let listing = modlist::listing(&self.install).map_err(|error| error.wire().clone())?;
+        if params.base != listing.base {
+            return Err(WireError::new(code::MODLIST_CHANGED, "modlist.txt changed since this list was shown; the window shows it as it is now"));
+        }
+        let queued = docket::read(&self.quarters).map_err(|error| error.wire().clone())?;
+        // Lines already listed, in the file or in the queued edit, are kept even when missing.
+        let mut known = listing.entries.clone();
+        if let Some(queued) = &queued {
+            known.extend(queued.paths.iter().map(|path| modlist::Entry { line: 0, path: path.clone() }));
+        }
+        let paths = modlist::check(&known, &params.paths).map_err(refused_line)?;
+        if self.may_write_server_files().is_ok() {
+            let kept = self.write_mod_list(&listing, &paths, "the window")?;
+            docket::clear(&self.quarters).map_err(|error| error.wire().clone())?;
+            return Ok(ModListSet { written: true, kept });
+        }
+        let docket = Docket { base: listing.base, paths, queued_at: Ticks::now().to_string(), conflict: None };
+        docket::write(&self.quarters, &docket).map_err(|error| error.wire().clone())?;
+        self.record("mod_list_queued", json!({"lines": docket.paths.len()}));
+        Ok(ModListSet { written: false, kept: None })
+    }
+
+    pub(super) fn discard_mod_list_edit(&mut self) -> Answer<ModListEditDiscarded> {
+        let Some(queued) = docket::read(&self.quarters).map_err(|error| error.wire().clone())? else {
+            return Err(WireError::new(code::NO_MODLIST_EDIT, "No mod-list edit is queued"));
+        };
+        docket::clear(&self.quarters).map_err(|error| error.wire().clone())?;
+        self.record("mod_list_edit_discarded", json!({"lines": queued.paths.len()}));
+        Ok(ModListEditDiscarded { paths: shown(&queued.paths) })
+    }
+
+    pub(super) fn resolve_mod_list(&mut self, params: ResolveModListParams) -> Answer<ModListResolved> {
+        let queued = docket::read(&self.quarters).map_err(|error| error.wire().clone())?;
+        let Some(queued) = queued.filter(|queued| queued.conflict.is_some()) else {
+            return Err(WireError::new(code::NO_MODLIST_EDIT, "No mod-list conflict is waiting"));
+        };
+        match params.keep {
+            ModListKeep::File => {
+                docket::clear(&self.quarters).map_err(|error| error.wire().clone())?;
+                self.record("mod_list_conflict_resolved", json!({"kept": "file"}));
+                Ok(ModListResolved { written: false })
+            }
+            ModListKeep::Yours => {
+                // Yours, made again from the file as it is now.
+                let listing = modlist::listing(&self.install).map_err(|error| error.wire().clone())?;
+                self.record("mod_list_conflict_resolved", json!({"kept": "yours"}));
+                if self.may_write_server_files().is_ok() {
+                    self.write_mod_list(&listing, &queued.paths, "a conflict, kept as yours")?;
+                    docket::clear(&self.quarters).map_err(|error| error.wire().clone())?;
+                    return Ok(ModListResolved { written: true });
+                }
+                let again = Docket { base: listing.base, conflict: None, ..queued };
+                docket::write(&self.quarters, &again).map_err(|error| error.wire().clone())?;
+                Ok(ModListResolved { written: false })
+            }
+        }
+    }
+
+    /// At each look, and before every start: a queued edit is settled once the server's files may
+    /// be written. A problem is noted once, kept for the snapshot, and the edit stays queued.
+    pub(super) fn settle_docket(&mut self) {
+        if self.may_write_server_files().is_err() {
+            return;
+        }
+        let outcome = self.try_settle_docket();
+        if let Err(error) = &outcome
+            && self.docket_problem.as_deref() != Some(error.message.as_str())
+        {
+            self.memoir.note(format!("watchkeeper: the queued mod list couldn't be settled: {}", error.message));
+        }
+        self.docket_problem = outcome.err().map(|error| error.message);
+    }
+
+    fn try_settle_docket(&mut self) -> Answer<()> {
+        let Some(queued) = docket::read(&self.quarters).map_err(|error| error.wire().clone())? else { return Ok(()) };
+        if queued.conflict.is_some() {
+            return Ok(());
+        }
+        let listing = modlist::listing(&self.install).map_err(|error| error.wire().clone())?;
+        match modlist::settling(&queued.base, &queued.paths, &listing) {
+            Settling::Write => {
+                self.write_mod_list(&listing, &queued.paths, "the queued edit, at the stop")?;
+                docket::clear(&self.quarters).map_err(|error| error.wire().clone())?;
+            }
+            Settling::Already => {
+                docket::clear(&self.quarters).map_err(|error| error.wire().clone())?;
+                self.record("mod_list_edit_already_there", json!({"lines": queued.paths.len()}));
+            }
+            Settling::Conflict => {
+                let file: Vec<PathBuf> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
+                let conflict = Docket { conflict: Some(file), ..queued };
+                docket::write(&self.quarters, &conflict).map_err(|error| error.wire().clone())?;
+                self.record("mod_list_conflict", json!({"queued": conflict.paths.len(), "file": listing.entries.len()}));
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes the list, after keeping the file it replaces. Only ever called once
+    /// `may_write_server_files` has answered.
+    fn write_mod_list(&mut self, listing: &Listing, paths: &[PathBuf], why: &str) -> Answer<Option<String>> {
+        let target = self.install.modlist();
+        let kept = if listing.base == modlist::ABSENT {
+            // The server's own `Mods` folder, made if an install has none yet.
+            if let Some(folder) = target.parent() {
+                std::fs::create_dir_all(folder).map_err(|error| crate::error::Error::file(crate::error::Code::ModlistUnreadable, "create", folder, &error).wire().clone())?;
+            }
+            None
+        } else {
+            let old = std::fs::read(&target).map_err(|error| crate::error::Error::file(crate::error::Code::ModlistUnreadable, "read", &target, &error).wire().clone())?;
+            // The file changed between the listing and now: never write over what wasn't checked.
+            if modlist::base_of(&old) != listing.base {
+                return Err(WireError::new(code::MODLIST_CHANGED, "modlist.txt changed while it was being written; nothing was written"));
+            }
+            Some(docket::keep_replaced(&self.quarters, &old, Ticks::now()).map_err(|error| error.wire().clone())?)
+        };
+        file::replace(&target, &modlist::render(paths)).map_err(|error| error.wire().clone())?;
+        let kept = kept.map(|path| path.display().to_string());
+        self.record("mod_list_written", json!({"lines": paths.len(), "why": why, "kept": kept}));
+        Ok(kept)
+    }
+
+    /// The mod list for the snapshot: the file's lines, whether each resolves and, for a run
+    /// that's Running, whether it mounted; the queued edit; what an edit now would do.
+    pub(super) fn mod_list_facts(&self) -> ModListFacts {
+        let applies = if self.may_write_server_files().is_ok() { EditApplies::Now } else { EditApplies::AtNextStop };
+        let mounted: Option<Vec<String>> = self
+            .tail
+            .as_ref()
+            .filter(|_| self.watched.is_some() && matches!(self.verdict.beneath(), Verdict::Running))
+            .map(|tail| tail.mounted().iter().map(|path| path.to_lowercase()).collect())
+            .filter(|mounted: &Vec<String>| !mounted.is_empty());
+        let described = |paths: &[PathBuf]| paths.iter().map(|path| line_facts(path, mounted.as_deref())).collect::<Vec<_>>();
+        let (pending, pending_problem) = match docket::read(&self.quarters) {
+            Ok(queued) => (
+                queued.map(|queued| PendingModList { lines: described(&queued.paths), queued_at: queued.queued_at, conflict: queued.conflict.as_deref().map(described) }),
+                self.docket_problem.clone(),
+            ),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let listing = match modlist::listing(&self.install) {
+            Ok(listing) => listing,
+            Err(error) => return ModListFacts { lines: Vec::new(), base: None, problem: Some(error.to_string()), applies, pending, pending_problem },
+        };
+        let file: Vec<PathBuf> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
+        let lines = described(&file);
+        ModListFacts { lines, base: Some(listing.base), problem: None, applies, pending, pending_problem }
+    }
+}
+
+/// One line as the snapshot describes it: its name, its Workshop item, whether its file can be
+/// read and, for a run that's Running, whether it mounted.
+fn line_facts(path: &std::path::Path, mounted: Option<&[String]>) -> ModLineFacts {
+    let shown = path.display().to_string();
+    ModLineFacts {
+        name: modlist::shown_name(path),
+        workshop_id: match modlist::kind(path) {
+            Kind::Workshop(id) => Some(id),
+            Kind::Local => None,
+        },
+        problem: modlist::resolve(path).err().map(|why| why.code().to_string()),
+        mounted: mounted.map(|mounted| mounted.contains(&shown.to_lowercase())),
+        path: shown,
+    }
+}
+
+fn shown(paths: &[PathBuf]) -> Vec<String> {
+    paths.iter().map(|path| path.display().to_string()).collect()
+}
+
+fn refused_line(refusal: Refusal) -> WireError {
+    let (why, line, message) = match refusal {
+        Refusal::NotAbsolute(line) => ("not_absolute", line, "isn't a full path"),
+        Refusal::NotAPak(line) => ("not_a_pak", line, "isn't a .pak file"),
+        Refusal::Twice(line) => ("twice", line, "is listed twice"),
+        Refusal::Unresolved("missing", line) => ("missing", line, "doesn't exist"),
+        Refusal::Unresolved(why, line) => (why, line, "can't be read"),
+    };
+    WireError::new(code::MODLIST_LINE_REFUSED, format!("{line} {message}")).with("line", &line).with("why", why)
+}

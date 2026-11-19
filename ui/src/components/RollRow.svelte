@@ -4,7 +4,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  import { hint, rollActions, rollBody, rollDetail, rollHead, rollName, rollRow, rollRowBiting } from "../theme/base.css.ts";
+  import { hint, rollActions, rollBody, rollDetail, rollHead, rollLead, rollName, rollRow, rollRowBiting } from "../theme/base.css.ts";
   import Tag, { type TagItem } from "./Tag.svelte";
 
   type Props = {
@@ -14,13 +14,16 @@
     detail?: string;
     hintText?: string;
     biting?: boolean;
+    /** Before the body: a position, a handle. */
+    lead?: Snippet;
     actions?: Snippet;
   };
 
-  let { name, tags = [], detail, hintText, biting = false, actions }: Props = $props();
+  let { name, tags = [], detail, hintText, biting = false, lead, actions }: Props = $props();
 </script>
 
 <div class={[rollRow, biting && rollRowBiting]}>
+  {#if lead}<div class={rollLead}>{@render lead()}</div>{/if}
   <div class={rollBody}>
     <div class={rollHead}>
       <span class={rollName}>{name}</span>
