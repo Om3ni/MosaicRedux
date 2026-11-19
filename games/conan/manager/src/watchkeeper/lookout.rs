@@ -134,8 +134,8 @@ impl Watchkeeper {
 
     /// The join and admin passwords, read from the server's settings when asked.
     pub(super) fn passwords(&mut self) -> std::result::Result<Passwords, WireError> {
-        let read = |key: &str| crate::charter::read(&self.install, key).map_err(|error| error.wire().clone());
-        Ok(Passwords { join: read("ServerPassword")?, admin: read("AdminPassword")? })
+        let read = |key| crate::charter::read(&self.install, key).map_err(|error| error.wire().clone());
+        Ok(Passwords { join: read(crate::charter::JOIN_PASSWORD)?, admin: read(crate::charter::ADMIN_PASSWORD)? })
     }
 
 }

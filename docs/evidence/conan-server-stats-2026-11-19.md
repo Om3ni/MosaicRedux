@@ -82,3 +82,20 @@ The user started the DSL test install from Funcom's Dedicated Server Launcher af
 - **The server query** answered on 27015 (A2S_INFO max players 40; A2S_PLAYER 0 players, after
   the user had left). Player names are still *verify*: a query with someone connected.
 - Other map paths (a modded map) aren't observed: *verify* when step A7 opens.
+
+## 6. Updated 2026-11-19, later: where the join password lives
+
+Read with `grep` on the two installs' `Saved\Config\WindowsServer` inis, values masked, and the
+frozen app's field table (`src-tauri/src/games/conan.rs`, read only).
+
+- **The main install (`C:\Mosaic\ConanExilesDedicatedServer`):** `Engine.ini` `[OnlineSubsystem]`
+  holds `ServerName=` and a non-empty `ServerPassword=`; `ServerSettings.ini` `[ServerSettings]`
+  holds an **empty** `ServerPassword=`.
+- **The DSL test install:** `Engine.ini` `[OnlineSubsystem]` holds `ServerName=` and no
+  `ServerPassword`; `ServerSettings.ini` has none either (an open server).
+- **The frozen app** reads and writes the join password as `Engine.ini` `ServerPassword`, and the
+  admin password as `ServerSettings.ini` `AdminPassword`; the user joined its servers with that
+  password.
+- So the join password is `Engine.ini`'s. Step A5 first read `ServerSettings.ini`'s empty key,
+  which would have shown the main server as open: corrected the same night (`charter.rs`). Which
+  one the server honours when both hold a value is *verify*.

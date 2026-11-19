@@ -489,7 +489,7 @@ pub struct ModsFacts {
     pub problem: Option<String>,
 }
 
-/// The join and admin passwords from the server's `ServerSettings.ini`, for the window to show
+/// The join and admin passwords from the server's inis (`charter`), for the window to show
 /// on request. Null: none is set. Secrets: never in a snapshot, never logged (`CLAUDE.md` §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]

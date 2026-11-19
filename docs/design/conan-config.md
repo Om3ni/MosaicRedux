@@ -186,3 +186,67 @@ refuses Start, as the rest of the file's are; never the default.
 ```json
 { "format": 1, "ports": { "game": 7777, "query": 27015 }, "archive_keep": 50 }
 ```
+
+## Amendment — user decisions, 2026-11-19: step A7 opening, Home's Essentials and Network & RCON
+
+Drafted overnight by the engineer; the user accepted every recommendation the next morning
+("Im good with all recommendations"), and replaced item 2's map paths with map mods. Each item
+below is marked Decided. Evidence: `../evidence/conan-essentials-2026-11-19.md` (where every
+field lives) and the float check below. The rest of this doc (fidelity, queued edits, conflicts
+that ask, reads that never fail open) applies unchanged.
+
+### The fields, in the original's order
+
+| Panel | Field | Stored in | Kind |
+|---|---|---|---|
+| Essentials | Server name | `Engine.ini` `[OnlineSubsystem]` `ServerName` | text |
+| Essentials | Join password | `Engine.ini` `[OnlineSubsystem]` `ServerPassword` | secret, masked with an unhide; empty = open |
+| Essentials | Max players | Mosaic's `settings.json`, passed as `-MaxPlayers=` | integer |
+| Essentials | Map | Mosaic's `settings.json`, passed as the first argument | choice |
+| Essentials | Region | `ServerSettings.ini` `[ServerSettings]` `serverRegion` | choice, 0–5 |
+| Essentials | Admin password | `ServerSettings.ini` `[ServerSettings]` `AdminPassword` | secret |
+| Essentials | PvP | `ServerSettings.ini` `[ServerSettings]` `PVPEnabled` | switch |
+| Network & RCON | Game port, query port | Mosaic's `settings.json` (already), `-Port=`/`-QueryPort=` | integer |
+| Network & RCON | Bind IP (multihome) | Mosaic's `settings.json`, ` -MULTIHOME=` only when set | IPv4 or blank |
+| Network & RCON | RCON switch, port, password | `Game.ini` `[RconPlugin]` `RconEnabled`, `RconPort`, `RconPassword` | switch, integer, secret |
+
+Ini fields follow this doc: absorbed at read, written only while Stopped, queued with their base
+while it runs, conflicts ask. Launch-argument fields are Mosaic's own and take effect at the next
+start, never written into a game file (`CLAUDE.md` §12).
+
+### Open decisions
+
+1. Decided: **Max players, map and bind IP are Mosaic's own settings** in `settings.json`, passed on the
+   command line, since no ini key for them is observed. If a live check later finds
+   an ini key the server honours, this is amended with that evidence.
+2. Decided (user, 2026-11-19), replacing the recommendation of a map path: **a modded map is
+   added as a mod, and every map mod becomes a choice in the Map dropdown** beside Exiled Lands
+   (`/Game/Maps/ConanSandbox/ConanSandbox`). A map mod that isn't the chosen map is **scrubbed
+   from `modlist.txt` and kept in the server's mods folder**, so it's still there to choose
+   later. Like every `modlist.txt` change, the scrub is made only while the server is Stopped,
+   and queued while it runs. Siptah's separate path is shown only if a live check shows the
+   server still loads it on its own. *Verify* before it's built (step A4's mod list): how a mod
+   is recognised as a map mod, and the map path it gives for the first argument, both read from
+   the mod's own files; never guessed from its name.
+3. Decided: **Region** offers Funcom's launcher's list, 0 Europe to 5 Japan, and shows any other number
+   the file holds as itself, never rewritten.
+4. Decided: **The join password is written to `Engine.ini` only.** `ServerSettings.ini`'s empty
+   `ServerPassword=` is left as found. Which one the server honours when both hold a
+   value is a live check before A7 writes either.
+5. Decided: **R2, the float comparison** (amendment of 2026-10-25). From the two installs' files
+   (what was typed before the server rewrote each value isn't observed: the left side is inferred):
+
+   | Found in the file, beside the value it most likely was | float32 distance | Class |
+   |---|---|---|
+   | `0.1` → `0.100000001`, `1.1` → `1.10000002`, `0.15` → `0.150000006` | 0 ULP: the same float32, printed to 9 digits | A |
+   | `0.5` → `0.50000006`, `1` → `0.99999994` | 1 ULP: a different float32 | B |
+
+   A key the server has written with a decimal point is a float key, and two values of a
+   float key compare equal when their float32 values are equal (class A) or 1 ULP apart (class
+   B). Every other key, and every key never seen with a decimal, compares by its bytes. **What
+   it could hide:** a deliberate edit of exactly 1 ULP (for `0.5`, typing `0.50000006`), which
+   no field in the window can produce at the precision it shows. **Before it's built,** a live
+   check on the DSL install: set a known float key to `0.5` while Stopped, run, stop cleanly,
+   and read what the server wrote, so class B is seen happening, not inferred from two files.
+6. Decided: **Where the panels go:** Home's left column, as the original; the full settings screen
+   (every key, the raw view) stays the Settings screen's.
