@@ -4,7 +4,7 @@
 //! are bounded).
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub struct Rolling {
@@ -20,20 +20,34 @@ pub struct Rolling {
 impl Rolling {
     pub fn open(dir: &Path, stem: &'static str, ext: &'static str, max_bytes: u64, keep: usize) -> io::Result<Rolling> {
         let current = dir.join(format!("{stem}.{ext}"));
-        let file = OpenOptions::new().create(true).append(true).open(&current)?;
-        let size = file.metadata()?.len();
+        let mut file = OpenOptions::new().create(true).read(true).append(true).open(&current)?;
+        let mut size = file.metadata()?.len();
+        // A writer ended mid-line (a process killed, a power cut) left no newline: end that line
+        // here, so it stays alone and the entries after it still read as lines of their own.
+        if size > 0 {
+            let mut last = [0u8; 1];
+            file.seek(SeekFrom::Start(size - 1))?;
+            file.read_exact(&mut last)?;
+            if last[0] != b'\n' {
+                file.write_all(b"\n")?;
+                size += 1;
+            }
+        }
         Ok(Rolling { dir: dir.to_path_buf(), stem, ext, max_bytes, keep: keep.max(1), file, size })
     }
 
-    /// Appends one line and its newline, rolling over first if it wouldn't fit. A line longer
-    /// than `max_bytes` gets a file of its own.
+    /// Appends one line and its newline in a single write, rolling over first if it wouldn't
+    /// fit. A line longer than `max_bytes` gets a file of its own. One write, so a writer
+    /// killed between the line and its newline can't leave the next entry glued onto it.
     pub fn append(&mut self, line: &str) -> io::Result<()> {
         let bytes = line.len() as u64 + 1;
         if self.size > 0 && self.size + bytes > self.max_bytes {
             self.roll()?;
         }
-        self.file.write_all(line.as_bytes())?;
-        self.file.write_all(b"\n")?;
+        let mut whole = String::with_capacity(line.len() + 1);
+        whole.push_str(line);
+        whole.push('\n');
+        self.file.write_all(whole.as_bytes())?;
         self.file.flush()?;
         self.size += bytes;
         Ok(())
@@ -93,6 +107,24 @@ mod tests {
         // Reopening carries on in the current file, which holds "gggg\n".
         let reopened = Rolling::open(&dir, "memoir", "log", 10, 3).expect("reopen");
         assert_eq!(reopened.size, 5);
+        fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[test]
+    fn a_line_left_without_its_newline_is_ended_before_the_next_entry() {
+        let dir = std::env::temp_dir().join(format!("mosaic-rolling-torn-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("scratch");
+        fs::write(dir.join("journal.jsonl"), "{\"a\":1}\n{\"b\":").expect("a torn line");
+        let mut journal = Rolling::open(&dir, "journal", "jsonl", 1_000, 2).expect("open");
+        journal.append("{\"c\":3}").expect("append");
+        let text = fs::read_to_string(journal.path(0)).expect("read");
+        assert_eq!(text, "{\"a\":1}\n{\"b\":\n{\"c\":3}\n");
+        assert_eq!(journal.size, text.len() as u64);
+        drop(journal);
+        // A file that ends cleanly gets nothing added.
+        let reopened = Rolling::open(&dir, "journal", "jsonl", 1_000, 2).expect("reopen");
+        assert_eq!(reopened.size, text.len() as u64);
         fs::remove_dir_all(dir).expect("clean up");
     }
 }
