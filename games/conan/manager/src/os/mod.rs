@@ -7,6 +7,7 @@
 //! so they live here, written to move to `core/` as a file move when a second game needs them
 //! (`CLAUDE.md` §5).
 
+pub mod adapters;
 pub mod clock;
 pub mod endpoint;
 pub mod file;

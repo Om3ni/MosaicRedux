@@ -2,10 +2,14 @@
 import type { Activity } from "./Activity";
 import type { AssayFacts } from "./AssayFacts";
 import type { Can } from "./Can";
+import type { CapabilityFacts } from "./CapabilityFacts";
 import type { ExitFacts } from "./ExitFacts";
 import type { LedgerFacts } from "./LedgerFacts";
+import type { MetricsFacts } from "./MetricsFacts";
 import type { OrphanFacts } from "./OrphanFacts";
 import type { OverwatchInfo } from "./OverwatchInfo";
+import type { ReachFacts } from "./ReachFacts";
+import type { ReportFacts } from "./ReportFacts";
 import type { RestartFacts } from "./RestartFacts";
 import type { ServerFacts } from "./ServerFacts";
 import type { StartFacts } from "./StartFacts";
@@ -85,4 +89,24 @@ orphan_problems: Array<string>,
  * Records the Overwatch couldn't keep (its memoir or journal), or a ledger change it can't
  * yet write: an incomplete history, said out loud.
  */
-record_failures: Array<string>, can: Can, };
+record_failures: Array<string>, 
+/**
+ * What the Overwatch can do for this install now, each as it stands, for the window's
+ * status strip (`ui-spec.md`, amendment of 2026-11-19, item 4).
+ */
+capabilities: Array<CapabilityFacts>, 
+/**
+ * What the managed run says about itself in its log (`sitrep`); null with no run bound to a
+ * log, or before its startup report.
+ */
+report: ReportFacts | null, 
+/**
+ * The managed run's live readings; null with no run watched (`conan-dev-workflow.md`, A5
+ * decisions of 2026-11-19).
+ */
+metrics: MetricsFacts | null, 
+/**
+ * How players reach the server and what it runs: never a secret (the passwords are a
+ * method of their own, `passwords`).
+ */
+reach: ReachFacts, can: Can, };

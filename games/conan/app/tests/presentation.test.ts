@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
-import { exitLook, exitPhrase, restoreWords, snapshotWords, stateLook } from "../src/presentation.ts";
+import { exitLook, exitPhrase, originWords, stateLook, underWayWords } from "../src/presentation.ts";
 
 const STATES: readonly State[] = ["unknown", "stopped", "starting", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
@@ -34,12 +34,23 @@ test("inside a sentence, only the first letter is lowered", () => {
   assert.equal(exitPhrase("crashed"), "crashed");
 });
 
-test("a snapshot and a restore offer are said as they stand", () => {
-  assert.equal(snapshotWords("pending"), "pending");
-  assert.equal(snapshotWords({ taken: "after-stop x" }), "taken: after-stop x");
-  assert.equal(snapshotWords({ failed: "no world" }), "not taken: no world");
-  assert.equal(restoreWords("open"), "offered");
-  assert.equal(restoreWords({ restored: "slot base" }), "restored: slot base");
-  assert.equal(restoreWords("started"), "closed: the server was started");
-  assert.equal(restoreWords("dismissed"), "dismissed");
+test("a run says where it came from, and a foreign one is never called managed", () => {
+  assert.equal(originWords("spawned"), "started by Mosaic");
+  assert.match(originWords("adopted"), /outside Mosaic/);
+  assert.match(originWords(null), /not managed/);
+});
+
+test("the operation under way is said in plain words, without its op id", () => {
+  const ports = { game: 7787, query: 27025 };
+  const stop = { op_id: "stop-1", requested_at: "t", acknowledged: false, forced: null, scuttle: false };
+  assert.deepEqual(underWayWords({ stop: null, start: null, restart: null }), []);
+  assert.deepEqual(underWayWords({ stop, start: null, restart: null }), ["Stopping: waiting for the server to take the request"]);
+  assert.deepEqual(underWayWords({ stop: { ...stop, acknowledged: true }, start: null, restart: null }), ["Stopping: the server is saving and shutting down"]);
+  assert.deepEqual(underWayWords({ stop: { ...stop, forced: "t", scuttle: true }, start: null, restart: null }), ["Scuttled: waiting for the process to end"]);
+  const start = { op_id: "start-1", requested_at: "t", stage: "spawning" as const, ports };
+  assert.deepEqual(underWayWords({ stop: null, start, restart: null }), ["Starting: launching the server, ports 7787/27025"]);
+  const restart = { op_id: "restart-1", requested_at: "t", stage: "stopping" as const, stop: "stop-1", start: null };
+  const said = underWayWords({ stop, start: null, restart });
+  assert.equal(said[0], "Restart: stopping the server first");
+  assert.ok(said.every((line) => !line.includes("-1")));
 });

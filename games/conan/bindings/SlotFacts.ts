@@ -4,4 +4,10 @@ import type { Manifest } from "./Manifest";
 /**
  * A slot: its folder name and its manifest.
  */
-export type SlotFacts = { name: string, manifest: Manifest, };
+export type SlotFacts = { name: string, manifest: Manifest, 
+/**
+ * Its world may be from another server build than the installed one, or a build isn't
+ * known: a mount asks for `accept_other_build` (saves §4.2). Reported, so no window works
+ * it out (`ui-spec.md` §0.1).
+ */
+other_build: boolean, };

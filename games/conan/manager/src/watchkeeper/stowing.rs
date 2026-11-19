@@ -290,14 +290,15 @@ impl Watchkeeper {
     pub(super) fn slots(&mut self) -> Answer<Slots> {
         let hold = Hold::of(&self.install);
         let listing = hold.list().map_err(|error| error.wire().clone())?;
+        let installed = hold.server_build();
         Ok(Slots {
             folder: hold.dir().display().to_string(),
-            slots: listing.slots.iter().map(SlotFacts::from).collect(),
+            slots: listing.slots.iter().map(|slot| SlotFacts::of(slot, installed.as_deref())).collect(),
             incomplete: listing.incomplete,
             not_slots: listing.unreadable.into_iter().map(|(name, problem)| NotASlot { name, problem }).collect(),
             conan_backups: listing.conan_backups.iter().map(ConanBackupFacts::from).collect(),
             archive: listing.archive.iter().map(ConanBackupFacts::from).collect(),
-            server_build: hold.server_build(),
+            server_build: installed,
         })
     }
 
@@ -311,7 +312,8 @@ impl Watchkeeper {
             .capture(&params.name, Trigger::Manual, &op_id, verified_stop, || census::world_occupied(install))
             .map_err(|error| error.wire().clone())?;
         self.record("slot_captured", json!({"op_id": op_id, "slot": slot.name, "check": slot.manifest.check}));
-        Ok(Captured { slot: SlotFacts::from(&slot) })
+        let installed = Hold::of(&self.install).server_build();
+        Ok(Captured { slot: SlotFacts::of(&slot, installed.as_deref()) })
     }
 
     pub(super) fn delete_slot(&mut self, params: DeleteSlotParams) -> Answer<SlotDeleted> {
@@ -394,7 +396,8 @@ impl Watchkeeper {
             self.memoir.note(format!("watchkeeper: mount {}'s prepared copy couldn't be removed: {error}", halted.op_id));
         }
         self.unclean = None;
-        Ok(Mounted { op_id, source: source.describe(), source_check, before: before.as_ref().map(SlotFacts::from) })
+        let installed = hold.server_build();
+        Ok(Mounted { op_id, source: source.describe(), source_check, before: before.as_ref().map(|slot| SlotFacts::of(slot, installed.as_deref())) })
     }
 
     /// The checks made before a mount moves anything: the source copied beside the world and
@@ -415,7 +418,7 @@ impl Watchkeeper {
         }
         let installed = hold.server_build();
         let other_build = match source {
-            Source::Slot(_) => prepared.server_build.is_none() || installed.is_none() || prepared.server_build != installed,
+            Source::Slot(_) => crate::hold::other_build(prepared.server_build.as_deref(), installed.as_deref()),
             Source::ConanBackup(_) | Source::Archived(_) => prepared.upgrade,
         };
         if other_build && !params.accept_other_build {
@@ -499,7 +502,8 @@ impl Watchkeeper {
                 Err(error) => problems.push(error.to_string()),
             }
         }
-        Ok(Wiped { op_id, before: before.as_ref().map(SlotFacts::from), rolling_backups_deleted: deleted, problems })
+        let installed = hold.server_build();
+        Ok(Wiped { op_id, before: before.as_ref().map(|slot| SlotFacts::of(slot, installed.as_deref())), rolling_backups_deleted: deleted, problems })
     }
 }
 

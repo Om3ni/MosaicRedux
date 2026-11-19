@@ -606,6 +606,13 @@ impl Hold {
     }
 }
 
+/// Whether a world saved under `saved_under` may be from another server build than `installed`:
+/// either differs, or either isn't known (saves §4.2). The one rule the mount's check and the
+/// listing's per-row warning both read.
+pub fn other_build(saved_under: Option<&str>, installed: Option<&str>) -> bool {
+    saved_under.is_none() || installed.is_none() || saved_under != installed
+}
+
 /// A slot name made safe as one path segment: the PZ app's rule (`sanitize_slot_name`, tag
 /// `pz-frozen`). Characters Windows forbids become `_`; surrounding dots and spaces go; an
 /// empty result is no name. A staging folder's leading dot can never survive it.

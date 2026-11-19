@@ -372,3 +372,22 @@ memory-pressure readings and warning filter.
 
 **`CLAUDE.md`:** no §11 regression case changes. §8 and §13 name Deploy(t) as an external tool,
 which amendment 4 retires; the wording is the user's to change.
+
+### The Server and Metrics panels, step A5 (user, 2026-11-19)
+
+Decided on the evidence in `docs/evidence/conan-server-stats-2026-11-19.md`, refining decision 22:
+
+1. **Two panels on Home** (user): **Server** for what the server is and how to reach it; **Metrics**
+   for the live readings: players, FPS, memory and CPU.
+2. **Metrics come from the server's own status report**, every 60 s, shown with its age; memory
+   and CPU also from the Overwatch's own reading of the process, every look, each labelled by its
+   source, since they don't measure the same thing. What each of the report's `Mem` and `CPU`
+   fields means is *verify* against the Overwatch's reading on a live run before any label
+   claims it.
+3. **Player names from Steam's server query (A2S) on the query port,** *verify* on a live run;
+   until it's proven the panel shows the count and says names aren't available yet. Rebuilding
+   the list from the log's join and leave lines was declined: leaves aren't named.
+4. **Server:** its name, map and max players as the startup report gives them (what the server
+   is running); the local connect address; the public one fetched only on a button press; the
+   join and admin passwords masked, each with an unhide and a copy (user: "someone somewhere will
+   stream their information out"); the mods: how many, which mounted and which failed.

@@ -29,3 +29,16 @@ export async function run<T>(work: () => Promise<T>, said: Said = {}, shown: Toa
   if (said.ok !== undefined) shown.say("ok", said.ok);
   return result;
 }
+
+/** Puts `text` on the clipboard and says so; a clipboard the system refuses is said, never thrown,
+ * since it's this machine's, not a defect. What was copied is named, never shown: it may be a
+ * secret (`CLAUDE.md` §8). */
+export async function copy(text: string, what: string, shown: Toasts = toasts): Promise<void> {
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch (failure) {
+    shown.say("warn", `Couldn't copy the ${what}: ${String(failure)}`);
+    return;
+  }
+  shown.say("ok", `Copied the ${what}`);
+}

@@ -146,6 +146,10 @@ export const pillDotPulse = styleVariants({
   quiet: {},
 });
 export const pillMeta = style({ color: vars.text.textFaint, fontWeight: 500, fontSize: "11px", marginLeft: "4px" });
+/** The state's word: uppercase, as PZ's pill has it ("STOPPED"; `ui-spec.md` §11 item 7). */
+export const pillLabel = style({ textTransform: "uppercase" });
+/** The pill's pending segment, after its meta (`ui-spec.md` §4, U2): in `info`, whatever the state's tone. */
+export const pillPending = style({ color: vars.info.base, fontWeight: 600, fontSize: "11px", marginLeft: "4px" });
 
 // ---- buttons ---------------------------------------------------------------------------
 
@@ -245,26 +249,6 @@ export const panelFoot = style({
   padding: "10px 14px",
   borderTop: `1px solid ${vars.surface.borderSoft}`,
 });
-
-// ---- facts: a grid of named values -----------------------------------------------------
-
-export const facts = style({ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1px", background: vars.surface.borderSoft, margin: 0 });
-export const fact = style({
-  background: vars.surface.bg2,
-  padding: "12px 14px",
-  minWidth: 0,
-  // A last fact alone on its row takes the whole row, rather than leave half of it empty.
-  selectors: { "&:last-child:nth-child(odd)": { gridColumn: "1 / -1" } },
-});
-export const factKey = style({
-  fontSize: "10.5px",
-  textTransform: "uppercase",
-  letterSpacing: ".7px",
-  color: vars.text.textFaint,
-  fontWeight: 600,
-});
-export const factValue = style({ fontSize: "14px", margin: "3px 0 0", fontWeight: 550, overflowWrap: "anywhere" });
-export const factValueMono = style({ fontFamily: vars.font.mono, fontSize: "13px" });
 
 // ---- empty and waiting states ----------------------------------------------------------
 
@@ -409,3 +393,163 @@ export const toastClose = style({
   borderRadius: "6px",
   selectors: { "&:hover": { color: vars.text.text, background: vars.surface.bg3 } },
 });
+
+// ---- the frame: the rail beside the content (`ui-spec.md` §1, §1.1) --------------------
+
+/** Below the header: the rail, then the content. */
+export const shell = style({ flex: "1 1 auto", minHeight: 0, display: "flex" });
+/** The content beside the rail: one screen at a time. */
+export const content = style({ flex: "1 1 auto", minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column" });
+/** A panel that needs the whole width of the columns: a long list, a state panel (§1, §9). */
+export const wide = style({ gridColumn: "1 / -1" });
+
+export const rail = style({
+  flex: "0 0 auto",
+  width: "90px",
+  background: vars.surface.bg2,
+  borderRight: `1px solid ${vars.surface.border}`,
+  padding: "12px 8px",
+  display: "flex",
+  flexDirection: "column",
+  gap: "5px",
+});
+export const railItem = style({
+  appearance: "none",
+  width: "100%",
+  border: 0,
+  background: "none",
+  font: "inherit",
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  gap: "6px",
+  padding: "12px 4px",
+  borderRadius: vars.shape.radiusSm,
+  color: vars.text.textFaint,
+  cursor: "pointer",
+  transition: "background .14s, color .14s",
+  position: "relative",
+  selectors: {
+    "&:hover:not(:disabled)": { background: vars.surface.bg3, color: vars.text.textDim },
+    "&:focus-visible": { outline: "none", background: vars.surface.bg3, color: vars.text.textDim, boxShadow: `0 0 0 2px ${vars.accent.accentGlow} inset` },
+    "&:disabled": { opacity: 0.42, cursor: "not-allowed" },
+  },
+});
+/** The screen shown now: an accent tint, and a bar at the rail's left edge. */
+export const railItemCurrent = style({
+  background: vars.accent.accentGlow,
+  color: vars.accent.onAccentGlow,
+  selectors: {
+    "&::before": {
+      content: '""',
+      position: "absolute",
+      left: "-8px",
+      top: "14px",
+      bottom: "14px",
+      width: "3px",
+      borderRadius: "3px",
+      background: vars.accent.accent,
+    },
+  },
+});
+export const railIcon = style({ width: "21px", height: "21px" });
+export const railLabel = style({ fontSize: "11px", fontWeight: 560, textAlign: "center", lineHeight: 1.15 });
+/** A count on a rail entry, at its top right (PZ's `.nbadge`): pending changes, in `info`. */
+export const railBadge = style({
+  position: "absolute",
+  top: "8px",
+  right: "14px",
+  minWidth: "16px",
+  height: "16px",
+  padding: "0 4px",
+  borderRadius: "8px",
+  background: vars.info.base,
+  color: vars.surface.bg,
+  fontSize: "10px",
+  fontWeight: 700,
+  display: "grid",
+  placeItems: "center",
+});
+
+// ---- tags (`ui-spec.md` §7) ------------------------------------------------------------
+
+export const tag = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "4px",
+  padding: "2px 7px",
+  borderRadius: "5px",
+  fontSize: "10.5px",
+  fontWeight: 600,
+  whiteSpace: "nowrap",
+});
+const litTag = (tone: Lit) => ({ background: vars[tone].glow, color: vars[tone].onGlow });
+/** A tag's tone; `kind` is the accent tint, uppercase, for what a thing is ("WORKSHOP"). */
+export const tagTone = styleVariants({
+  ok: litTag("ok"),
+  info: litTag("info"),
+  warn: litTag("warn"),
+  danger: litTag("danger"),
+  kind: { background: vars.accent.accentGlow, color: vars.accent.onAccentGlow, textTransform: "uppercase", letterSpacing: ".4px" },
+});
+
+// ---- rolls: lists with an action per row (`ui-spec.md` §7) ----------------------------
+
+export const roll = style({ display: "flex", flexDirection: "column" });
+export const rollRow = style({
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+  padding: "10px 14px",
+  borderBottom: `1px solid ${vars.surface.borderSoft}`,
+  selectors: {
+    "&:last-child": { borderBottom: 0 },
+    "&:hover": { background: vars.surface.bgHover },
+  },
+});
+/** A row whose warning bites: PZ's 2 px left edge (`.mod.missing`). */
+export const rollRowBiting = style({ borderLeft: `2px solid ${vars.warn.base}` });
+export const rollBody = style({ flex: "1 1 auto", minWidth: 0, display: "flex", flexDirection: "column", gap: "3px" });
+export const rollHead = style({ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap" });
+export const rollName = style({ fontSize: "13.5px", fontWeight: 600, overflowWrap: "anywhere" });
+export const rollDetail = style({ fontSize: "10.5px", color: vars.text.textFaint, fontFamily: vars.font.mono, overflowWrap: "anywhere" });
+export const rollActions = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "8px" });
+
+// ---- the status strip's capabilities (`ui-spec.md` §1) ---------------------------------
+
+export const stripCap = style({ display: "inline-flex", alignItems: "center", gap: "6px" });
+export const stripDot = style({ width: "7px", height: "7px", borderRadius: "50%", background: vars.text.textFaint });
+export const stripDotTone = styleVariants({
+  ok: { background: vars.ok.base },
+  warn: { background: vars.warn.base },
+  danger: { background: vars.danger.base },
+  info: { background: vars.info.base },
+  quiet: {},
+});
+
+// ---- the info grid: named values in cells, two to a row (PZ's `.infogrid`, `.connectgrid`) ----
+
+export const infoGrid = style({ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "1px", background: vars.surface.borderSoft });
+export const infoCell = style({ background: vars.surface.bg2, padding: "12px 14px", minWidth: 0 });
+export const infoKey = style({ fontSize: "10.5px", textTransform: "uppercase", letterSpacing: ".7px", color: vars.text.textFaint, fontWeight: 600 });
+export const infoValue = style({ fontSize: "14px", marginTop: "3px", fontWeight: 550, display: "flex", alignItems: "center", gap: "8px", minWidth: 0, flexWrap: "wrap" });
+export const infoValueMono = style({ fontFamily: vars.font.mono, fontSize: "13px" });
+/** A small square icon button beside a value: copy, unhide (PZ's `.copybtn`). */
+export const iconButton = style({
+  flex: "0 0 auto",
+  width: "24px",
+  height: "24px",
+  display: "grid",
+  placeItems: "center",
+  borderRadius: "6px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg3,
+  color: vars.text.textDim,
+  cursor: "pointer",
+  padding: 0,
+  selectors: {
+    "&:hover": { background: vars.surface.bgHover, color: vars.text.text },
+    "&:disabled": { opacity: 0.42, cursor: "not-allowed" },
+  },
+});
+export const iconButtonGlyph = style({ width: "12px", height: "12px" });

@@ -49,7 +49,7 @@ use crate::protocol::{
     OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
     StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
-use crate::protocol::{CaptureParams, Captured, DeleteSlotParams, MountParams, Mounted, RestoreDismissed, SlotDeleted, Slots, WipeParams, Wiped};
+use crate::protocol::{Capability, CapabilityFacts, CapabilityStatus, CaptureParams, Captured, Passwords, DeleteSlotParams, MountParams, Mounted, RestoreDismissed, SlotDeleted, Slots, WipeParams, Wiped};
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
 use crate::reckoning::{self, Acknowledgement, Change, Exit, ExitClass, Reckoning, Sighting, Unknown, Verdict, World};
@@ -59,6 +59,7 @@ use crate::run_log::{self, Heard, Said, Tail};
 use crate::standing_orders::Ports;
 use crate::vitals;
 
+mod lookout;
 mod stowing;
 
 /// How often the watchkeeper looks when nothing asks it to.
@@ -78,6 +79,7 @@ enum Order {
     Stop(Reply<StopRequested>),
     ForceStop(ForceStopParams, Reply<StopRequested>),
     Scuttle(ForceStopParams, Reply<StopRequested>),
+    Passwords(Reply<Passwords>),
     DismissRestore(Reply<RestoreDismissed>),
     Preflight(Reply<Preflight>),
     Restart(Reply<RestartRequested>),
@@ -136,6 +138,10 @@ impl Orders {
 
     pub async fn dismiss_restore(&self) -> std::result::Result<RestoreDismissed, WireError> {
         self.ask(Order::DismissRestore).await
+    }
+
+    pub async fn passwords(&self) -> std::result::Result<Passwords, WireError> {
+        self.ask(Order::Passwords).await
     }
 
     pub async fn preflight(&self) -> std::result::Result<Preflight, WireError> {
@@ -298,6 +304,8 @@ struct Watchkeeper {
     stowage_problem: Option<String>,
     /// What the last pass of the archive of Conan's backups couldn't do; cleared by a clean one.
     archive_problem: Option<String>,
+    /// What the watch sees of a running server, between looks (`lookout`).
+    lookout: lookout::Lookout,
 }
 
 impl Watchkeeper {
@@ -333,6 +341,7 @@ impl Watchkeeper {
             done: Vec::new(),
             stowage_problem: None,
             archive_problem: None,
+            lookout: lookout::Lookout::default(),
         };
         keeper.refresh_orphans();
         keeper
@@ -1152,6 +1161,13 @@ impl Watchkeeper {
             _ => (None, None, None, None, None),
         };
         let activity = self.activity();
+        // Leftover-cleanup problems count against the records too: with History off Home, the
+        // Records capability is where they show (`ui-spec.md`, amendment of 2026-11-19, later).
+        let troubles: Vec<String> = failures.iter().chain(&orphan_problems).cloned().collect();
+        let capabilities = self.capabilities(&troubles);
+        let report = self.report_facts();
+        let metrics = self.metrics_facts();
+        let reach = self.reach_facts();
         self.bulletin.revise(|snapshot| {
             snapshot.state = state;
             snapshot.reason = reason.map(str::to_string);
@@ -1169,7 +1185,32 @@ impl Watchkeeper {
             snapshot.orphan_problems = orphan_problems;
             snapshot.record_failures = failures;
             snapshot.can = can;
+            snapshot.capabilities = capabilities;
+            snapshot.report = report;
+            snapshot.metrics = metrics;
+            snapshot.reach = reach;
         });
+    }
+
+    /// The capabilities the status strip shows (`ui-spec.md`, amendment of 2026-11-19, item 4):
+    /// the process watch, unavailable while the facts can't be read and degraded while the state
+    /// is otherwise Unknown; the records, unavailable while the ledger can't be read and degraded
+    /// while a record can't be kept.
+    fn capabilities(&self, failures: &[String]) -> Vec<CapabilityFacts> {
+        let process = match &self.verdict {
+            Verdict::Unknown(Unknown::FactsUnreadable) => (CapabilityStatus::Unavailable, self.unread.clone()),
+            Verdict::Unknown(why) => (CapabilityStatus::Degraded, Some(why.code().to_string())),
+            _ => (CapabilityStatus::Ok, None),
+        };
+        let records = match (&self.ledger, failures.first()) {
+            (LedgerRead::Fine(_), None) => (CapabilityStatus::Ok, None),
+            (LedgerRead::Fine(_), Some(first)) => (CapabilityStatus::Degraded, Some(first.clone())),
+            (other, _) => (CapabilityStatus::Unavailable, ledger_facts(other).detail),
+        };
+        vec![
+            CapabilityFacts { name: Capability::Process, status: process.0, detail: process.1 },
+            CapabilityFacts { name: Capability::Records, status: records.0, detail: records.1 },
+        ]
     }
 
     /// What moved in the watched run since the look before.
@@ -1444,6 +1485,9 @@ impl Watchkeeper {
             }
             Order::DismissRestore(reply) => {
                 let _ = reply.send(self.dismiss_restore());
+            }
+            Order::Passwords(reply) => {
+                let _ = reply.send(self.passwords());
             }
             Order::Preflight(reply) => {
                 let _ = reply.send(self.preflight());

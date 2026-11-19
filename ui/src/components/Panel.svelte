@@ -12,7 +12,7 @@
     aside?: Snippet;
     children: Snippet;
     foot?: Snippet;
-    /** The body without its padding, for content that draws its own edges (`Facts`). */
+    /** The body without its padding, for content that draws its own edges (`InfoGrid`). */
     flush?: boolean;
   };
 

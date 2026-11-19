@@ -12,12 +12,15 @@
     /** Shown on hover: for a denied control, why the Overwatch denies it. */
     title?: string;
     onclick: () => void;
+    /** Takes the focus when it appears: a dialog's safe choice (`ui-spec.md` §5.5). */
+    autofocus?: boolean;
     children: Snippet;
   };
 
-  let { variant = "plain", size = "md", disabled = false, title, onclick, children }: Props = $props();
+  let { variant = "plain", size = "md", disabled = false, title, onclick, autofocus = false, children }: Props = $props();
 </script>
 
-<button type="button" class={[button, buttonVariant[variant], buttonSize[size]]} {disabled} {title} {onclick}>
+<!-- svelte-ignore a11y_autofocus: only a dialog's chosen button asks for it, as the spec says. -->
+<button type="button" class={[button, buttonVariant[variant], buttonSize[size]]} {disabled} {title} {onclick} {autofocus}>
   {@render children()}
 </button>

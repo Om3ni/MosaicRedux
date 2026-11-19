@@ -59,6 +59,11 @@ pub struct Methods {
     pub scuttle: Method<ForceStopParams, StopRequested>,
     /// Close the restore offer a scuttle left open, without restoring.
     pub dismiss_restore: Method<NoParams, RestoreDismissed>,
+    /// The join and admin passwords, read from the server's settings when asked. Operator only.
+    pub passwords: Method<NoParams, Passwords>,
+    /// This machine's public address, asked of one outside service (`beacon`) only when this is
+    /// called.
+    pub public_address: Method<NoParams, PublicAddress>,
     /// The start preflight: what would refuse a Start now, and what it would go ahead
     /// despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy
     /// the world into the Overwatch's own folder to check it.
@@ -104,6 +109,8 @@ pub const METHODS: Methods = Methods {
     force_stop: Method::NEW,
     scuttle: Method::NEW,
     dismiss_restore: Method::NEW,
+    passwords: Method::NEW,
+    public_address: Method::NEW,
     preflight: Method::NEW,
     restart: Method::NEW,
     op_status: Method::NEW,
@@ -369,7 +376,163 @@ pub struct Snapshot {
     /// Records the Overwatch couldn't keep (its memoir or journal), or a ledger change it can't
     /// yet write: an incomplete history, said out loud.
     pub record_failures: Vec<String>,
+    /// What the Overwatch can do for this install now, each as it stands, for the window's
+    /// status strip (`ui-spec.md`, amendment of 2026-11-19, item 4).
+    pub capabilities: Vec<CapabilityFacts>,
+    /// What the managed run says about itself in its log (`sitrep`); null with no run bound to a
+    /// log, or before its startup report.
+    pub report: Option<ReportFacts>,
+    /// The managed run's live readings; null with no run watched (`conan-dev-workflow.md`, A5
+    /// decisions of 2026-11-19).
+    pub metrics: Option<MetricsFacts>,
+    /// How players reach the server and what it runs: never a secret (the passwords are a
+    /// method of their own, `passwords`).
+    pub reach: ReachFacts,
     pub can: Can,
+}
+
+/// The server's own startup report, with its latest status report.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ReportFacts {
+    pub name: String,
+    pub map: String,
+    /// What the server runs with, whatever any file says (evidence finding 5).
+    pub max_players: u32,
+    /// Null until the first, 60 s into the run.
+    pub status: Option<StatusFacts>,
+}
+
+/// A status report, as the server wrote it every 60 s of its uptime.
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct StatusFacts {
+    /// When the server wrote it, ISO 8601 UTC.
+    pub at: String,
+    pub uptime_seconds: u64,
+    pub players: u32,
+    /// Frames per second over the minute: lowest, average, highest.
+    pub fps_min: f64,
+    pub fps_avg: f64,
+    pub fps_max: f64,
+}
+
+/// The managed run's live readings, by the Overwatch's own look at the process, and who is on it
+/// by the server query (`roll_call`).
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct MetricsFacts {
+    /// Its working set and peak, in bytes; null when they couldn't be read at this look.
+    pub working_set: Option<u64>,
+    pub peak_working_set: Option<u64>,
+    /// Its CPU over the last look or so, as a percentage of one core (100 = a whole core); null
+    /// until two looks exist.
+    pub cpu_core_percent: Option<f64>,
+    /// Who is connected, by the server query; null when it hasn't answered, with why in
+    /// `players_problem`. Names are player data: shown, never kept.
+    pub players: Option<Vec<PlayerFacts>>,
+    pub players_problem: Option<String>,
+    /// When the player list was asked for, ISO 8601 UTC.
+    pub players_at: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct PlayerFacts {
+    pub name: String,
+    /// Seconds connected, as the server counts them.
+    pub seconds: f64,
+}
+
+/// How players reach the server, and the mods it runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ReachFacts {
+    /// This machine's IPv4 addresses on its local network.
+    pub local_addresses: Vec<String>,
+    /// Why they couldn't be read, when they couldn't.
+    pub local_problem: Option<String>,
+    /// The game port players connect to: the one the run announced, else the install's setting.
+    pub game_port: Option<u16>,
+    /// The install's ports as its settings name them; null when they can't be read.
+    pub settings_ports: Option<PortFacts>,
+    /// The run announced a game or query port its install's settings don't name: a run started
+    /// outside Mosaic on other ports (`docs/evidence/conan-server-stats-2026-11-19.md` §5).
+    pub ports_differ: bool,
+    pub mods: ModsFacts,
+}
+
+impl ReachFacts {
+    /// Before anything has been read: no address, no port, no mod list.
+    pub fn unread() -> ReachFacts {
+        ReachFacts {
+            local_addresses: Vec::new(),
+            local_problem: None,
+            game_port: None,
+            settings_ports: None,
+            ports_differ: false,
+            mods: ModsFacts { listed: None, mounted: None, not_mounted: Vec::new(), problem: None },
+        }
+    }
+}
+
+/// The mods: what `modlist.txt` lists, and, once a run has booted, which it mounted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModsFacts {
+    /// How many lines the list holds; null when it can't be read (`problem` says why); 0 with no list.
+    pub listed: Option<u32>,
+    /// The `.pak` files the current run mounted; null with no run, or before its mods mounted.
+    pub mounted: Option<Vec<String>>,
+    /// Listed but not mounted by a run that's Running: the mods that failed to load.
+    pub not_mounted: Vec<String>,
+    pub problem: Option<String>,
+}
+
+/// The join and admin passwords from the server's `ServerSettings.ini`, for the window to show
+/// on request. Null: none is set. Secrets: never in a snapshot, never logged (`CLAUDE.md` §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Passwords {
+    pub join: Option<String>,
+    pub admin: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct PublicAddress {
+    pub address: String,
+}
+
+/// One of the Overwatch's capabilities, as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct CapabilityFacts {
+    pub name: Capability,
+    pub status: CapabilityStatus,
+    /// Why it isn't fully there; null when it is.
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum Capability {
+    /// Watching the install's processes: the state rests on read facts.
+    Process,
+    /// Keeping its records: the ledger, the journal and the memoir.
+    Records,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum CapabilityStatus {
+    Ok,
+    /// Working, with something wrong that the detail says.
+    Degraded,
+    /// Not working now.
+    Unavailable,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -749,11 +912,16 @@ impl From<&Stowage> for StowageFacts {
 pub struct SlotFacts {
     pub name: String,
     pub manifest: Manifest,
+    /// Its world may be from another server build than the installed one, or a build isn't
+    /// known: a mount asks for `accept_other_build` (saves §4.2). Reported, so no window works
+    /// it out (`ui-spec.md` §0.1).
+    pub other_build: bool,
 }
 
-impl From<&Slot> for SlotFacts {
-    fn from(slot: &Slot) -> SlotFacts {
-        SlotFacts { name: slot.name.clone(), manifest: slot.manifest.clone() }
+impl SlotFacts {
+    pub fn of(slot: &Slot, installed: Option<&str>) -> SlotFacts {
+        let other_build = crate::hold::other_build(slot.manifest.server_build.as_deref(), installed);
+        SlotFacts { name: slot.name.clone(), manifest: slot.manifest.clone(), other_build }
     }
 }
 
@@ -768,11 +936,14 @@ pub struct ConanBackupFacts {
     /// Its last write, ISO 8601 UTC.
     pub modified: String,
     pub size: u64,
+    /// From another server build: Conan's pre-upgrade snapshot is, by what it is. A rolling
+    /// backup is this install's own and isn't.
+    pub other_build: bool,
 }
 
 impl From<&ConanBackup> for ConanBackupFacts {
     fn from(backup: &ConanBackup) -> ConanBackupFacts {
-        ConanBackupFacts { file: backup.file.clone(), upgrade: backup.upgrade, modified: backup.modified.to_string(), size: backup.size }
+        ConanBackupFacts { file: backup.file.clone(), upgrade: backup.upgrade, modified: backup.modified.to_string(), size: backup.size, other_build: backup.upgrade }
     }
 }
 
@@ -1047,6 +1218,10 @@ impl Snapshot {
             orphans: Vec::new(),
             orphan_problems: Vec::new(),
             record_failures: Vec::new(),
+            capabilities: Vec::new(),
+            report: None,
+            metrics: None,
+            reach: ReachFacts::unread(),
             can: Can {
                 adopt: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 discard_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
@@ -1105,6 +1280,20 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "dismiss_restore" => {
             let NoParams {} = METHODS.dismiss_restore.params(method, params)?;
             METHODS.dismiss_restore.result(method, orders.dismiss_restore().await?)
+        }
+        "passwords" => {
+            let NoParams {} = METHODS.passwords.params(method, params)?;
+            METHODS.passwords.result(method, orders.passwords().await?)
+        }
+        "public_address" => {
+            // Asked here, off the watchkeeper's thread: the outside service may take seconds, and
+            // the watch never waits on it. It touches nothing of the install's.
+            let NoParams {} = METHODS.public_address.params(method, params)?;
+            let asked = tokio::task::spawn_blocking(crate::beacon::public_ipv4)
+                .await
+                .map_err(|error| Error::new(conduit_code::INTERNAL, format!("The public address couldn't be asked for: {error}")))?;
+            let address = asked.map_err(|error| error.wire().clone())?;
+            METHODS.public_address.result(method, PublicAddress { address: address.to_string() })
         }
         "preflight" => {
             let NoParams {} = METHODS.preflight.params(method, params)?;
@@ -1187,7 +1376,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 19);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

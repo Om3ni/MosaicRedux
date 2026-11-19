@@ -45,3 +45,10 @@ stored on the stack just before it (creation flags, `STARTUPINFO` fields, show v
 marks the ones that reach those sites' functions. Pattern matching, not disassembly: a
 constant is attributed to a field by its offset, and that attribution is stated as such. They
 read only. Used for `docs/evidence/conan-start-2026-11-08.md`, update of the same date.
+
+## Added 2026-11-19
+
+`a2s-query.py` asks a server Steam's server query (A2S_INFO, A2S_PLAYER) on its query port and
+prints the answers. It starts, stops and changes nothing. Player names are shown only with
+`--names`, and are never committed or pasted into evidence (`CLAUDE.md` §8). Use:
+`py -3 -I tools/Evidence/a2s-query.py 127.0.0.1 <query port>`.

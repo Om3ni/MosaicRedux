@@ -29,6 +29,10 @@ const EXIT_REQUESTED: &str = "]LogCore: Engine exit requested";
 /// (`docs/evidence/conan-run-identity.md`, crash reporting, update of 2026-10-25).
 const CRASH_GUID: &str = "Session CrashGUID >";
 const CRASH_GUID_PREFIX: &str = "UECC-";
+/// A mod the server mounted at boot (`docs/evidence/conan-server-stats-2026-11-19.md` finding 7).
+const MOUNTED_MOD: &str = "LogModManager: Mounting mod pak file: ";
+/// The most mounted mods a run's record keeps; far more than any mod list holds.
+const MOST_MODS: usize = 512;
 /// How many of the run's last lines are kept for its crash record (`conan-recovery.md`
 /// §4.10). Each is at most `MAX_LINE`, so the window is bounded.
 pub const TAIL_LINES: usize = 200;
@@ -162,6 +166,11 @@ pub struct Tail {
     /// The last `TAIL_LINES` lines at or after the offset: this run's, never an earlier one's.
     recent: VecDeque<String>,
     crash_guid: Option<String>,
+    /// The run's startup report and its latest status report (`sitrep`), at or after the offset.
+    startup: Option<crate::sitrep::Startup>,
+    status: Option<crate::sitrep::Status>,
+    /// The `.pak` paths the run mounted, in order, at or after the offset.
+    mounted: Vec<String>,
     budget: u64,
 }
 
@@ -179,6 +188,9 @@ impl Tail {
             said: Said::default(),
             recent: VecDeque::new(),
             crash_guid: None,
+            startup: None,
+            status: None,
+            mounted: Vec::new(),
             budget: READ_BUDGET,
         }))
     }
@@ -194,6 +206,21 @@ impl Tail {
     /// The run's last lines read so far, oldest first.
     pub fn recent(&self) -> impl Iterator<Item = &str> {
         self.recent.iter().map(String::as_str)
+    }
+
+    /// What the server reported about itself at its boot, once it has.
+    pub fn startup(&self) -> Option<&crate::sitrep::Startup> {
+        self.startup.as_ref()
+    }
+
+    /// The server's latest status report, written every 60 s of its uptime.
+    pub fn status(&self) -> Option<&crate::sitrep::Status> {
+        self.status.as_ref()
+    }
+
+    /// The mod `.pak` files the run mounted at its boot, in the order it mounted them.
+    pub fn mounted(&self) -> &[String] {
+        &self.mounted
     }
 
     /// The run's `Session CrashGUID`, once its boot has been read.
@@ -299,6 +326,17 @@ impl Tail {
             && let Some(port) = number_after(line, QUERY_PORT)
         {
             self.said.query_port = Some(port);
+        }
+        if at >= self.offset {
+            if let Some(report) = crate::sitrep::startup(line) {
+                self.startup = Some(report);
+            } else if let Some(report) = crate::sitrep::status(line) {
+                self.status = Some(report);
+            } else if let Some((_, path)) = line.split_once(MOUNTED_MOD)
+                && self.mounted.len() < MOST_MODS
+            {
+                self.mounted.push(path.trim_end_matches('\r').trim().to_string());
+            }
         }
     }
 }

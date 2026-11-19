@@ -12,4 +12,9 @@ upgrade: boolean,
 /**
  * Its last write, ISO 8601 UTC.
  */
-modified: string, size: number, };
+modified: string, size: number, 
+/**
+ * From another server build: Conan's pre-upgrade snapshot is, by what it is. A rolling
+ * backup is this install's own and isn't.
+ */
+other_build: boolean, };

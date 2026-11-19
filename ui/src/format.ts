@@ -29,6 +29,15 @@ export function bytes(count: number): string {
   return `${value.toFixed(1)} ${UNITS[unit]}`;
 }
 
+/** A moment (ISO 8601) in this machine's local time, in the one format every window shows:
+ * "2026-11-18 18:42:15". A time off the wire is never shown as it comes (`ui-spec.md` §2). */
+export function localTime(iso: string): string {
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) throw new Error(`Not a time: ${iso}`);
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+}
+
 /** How long ago `from` (ISO 8601) was at `now` (milliseconds since the epoch), to the largest
  * two units that matter: "12 s", "3 min", "2 h 5 min", "4 d 3 h". For display only: no rule
  * is ever drawn from it (`CLAUDE.md` §2). A time in the future reads "just now". */

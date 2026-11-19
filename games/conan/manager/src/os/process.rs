@@ -103,6 +103,17 @@ pub struct Io {
     pub other_ops: u64,
 }
 
+/// The memory the process holds now, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Memory {
+    /// Its working set: the physical memory it occupies now. What the server's own status report
+    /// gives as its memory (`docs/evidence/conan-server-stats-2026-11-19.md` §4).
+    pub working_set: u64,
+    /// Its private commit (`PagefileUsage`).
+    pub commit: u64,
+    pub peaks: Peaks,
+}
+
 /// The most memory the process has held at once, in bytes, over its life so far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peaks {
@@ -199,12 +210,21 @@ impl Process {
     /// process's whole life, and they're still read through this handle after it exits
     /// (`tests::peaks_outlive_the_process`).
     pub fn peaks(&self) -> Result<Peaks> {
+        self.memory().map(|memory| memory.peaks)
+    }
+
+    /// The memory it holds now, with its peaks, in one query.
+    pub fn memory(&self) -> Result<Memory> {
         let mut counters = PROCESS_MEMORY_COUNTERS { cb: size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
         // SAFETY: a valid out-pointer, with its size in `cb` as passed.
         if unsafe { K32GetProcessMemoryInfo(self.handle.as_raw_handle(), &mut counters, counters.cb) } == 0 {
             return Err(Error::os("K32GetProcessMemoryInfo", last_error()).with("pid", self.pid));
         }
-        Ok(Peaks { working_set: counters.PeakWorkingSetSize as u64, commit: counters.PeakPagefileUsage as u64 })
+        Ok(Memory {
+            working_set: counters.WorkingSetSize as u64,
+            commit: counters.PagefileUsage as u64,
+            peaks: Peaks { working_set: counters.PeakWorkingSetSize as u64, commit: counters.PeakPagefileUsage as u64 },
+        })
     }
 
     /// The exit code of a process that has exited. Only a holder of a handle at exit can read

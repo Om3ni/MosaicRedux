@@ -30,6 +30,12 @@ Plus strings from `ConanSandboxServer-Win64-Shipping.exe` (178 MB).
   database merge/transfer files.
 - **`*DLC_EXT_DLC_Siptah*`:** map detection. The Isle of Siptah world's db name is unverified.
 
+  *Updated 2026-11-19 (the user's account, not yet observed):* Siptah now loads onto the main
+  map as one volume, so a server no longer loads one of two separate maps; moving between the
+  regions is thought to be gated in the game's code. If so, there is no map to choose at
+  launch, and the string above may be a leftover. *Verify* from the server's boot log and
+  binary when step A7 opens.
+
 ## Save slots, investigated (2026-10-18, read-only)
 
 Sources: the server exe; the Dev Kit's `UnrealEditor-ConanSandbox.dll` (mangled symbols give

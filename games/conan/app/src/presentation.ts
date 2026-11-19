@@ -3,9 +3,10 @@
 
 import type { Tone } from "@mosaic/ui/theme/tones.ts";
 
-import type { AfterStopSnapshot } from "../../bindings/AfterStopSnapshot";
+import type { CapabilityFacts } from "../../bindings/CapabilityFacts";
 import type { ExitClass } from "../../bindings/ExitClass";
-import type { RestoreOffer } from "../../bindings/RestoreOffer";
+import type { Origin } from "../../bindings/Origin";
+import type { Snapshot } from "../../bindings/Snapshot";
 import type { State } from "../../bindings/State";
 
 export type Look = { tone: Tone; label: string; pulsing: boolean };
@@ -49,23 +50,42 @@ export function exitPhrase(exit: ExitClass): string {
   return label.charAt(0).toLowerCase() + label.slice(1);
 }
 
-/** Where a clean exit's snapshot into the hold stands, in words. */
-export function snapshotWords(snapshot: AfterStopSnapshot): string {
-  if (snapshot === "pending") return "pending";
-  if ("taken" in snapshot) return `taken: ${snapshot.taken}`;
-  return `not taken: ${snapshot.failed}`;
+/** A capability in the status strip: its name, and its standing as a tone (`ui-spec.md`,
+ * amendment of 2026-11-19, item 4). The standing is the Overwatch's; only the look is here. */
+export function capabilityLook(capability: CapabilityFacts): { tone: Tone; label: string } {
+  const label = capability.name === "process" ? "Process" : "Records";
+  switch (capability.status) {
+    case "ok":
+      return { tone: "ok", label };
+    case "degraded":
+      return { tone: "warn", label };
+    case "unavailable":
+      return { tone: "danger", label };
+  }
 }
 
-/** Where a scuttle's restore offer stands, in words. */
-export function restoreWords(offer: RestoreOffer): string {
-  switch (offer) {
-    case "open":
-      return "offered";
-    case "started":
-      return "closed: the server was started";
-    case "dismissed":
-      return "dismissed";
-    default:
-      return `restored: ${offer.restored}`;
+/** Where the run came from, for the Server card (`ui-spec.md`, amendment of 2026-11-19, later). */
+export function originWords(origin: Origin | null): string {
+  if (origin === "spawned") return "started by Mosaic";
+  if (origin === "adopted") return "adopted: started outside Mosaic";
+  return "foreign: not managed";
+}
+
+/** The operation under way, in plain words for Home: no op ids, which stay in the journal. */
+export function underWayWords(snapshot: Pick<Snapshot, "stop" | "start" | "restart">): string[] {
+  const words: string[] = [];
+  const { restart, stop, start } = snapshot;
+  if (restart) {
+    const stage = { stopping: "stopping the server first", stopped: "the server stopped; starting it again", starting: "starting the server again" }[restart.stage];
+    words.push(`Restart: ${stage}`);
   }
+  if (stop) {
+    if (stop.forced) words.push(stop.scuttle ? "Scuttled: waiting for the process to end" : "Forced: waiting for the process to end");
+    else words.push(stop.acknowledged ? "Stopping: the server is saving and shutting down" : "Stopping: waiting for the server to take the request");
+  }
+  if (start) {
+    const stage = start.stage === "starting" ? "the server is booting" : "launching the server";
+    words.push(`Starting: ${stage}, ports ${start.ports.game}/${start.ports.query}`);
+  }
+  return words;
 }

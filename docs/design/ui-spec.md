@@ -388,3 +388,73 @@ decisions 1 and 2).
 U4 was settled by PZ's look. Every other point is as the code, the locked docs and the PZ app's
 screens and source already have it. The deviations in §11 go in `TODO.md`, each paid in its
 own slice.
+
+## Amendment — user decisions, 2026-11-19: the main screen
+
+Recommended by the engineer, accepted by the user to see what they turn into, with refinement
+expected after ("they may need some refinement afterwards").
+
+1. **The frame is built first and locked:** the rail (§1.1), the header with the pending count in
+   the pill (§4), the status strip (§1). Then the other screens are built as their own threads.
+2. **The rail shows all seven entries** (Home, Mods, Saves, Logs, RCON, Settings, Deploy). One
+   not built yet is greyed, with "not built yet" on hover, and can't be chosen: the order is
+   fixed, and nothing pretends to work.
+3. **Home, laid out after PZ's Home** (`HomeView`, `ServerPanel`, read only):
+
+   | Where | Panel | Filled by |
+   |---|---|---|
+   | across both columns, first | the restore offer, and later the other state panels (§9) | A3 (built) |
+   | wide column | **Server**: state, uptime, name, map, max players, the mods listed and any not mounted, the connect addresses with copy, the passwords masked with an unhide and copy | A5 |
+   | wide column | **Metrics**: players (and their names, from the server query), FPS, memory and CPU (user, 2026-11-19: "those are more metrics than anything") | A5 |
+   | wide column | **Essentials**: max players, server name, passwords, the RCON switch | A7 (Settings) |
+   | wide column | **Under way**: the stop, start or restart in progress | today |
+   | narrow column | **Quick actions**: check for updates, broadcast, restart warnings | A4, A6, A9 |
+   | narrow column | **Process**: the process, its start, ports, control window and activity (the Server panel's facts before A5) | today |
+   | narrow column | **Last run**, **World**, **Records** | today |
+   | narrow column | **Setup** | A8 |
+
+   A panel appears when its step makes it real; no control is drawn for something that
+   doesn't work yet (`AGENTS.md`, "Don't claim a capability exists because its UI has been
+   drawn").
+4. **The status strip shows the capabilities that exist,** each as the Overwatch reports it
+   (`capabilities` in the snapshot: its name, ok / degraded / unavailable, and a detail): the
+   process watch and the records today; SteamCMD and RCON when they're built.
+5. **§11's seven items are paid in this slice.**
+6. **Icons are inline SVG line icons in `ui/`,** 24-unit, 1.9 stroke, drawn to PZ's, with no
+   library (no new dependency).
+
+## Amendment — user decisions, 2026-11-19, later: Home is the original's Home
+
+Proposed by the engineer and approved by the user ("Yes to all"), after the user compared the
+window with the frozen app's Home: "mostly the logic of the original mosaic should be retained
+in how it displays information ... those problems were never in the UI aspect of it". This
+replaces the table in item 3 of the amendment above.
+
+1. **The baseline is the frozen app's Home** (`HomeView.svelte`, `ServerPanel.svelte`, read only):
+   settings on the left, the server on the right, setup underneath. A change to that shape is a
+   dated amendment the user approves.
+
+   | Where | Panel | Filled by |
+   |---|---|---|
+   | across both columns, first | the restore offer and the other state panels (§9), and **Under way** in plain words, each only while it matters | A3, today |
+   | left, wide | **Essentials**: server name, join password, max players, map, admin password, PvP; then **Network & RCON** | A7 |
+   | right | **Server**: the original's grid (state, uptime, players, FPS, map, active mods), then its connect grid (public, local, join password, admin password, each with copy). The passwords are masked with an unhide (user, 2026-11-19) | A5 |
+   | right | **Metrics**: memory with its peak, CPU, and who is on by name (user, 2026-11-19: "those are more metrics than anything") | A5 |
+   | right | **Quick and Scheduled Actions**: launch the game, check for mod updates, broadcast, restart warnings, scheduled restarts | A4, A6, A9, A10 |
+   | across both columns, last | **Setup** | A8 |
+
+   Until Essentials exists, the right column's panels take the whole width rather than leave a
+   hole.
+2. **Development detail leaves Home** (user: "great for this specific dev work ... irrelevant,
+   mostly, to actually running the server"): the process facts, the last run and the records
+   problems go to a History screen, built later as its own thread. Until then the pill keeps
+   showing how the last run ended beside Stopped (`gui-plumbing.md`, amendment of 2026-10-25),
+   the World warning stays on Home as a state panel while it applies, and records problems show
+   in the status strip's Records capability, its detail on hover.
+3. **The Server card says what the original didn't:** where the run came from (started by Mosaic,
+   adopted, or foreign), and when its announced ports aren't the install's settings (a run
+   started outside Mosaic on other ports). A stopped server says "not running" in the card's head,
+   as the original did.
+4. **Map and max players are chosen in this window** (Essentials, A7). The map is the first
+   argument on the server's command line; how it's passed is in
+   `docs/evidence/conan-server-stats-2026-11-19.md` §5.

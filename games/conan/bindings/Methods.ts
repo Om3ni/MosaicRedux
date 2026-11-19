@@ -14,7 +14,9 @@ import type { MountParams } from "./MountParams";
 import type { Mounted } from "./Mounted";
 import type { OpStatus } from "./OpStatus";
 import type { OpStatusParams } from "./OpStatusParams";
+import type { Passwords } from "./Passwords";
 import type { Preflight } from "./Preflight";
+import type { PublicAddress } from "./PublicAddress";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
 import type { SlotDeleted } from "./SlotDeleted";
@@ -77,6 +79,15 @@ scuttle: Method<ForceStopParams, StopRequested>,
  * Close the restore offer a scuttle left open, without restoring.
  */
 dismiss_restore: Method<NoParams, RestoreDismissed>, 
+/**
+ * The join and admin passwords, read from the server's settings when asked. Operator only.
+ */
+passwords: Method<NoParams, Passwords>, 
+/**
+ * This machine's public address, asked of one outside service (`beacon`) only when this is
+ * called.
+ */
+public_address: Method<NoParams, PublicAddress>, 
 /**
  * The start preflight: what would refuse a Start now, and what it would go ahead
  * despite (`conan-lifecycle.md` §3, amendment of 2026-11-01). Changes nothing; may copy

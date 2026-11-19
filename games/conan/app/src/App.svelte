@@ -8,6 +8,7 @@
   import { type Connection, OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
   import Picker, { type PickerItem } from "@mosaic/ui/components/Picker.svelte";
+  import Rail, { type RailEntry } from "@mosaic/ui/components/Rail.svelte";
   import StatusPill from "@mosaic/ui/components/StatusPill.svelte";
   import Toasts from "@mosaic/ui/components/Toasts.svelte";
   import { codeWords, elapsed } from "@mosaic/ui/format.ts";
@@ -18,13 +19,19 @@
     brandSub,
     brandTitle,
     columns,
+    content,
     emblem,
     placeholder,
     placeholderTitle,
+    shell,
     spacer,
     statusStrip,
+    stripCap,
+    stripDot,
+    stripDotTone,
     stripMono,
     topbar,
+    wide,
   } from "@mosaic/ui/theme/base.css.ts";
   import { toasts } from "@mosaic/ui/toasts.ts";
 
@@ -32,8 +39,8 @@
   import type { Roster } from "../../bindings/Roster";
   import type { Snapshot } from "../../bindings/Snapshot";
   import Controls from "./Controls.svelte";
-  import { exitPhrase, stateLook } from "./presentation.ts";
-  import Report from "./Report.svelte";
+  import Home from "./Home.svelte";
+  import { capabilityLook, exitPhrase, stateLook } from "./presentation.ts";
   import Restore from "./Restore.svelte";
   import { tidings } from "./tidings.ts";
   import { addInstall, installs, watch } from "./transport.ts";
@@ -46,6 +53,18 @@
   let now = $state(Date.now());
   /** The operations this window asked for, whose outcomes it says when they end. */
   const asked = new Set<string>();
+  /** The screen shown, the window's own memory (`ui-spec.md` §1.1). Only Home is built so far. */
+  let screen = $state("home");
+  const NOT_BUILT = "not built yet";
+  const screens: RailEntry[] = [
+    { id: "home", label: "Home", icon: "home" },
+    { id: "mods", label: "Mods", icon: "mods", unavailable: NOT_BUILT },
+    { id: "saves", label: "Saves", icon: "saves", unavailable: NOT_BUILT },
+    { id: "logs", label: "Logs", icon: "logs", unavailable: NOT_BUILT },
+    { id: "rcon", label: "RCON", icon: "rcon", unavailable: NOT_BUILT },
+    { id: "settings", label: "Settings", icon: "settings", unavailable: NOT_BUILT },
+    { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
+  ];
   let stopWatching: (() => void) | undefined;
 
   const ticking = setInterval(() => (now = Date.now()), 1000);
@@ -133,15 +152,18 @@
     {/if}
   </header>
 
+  <div class={shell}>
+  <Rail entries={screens} current={screen} onselect={(id) => (screen = id)} />
+  <div class={content}>
   {#if snapshot}
     <main class={columns}>
-      <Report {snapshot} {now} />
+      {#if client && snapshot.state === "stopped" && snapshot.last_exit?.restore_offer === "open"}
+        {#key snapshot.last_exit.observed}
+          <div class={wide}><Restore {client} {snapshot} /></div>
+        {/key}
+      {/if}
+      {#if client}<Home {client} {snapshot} {now} />{/if}
     </main>
-    {#if client && snapshot.state === "stopped" && snapshot.last_exit?.restore_offer === "open"}
-      {#key snapshot.last_exit.observed}
-        <main class={columns}><Restore {client} {snapshot} /></main>
-      {/key}
-    {/if}
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>
       <div class={placeholderTitle}>No install yet</div>
@@ -163,10 +185,19 @@
       <div class={placeholderTitle}>Reaching the Overwatch…</div>
     </main>
   {/if}
+  </div>
+  </div>
 
   <footer class={statusStrip}>
     {#if chosen}<span class={stripMono}>{chosen.install}</span>{/if}
     <span class={spacer}></span>
+    {#if snapshot}
+      <span>capabilities:</span>
+      {#each snapshot.capabilities as capability (capability.name)}
+        {@const lit = capabilityLook(capability)}
+        <span class={stripCap} title={capability.detail ?? undefined}><span class={[stripDot, stripDotTone[lit.tone]]}></span>{lit.label}</span>
+      {/each}
+    {/if}
     {#if connection.status === "connected"}<span>Overwatch {connection.overwatchVersion}</span>{/if}
   </footer>
 </div>

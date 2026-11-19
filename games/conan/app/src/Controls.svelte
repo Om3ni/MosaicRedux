@@ -6,6 +6,7 @@
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
   import Confirm from "@mosaic/ui/components/Confirm.svelte";
+  import Icon from "@mosaic/ui/components/Icon.svelte";
   import { codeWords } from "@mosaic/ui/format.ts";
   import { run } from "@mosaic/ui/run.ts";
   import { buttonGroup, vrule } from "@mosaic/ui/theme/base.css.ts";
@@ -71,9 +72,9 @@
     <Button variant="primary" disabled={!snapshot.can.adopt.allowed} title={why(snapshot.can.adopt)} onclick={adopt}>Adopt</Button>
     <span class={vrule}></span>
   {/if}
-  <Button variant="success" disabled={!snapshot.can.start.allowed} title={why(snapshot.can.start)} onclick={() => ask("start", "Start requested")}>Start</Button>
-  <Button disabled={!snapshot.can.restart.allowed} title={why(snapshot.can.restart)} onclick={() => ask("restart", "Restart requested: it starts again once its stop is verified")}>Restart</Button>
-  <Button disabled={!snapshot.can.stop.allowed} title={why(snapshot.can.stop)} onclick={() => ask("stop", "Stop requested: the server saves and exits in its own time")}>Stop</Button>
+  <Button variant="success" disabled={!snapshot.can.start.allowed} title={why(snapshot.can.start)} onclick={() => ask("start", "Start requested")}><Icon name="start" />Start</Button>
+  <Button disabled={!snapshot.can.restart.allowed} title={why(snapshot.can.restart)} onclick={() => ask("restart", "Restart requested: it starts again once its stop is verified")}><Icon name="restart" />Restart</Button>
+  <Button disabled={!snapshot.can.stop.allowed} title={why(snapshot.can.stop)} onclick={() => ask("stop", "Stop requested: the server saves and exits in its own time")}><Icon name="stop" />Stop</Button>
   <span class={vrule}></span>
   <Button variant="danger" disabled={!snapshot.can.force_stop.allowed} title={why(snapshot.can.force_stop)} onclick={() => askToEnd(false)}>Force</Button>
   <Button variant="danger" disabled={!snapshot.can.scuttle.allowed} title={why(snapshot.can.scuttle)} onclick={() => askToEnd(true)}>Scuttle</Button>

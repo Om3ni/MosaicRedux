@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bytes, codeWords, elapsed, plural } from "../src/format.ts";
+import { bytes, codeWords, elapsed, localTime, plural } from "../src/format.ts";
 
 test("plurals", () => {
   assert.equal(plural(1, "mod"), "1 mod");
@@ -14,6 +14,16 @@ test("sizes in binary units", () => {
   assert.equal(bytes(512), "512 bytes");
   assert.equal(bytes(1536), "1.5 KiB");
   assert.equal(bytes(11_090_000_000), "10.3 GiB");
+});
+
+test("a time off the wire is shown in local time, in one format", () => {
+  const iso = "2026-11-18T23:31:58.9222241Z";
+  const at = new Date(iso);
+  const two = (n: number) => String(n).padStart(2, "0");
+  const expected = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
+  assert.equal(localTime(iso), expected);
+  assert.match(localTime(iso), /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+  assert.throws(() => localTime("not a time"));
 });
 
 test("elapsed time, to its two largest units", () => {

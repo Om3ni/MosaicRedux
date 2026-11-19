@@ -10,8 +10,10 @@
 
 pub mod assay;
 pub mod bulletin;
+pub mod beacon;
 pub mod calendar;
 pub mod census;
+pub mod charter;
 pub mod claim;
 pub mod cli;
 pub mod daemon;
@@ -33,8 +35,10 @@ pub mod quarters;
 pub mod reckoning;
 pub mod relief;
 pub mod reveille;
+pub mod roll_call;
 pub mod rolling;
 pub mod run_log;
+pub mod sitrep;
 pub mod standing_orders;
 pub mod survey;
 pub mod switchboard;
