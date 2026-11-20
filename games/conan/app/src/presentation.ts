@@ -9,6 +9,7 @@ import type { CapabilityFacts } from "../../bindings/CapabilityFacts";
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { Origin } from "../../bindings/Origin";
 import type { Snapshot } from "../../bindings/Snapshot";
+import type { StartStage } from "../../bindings/StartStage";
 import type { State } from "../../bindings/State";
 
 export type Look = { tone: Tone; label: string; pulsing: boolean };
@@ -19,6 +20,8 @@ export function stateLook(state: State): Look {
       return { tone: "ok", label: "Running", pulsing: true };
     case "starting":
       return { tone: "info", label: "Starting", pulsing: true };
+    case "updating":
+      return { tone: "info", label: "Updating", pulsing: true };
     case "stopping":
       return { tone: "warn", label: "Stopping", pulsing: true };
     case "stalled":
@@ -101,7 +104,17 @@ export function underWayWords(snapshot: Pick<Snapshot, "stop" | "start" | "resta
     else words.push(stop.acknowledged ? "Stopping: the server is saving and shutting down" : "Stopping: waiting for the server to take the request");
   }
   if (start) {
-    const stage = start.stage === "starting" ? "the server is booting" : "launching the server";
+    const stages: Record<StartStage, string> = {
+      checking: "checking for updates",
+      snapshotting: "keeping a copy of the world before the update",
+      updating: "SteamCMD is downloading the update",
+      verifying: "checking the update landed",
+      spawning: "launching the server",
+      spawned: "launching the server",
+      identifying: "launching the server",
+      starting: "the server is booting",
+    };
+    const stage = stages[start.stage];
     words.push(`Starting: ${stage}, ports ${start.ports.game}/${start.ports.query}`);
   }
   return words;

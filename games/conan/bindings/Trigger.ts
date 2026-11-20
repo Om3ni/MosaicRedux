@@ -3,4 +3,4 @@
 /**
  * Why a slot was made.
  */
-export type Trigger = "manual" | "after_stop" | "before_mount" | "before_wipe";
+export type Trigger = "manual" | "after_stop" | "before_mount" | "before_wipe" | "before_update";

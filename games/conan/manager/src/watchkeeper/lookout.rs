@@ -133,10 +133,16 @@ impl Watchkeeper {
         let branch = crate::standing_orders::read(&self.quarters).ok().map(|orders| orders.branch);
         let installed_branch = installed.as_ref().and_then(|build| build.branch.clone());
         let branch_differs = matches!((&installed_branch, branch), (Some(from), Some(kept)) if from != kept.steam_name());
-        let installed = installed.map(|build| build.build);
         let last = self.last_check();
-        let latest = last.and_then(|checked| checked.latest.as_ref().ok().cloned());
-        let update_found = matches!((&installed, &latest), (Some(have), Some(newest)) if have != newest);
+        let latest = last.and_then(|checked| checked.survey.server_latest.as_ref().ok().cloned());
+        // Found as a start's update stage would find it: a newer build, or a Workshop line whose
+        // content differs or is missing (`refit::decide`).
+        let update_found = last.is_some_and(|checked| {
+            let lines = super::quartermaster::workshop_lines(&self.install).unwrap_or_default();
+            let items = crate::papers::workshop(&self.install).unwrap_or_default();
+            matches!(crate::refit::decide(installed.as_ref(), &lines, &items, &checked.survey), crate::refit::Decision::Run(plan) if plan.found)
+        });
+        let installed = installed.map(|build| build.build);
         BuildFacts {
             installed,
             installed_branch,
@@ -145,7 +151,11 @@ impl Watchkeeper {
             problem,
             latest,
             checked_at: last.map(|checked| checked.at.to_string()),
-            check_problem: last.and_then(|checked| checked.latest.as_ref().err().cloned()),
+            check_problem: last.and_then(|checked| match (&checked.survey.server_latest, &checked.survey.workshop) {
+                (Err(why), _) => Some(why.clone()),
+                (_, Err(why)) => Some(format!("Workshop: {why}")),
+                _ => None,
+            }),
             checking_try: self.checking_try(),
             update_found,
         }

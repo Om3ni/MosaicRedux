@@ -66,6 +66,9 @@ pub enum Trigger {
     BeforeMount,
     /// The world a wipe removed, moved here first. Never pruned.
     BeforeWipe,
+    /// A copy of the world before an update (`conan-automation.md`, A4.2c's contract, item 2).
+    /// Never pruned (saves §3).
+    BeforeUpdate,
 }
 
 impl Trigger {
@@ -75,6 +78,7 @@ impl Trigger {
             Trigger::AfterStop => "after-stop",
             Trigger::BeforeMount => "before-mount",
             Trigger::BeforeWipe => "before-wipe",
+            Trigger::BeforeUpdate => "before-update",
         }
     }
 }

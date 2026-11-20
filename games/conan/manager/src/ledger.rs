@@ -33,9 +33,9 @@ use crate::standing_orders::Ports;
 /// `stowage` and `last_exit.snapshot` (amendment of 2026-11-18, step A2 opening). Format 11 adds
 /// `stop.scuttle` and `last_exit.restore_offer` (`conan-lifecycle.md`, amendment of 2026-11-18,
 /// Scuttle).
-pub const FORMAT: u32 = 11;
+pub const FORMAT: u32 = 12;
 /// Every format this Overwatch reads: its own, and the ten before it.
-const READS: [u32; 11] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, FORMAT];
+const READS: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -198,6 +198,26 @@ pub struct Operation {
     /// The stub, from `spawned` on: its identity, written before it was resumed (§4.1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stub: Option<SpawnedStub>,
+    /// The update stage before the spawn (`conan-automation.md`, A4.2c's contract; format 12):
+    /// what the check decided, the snapshot it took, and the SteamCMD it ran.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refit: Option<Box<RefitRecord>>,
+}
+
+/// A start's update stage, as recorded: each field written before the side effect it names.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RefitRecord {
+    /// What the check decided to download; None until it has, or when there was nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<crate::refit::Plan>,
+    /// The before-update slot, once taken; or why it couldn't be, which skips the update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<AfterStopSnapshot>,
+    /// SteamCMD, created suspended, its identity on record before it ran (`conan-recovery.md`
+    /// §4.6). It's spawned detached, so it outlives an Overwatch lost while it downloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steamcmd: Option<SpawnedStub>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -212,6 +232,14 @@ pub enum OperationKind {
 #[serde(rename_all = "snake_case")]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum StartStage {
+    /// The update check runs (`conan-automation.md`, A4.2c's contract): it changes nothing.
+    Checking,
+    /// The before-update slot is being taken (saves §3).
+    Snapshotting,
+    /// SteamCMD downloads (the state Updating), recorded before it runs.
+    Updating,
+    /// SteamCMD has exited; the manifests are read.
+    Verifying,
     /// Recorded before `CreateProcess`; the stub may or may not exist. Never retried.
     Spawning,
     /// The stub exists, suspended, and its identity is on record; next, it's resumed.
@@ -225,6 +253,10 @@ pub enum StartStage {
 impl StartStage {
     pub fn as_str(self) -> &'static str {
         match self {
+            StartStage::Checking => "checking",
+            StartStage::Snapshotting => "snapshotting",
+            StartStage::Updating => "updating",
+            StartStage::Verifying => "verifying",
             StartStage::Spawning => "spawning",
             StartStage::Spawned => "spawned",
             StartStage::Identifying => "identifying",
@@ -520,8 +552,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":12,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(12));
+        fs::write(quarters.path(FILE), r#"{"format":13,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(13));
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -566,6 +598,7 @@ mod tests {
             stage: StartStage::Spawned,
             ports: Ports { game: 7787, query: 27025 },
             stub: Some(SpawnedStub { pid: 7364, created: 134_000_000_000_000_000, image: r"C:\Conan\ConanSandboxServer.exe".into(), thread: 9 }),
+            refit: None,
         };
         let next = Ledger { operation: Some(Box::new(operation)), ..ledger };
         write(quarters.dir(), &next).expect("write");

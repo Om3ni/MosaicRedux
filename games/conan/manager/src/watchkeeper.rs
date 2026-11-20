@@ -63,6 +63,7 @@ use crate::vitals;
 mod lookout;
 mod outfitting;
 mod quartermaster;
+mod refitting;
 mod stowing;
 
 /// How often the watchkeeper looks when nothing asks it to.
@@ -334,6 +335,9 @@ struct Watchkeeper {
     docket_problem: Option<String>,
     /// The update check under way, and the last one's outcome (`quartermaster`).
     quartermaster: quartermaster::Quartermaster,
+    /// The start whose update stage this Overwatch drives (`refitting`); None for one it found
+    /// on record after being lost, which is never carried on to a spawn.
+    refitting: Option<refitting::Refitting>,
 }
 
 impl Watchkeeper {
@@ -372,6 +376,7 @@ impl Watchkeeper {
             lookout: lookout::Lookout::default(),
             docket_problem: None,
             quartermaster: quartermaster::Quartermaster::default(),
+            refitting: None,
         };
         keeper.refresh_orphans();
         keeper
@@ -451,6 +456,7 @@ impl Watchkeeper {
         // Then the mod-list edit queued for this stop, once the files may be written.
         self.settle_docket();
         self.hear_check();
+        self.advance_refit();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -1159,6 +1165,7 @@ impl Watchkeeper {
             Verdict::Unknown(why) => (State::Unknown, Some(why.code())),
             Verdict::Stopped => (State::Stopped, None),
             Verdict::Foreign(_) => (State::Foreign, None),
+            Verdict::Starting if self.updating() => (State::Updating, None),
             Verdict::Starting => (State::Starting, None),
             Verdict::Running => (State::Running, None),
             Verdict::Stopping => (State::Stopping, None),
@@ -1612,13 +1619,17 @@ impl Watchkeeper {
         };
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
         let op_id = new_op_id("start");
-        let mut operation = Operation {
+        // An install Steam's manifest records gets its update stage first (`conan-automation.md`,
+        // A4.2c's contract); one it doesn't record has nothing to compare, and is spawned now.
+        let refits = matches!(crate::papers::server(&self.install), Ok(Some(_)));
+        let operation = Operation {
             op_id: op_id.clone(),
             kind: OperationKind::Start,
             requested_at: Ticks::now().to_string(),
-            stage: StartStage::Spawning,
+            stage: if refits { StartStage::Checking } else { StartStage::Spawning },
             ports,
             stub: None,
+            refit: refits.then(Box::default),
         };
         // Every write of the start carries its restart's record as `starting`.
         let starting = restart.map(|restart| Box::new(RestartRecord { stage: RestartStage::Starting, start: Some(op_id.clone()), ..restart.clone() }));
@@ -1628,6 +1639,23 @@ impl Watchkeeper {
         let arguments = reveille::arguments(ports);
         let warnings: Vec<&str> = preflight.warnings.iter().map(|warning| warning.code.as_str()).collect();
         self.record("start_requested", json!({"op_id": op_id, "ports": ports, "arguments": arguments, "warnings": warnings, "restart": restart_id}));
+        if refits {
+            self.begin_refit(&op_id)?;
+            return Ok(StartRequested { op_id, joined: false, warnings: preflight.warnings });
+        }
+        self.spawn_start(current, base, operation, preflight.warnings)
+    }
+
+    /// The spawn of a start already on record (`conan-recovery.md` §4.1): the stub, created
+    /// suspended and recorded before it runs, then resumed. `current`: the ledger to roll back to
+    /// if the stub never runs; `base`: the ledger the start's writes build on.
+    fn spawn_start(&mut self, current: Ledger, base: Ledger, mut operation: Operation, warnings: Vec<WireError>) -> std::result::Result<StartRequested, WireError> {
+        let op_id = operation.op_id.clone();
+        if operation.stage != StartStage::Spawning {
+            operation.stage = StartStage::Spawning;
+            self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..base.clone() }).map_err(|error| error.wire().clone())?;
+        }
+        let arguments = reveille::arguments(operation.ports);
         let suspended = match spawn::suspended(&self.install.stub(), &arguments, self.install.root()) {
             Ok(suspended) => suspended,
             Err(error) => return Err(self.unstart(&current, &op_id, StartStage::Spawning, error.wire().clone())),
@@ -1663,7 +1691,7 @@ impl Watchkeeper {
             self.memoir.note(format!("watchkeeper: start {op_id}: the stub runs, but its stage isn't recorded yet: {error}"));
             self.ledger_failure = Some(error.to_string());
         }
-        Ok(StartRequested { op_id, joined: false, warnings: preflight.warnings })
+        Ok(StartRequested { op_id, joined: false, warnings })
     }
 
     /// The stub's identity as the census sees it: its creation time, and its final path, as the

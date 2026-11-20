@@ -39,6 +39,8 @@ pub enum Code {
     SteamcmdUntrusted,
     /// SteamCMD's output doesn't say what was asked.
     SteamcmdOutput,
+    /// Steam's Workshop didn't answer what was asked (`workshop`).
+    WorkshopUnanswered,
     /// Windows refused to create the server's stub (`os::spawn`): the program is missing,
     /// blocked, or can't be run by this user.
     SpawnFailed,
@@ -77,6 +79,7 @@ impl Code {
             Code::SteamcmdMissing => "steamcmd_missing",
             Code::SteamcmdUntrusted => "steamcmd_untrusted",
             Code::SteamcmdOutput => "steamcmd_output",
+            Code::WorkshopUnanswered => "workshop_unanswered",
             Code::SpawnFailed => "spawn_failed",
             Code::OverwatchInJob => "overwatch_in_job",
             Code::SlotExists => "slot_exists",

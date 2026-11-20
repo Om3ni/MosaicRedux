@@ -20,6 +20,9 @@ pub struct ServerBuild {
     /// The branch the installed build came from (`MountedConfig`'s `BetaKey`); None when the
     /// manifest names none.
     pub branch: Option<String>,
+    /// Steam's `StateFlags`: 4 on a complete install (both installs, 2026-11-19); what other
+    /// values mean is *verify* (`conan-automation.md`, A4.2c's contract, item 4).
+    pub state_flags: Option<u32>,
 }
 
 /// A Workshop item installed, as Steam recorded it.
@@ -45,7 +48,8 @@ pub fn build_in(text: &str) -> Option<String> {
 fn server_build(value: &Value) -> Option<ServerBuild> {
     let build = value.text(&["buildid"]).filter(|build| !build.is_empty() && build.bytes().all(|byte| byte.is_ascii_digit()))?;
     let branch = value.text(&["MountedConfig", "BetaKey"]).filter(|branch| !branch.is_empty()).map(str::to_string);
-    Some(ServerBuild { build: build.to_string(), branch })
+    let state_flags = value.text(&["StateFlags"]).and_then(|flags| flags.parse().ok());
+    Some(ServerBuild { build: build.to_string(), branch, state_flags })
 }
 
 /// The Workshop items installed; none with no Workshop manifest.
@@ -86,7 +90,7 @@ mod tests {
     use super::*;
 
     /// The DSL install's app manifest, trimmed, `LastOwner` left out (2026-11-19).
-    const APP: &str = "\"AppState\"\n{\n\t\"appid\"\t\t\"443030\"\n\t\"buildid\"\t\t\"26672347\"\n\t\"TargetBuildID\"\t\t\"26672347\"\n\t\"UserConfig\"\n\t{\n\t\t\"BetaKey\"\t\t\"public\"\n\t}\n\t\"MountedConfig\"\n\t{\n\t\t\"BetaKey\"\t\t\"public\"\n\t}\n}\n";
+    const APP: &str = "\"AppState\"\n{\n\t\"appid\"\t\t\"443030\"\n\t\"StateFlags\"\t\t\"4\"\n\t\"buildid\"\t\t\"26672347\"\n\t\"TargetBuildID\"\t\t\"26672347\"\n\t\"UserConfig\"\n\t{\n\t\t\"BetaKey\"\t\t\"public\"\n\t}\n\t\"MountedConfig\"\n\t{\n\t\t\"BetaKey\"\t\t\"public\"\n\t}\n}\n";
 
     fn install(tag: &str) -> (std::path::PathBuf, Install) {
         let root = std::env::temp_dir().join(format!("mosaic-papers-{tag}-{}", std::process::id()));
@@ -102,7 +106,7 @@ mod tests {
         let (root, install) = install("server");
         assert_eq!(server(&install).expect("none yet"), None, "no manifest: nothing installed by SteamCMD");
         fs::write(install.server_manifest(), APP).expect("manifest");
-        assert_eq!(server(&install).expect("read"), Some(ServerBuild { build: "26672347".into(), branch: Some("public".into()) }));
+        assert_eq!(server(&install).expect("read"), Some(ServerBuild { build: "26672347".into(), branch: Some("public".into()), state_flags: Some(4) }));
         assert_eq!(build_in(APP).as_deref(), Some("26672347"));
         fs::write(install.server_manifest(), "\"AppState\" { \"appid\" \"443030\" }").expect("no build");
         assert_eq!(server(&install).expect_err("no build").code(), Code::SteamManifestUnreadable);

@@ -6,7 +6,7 @@
 
 use crate::assay::Assay;
 use crate::census::Role;
-use crate::ledger::{Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, StopRecord};
+use crate::ledger::{Operation, OperationKind, Origin, Read as LedgerRead, RecordedRun, StartStage, StopRecord};
 use crate::run_log::Said;
 
 /// A process the census found running from the install, with its facts.
@@ -332,6 +332,13 @@ fn unrecorded(world: &World) -> Verdict {
 /// A start under way whose server isn't on record yet (`conan-recovery.md` §4.1): the recorded
 /// stub, and the server it starts, are the start's own, never Foreign.
 fn awaiting_server(start: &Operation, world: &World) -> Reckoning {
+    // The update stage before the spawn (`conan-automation.md`, A4.2c's contract): no server
+    // of the start's yet. Starting while the install is otherwise quiet; any server or stub from
+    // it is reckoned as found, and the spawn's own preflight refuses it.
+    if matches!(start.stage, StartStage::Checking | StartStage::Snapshotting | StartStage::Updating | StartStage::Verifying) {
+        let found = unrecorded(world);
+        return Reckoning::just(if found == Verdict::Stopped { Verdict::Starting } else { found });
+    }
     let Some(stub) = &start.stub else {
         return Reckoning { verdict: unrecorded(world), exit: None, change: Change::AbandonStart };
     };
@@ -646,6 +653,7 @@ mod tests {
             stage,
             ports: Ports { game: 7777, query: 27015 },
             stub: stub.map(|pid| SpawnedStub { pid, created: 1_000 + u64::from(pid), image: r"C:\Conan\ConanSandboxServer.exe".into(), thread: 42 }),
+            refit: None,
         }
     }
 
@@ -689,6 +697,18 @@ mod tests {
         let found = reckon(&record, &world(vec![stub(6)], None));
         assert_eq!((found.verdict, found.change), (Verdict::Foreign(stub(6)), Change::AbandonStart));
         assert_eq!(reckon(&record, &World::default()).change, Change::AbandonStart);
+    }
+
+    #[test]
+    fn a_start_in_its_update_stage_is_starting_and_never_abandoned_for_lack_of_a_stub() {
+        for stage in [StartStage::Checking, StartStage::Snapshotting, StartStage::Updating, StartStage::Verifying] {
+            let record = starting(None, start(stage, None));
+            let quiet = reckon(&record, &World::default());
+            assert_eq!((quiet.verdict, quiet.change), (Verdict::Starting, Change::None), "{stage:?}");
+            // A server from the install meanwhile is reckoned as found; the spawn's preflight refuses.
+            let found = reckon(&record, &world(vec![stub(6)], None));
+            assert_eq!((found.verdict, found.change), (Verdict::Foreign(stub(6)), Change::None), "{stage:?}");
+        }
     }
 
     #[test]

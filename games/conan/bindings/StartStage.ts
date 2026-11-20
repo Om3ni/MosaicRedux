@@ -4,4 +4,4 @@
  * How far a Start has proven itself (`conan-recovery.md` §4.1). `preflight` has no stage of
  * its own on record: it changes nothing, and is re-run whenever a start is asked for.
  */
-export type StartStage = "spawning" | "spawned" | "identifying" | "starting";
+export type StartStage = "checking" | "snapshotting" | "updating" | "verifying" | "spawning" | "spawned" | "identifying" | "starting";

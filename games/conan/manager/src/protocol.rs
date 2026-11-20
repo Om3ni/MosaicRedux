@@ -202,6 +202,11 @@ pub mod code {
     /// The Overwatch stopped while a start was recorded as `spawning`; it's never retried
     /// (`conan-recovery.md` §4.1).
     pub const START_INTERRUPTED: &str = "start_interrupted";
+    /// A start's update didn't leave the install as asked (`conan-automation.md`, A4.2c's
+    /// contract, item 4): what didn't match is in the message. The next Start checks again.
+    pub const UPDATE_FAILED: &str = "update_failed";
+    /// SteamCMD is already running for this install (a start's update): a check waits for it.
+    pub const STEAMCMD_BUSY: &str = "steamcmd_busy";
     /// A restart is under way and its start doesn't exist yet: a Start waits for it. Once its
     /// start exists, a Start joins that.
     pub const RESTARTING: &str = "restarting";
@@ -712,8 +717,11 @@ pub enum State {
     Unknown,
     /// No server runs from the install.
     Stopped,
-    /// Mosaic's own run is alive and not yet ready.
+    /// Mosaic's own run is alive and not yet ready, or its start is checking for updates.
     Starting,
+    /// A start's update is downloading: the install's own SteamCMD runs against it, and the
+    /// server is stopped by definition (`conan-lifecycle.md` §2; A4.2c's contract).
+    Updating,
     /// Alive and ready: its control window, and its game and query ports owned.
     Running,
     /// A stop Mosaic asked for is under way, or, with `reason` `stopping_outside_mosaic`, the

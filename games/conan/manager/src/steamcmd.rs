@@ -42,6 +42,26 @@ pub fn ready(quarters: &Quarters) -> Result<PathBuf> {
     }
 }
 
+/// The arguments of a start's update (`conan-automation.md`, A4.2c's contract, item 1): the
+/// install's server to the plan's build on the branch, when there's one, then every Workshop
+/// item, each with `validate`, as Funcom's launcher does. An install folder whose path SteamCMD
+/// would split is refused, never quoted into something else.
+pub fn download_arguments(install: &Path, branch: Branch, plan: &crate::refit::Plan) -> Result<Vec<String>> {
+    let folder = install.display().to_string();
+    if folder.chars().any(|c| c.is_whitespace() || c == '"') {
+        return Err(Error::new(Code::SpawnFailed, format!("SteamCMD can't be given the install folder {folder} as one word")).with("path", &folder));
+    }
+    let mut arguments = vec!["+force_install_dir".to_string(), folder, "+login".into(), "anonymous".into()];
+    if plan.server.is_some() {
+        arguments.extend(["+app_update".into(), SERVER_APP.into(), "-beta".into(), branch.steam_name().into(), "validate".into()]);
+    }
+    for id in &plan.workshop {
+        arguments.extend(["+workshop_download_item".into(), "440900".into(), id.clone(), "validate".into()]);
+    }
+    arguments.push("+quit".into());
+    Ok(arguments)
+}
+
 /// The arguments that ask for the server app's info, anonymously, touching no install.
 pub fn app_info_arguments() -> [&'static str; 7] {
     ["+login", "anonymous", "+app_info_update", "1", "+app_info_print", SERVER_APP, "+quit"]
@@ -228,6 +248,19 @@ mod tests {
         let quick = one_try(&cmd, &["/c", "echo", "443030"], Duration::from_secs(30)).expect("ran");
         assert_eq!(quick.as_deref().map(str::trim), Some("443030"));
         assert_eq!(CHECK_TRIES.map(|given| given.as_secs()), [120, 300, 420], "the user's 2, 5 and 7 minutes");
+    }
+
+    #[test]
+    fn an_update_asks_for_the_server_only_when_found_and_every_workshop_item() {
+        let plan = crate::refit::Plan { server: Some("26700000".into()), workshop: vec!["11".into()], expected: Vec::new(), found: true, warnings: Vec::new() };
+        let arguments = download_arguments(Path::new(r"C:\DSL\Conan"), Branch::Legacy, &plan).expect("arguments");
+        assert_eq!(
+            arguments,
+            [r"+force_install_dir", r"C:\DSL\Conan", "+login", "anonymous", "+app_update", "443030", "-beta", "conan-exiles-legacy", "validate", "+workshop_download_item", "440900", "11", "validate", "+quit"]
+        );
+        let mods_only = crate::refit::Plan { server: None, ..plan };
+        assert!(!download_arguments(Path::new(r"C:\DSL\Conan"), Branch::Enhanced, &mods_only).expect("arguments").contains(&"+app_update".to_string()));
+        assert_eq!(download_arguments(Path::new(r"C:\My Servers\Conan"), Branch::Enhanced, &mods_only).expect_err("a space").code(), Code::SpawnFailed);
     }
 
     #[test]

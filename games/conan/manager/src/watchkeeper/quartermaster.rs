@@ -1,7 +1,9 @@
 //! The quartermaster: the update check (`conan-automation.md`, A4.2 opening and the amendment of
 //! 2026-11-20). It asks the install's own SteamCMD, fetched from Valve the first time and run
 //! only when it's Valve's, for the latest build of the branch the install is kept on, and
-//! compares it with the build Steam's manifest says is installed. The check runs on its own
+//! compares it with the build Steam's manifest says is installed; and asks Steam's Workshop for
+//! the current content of every Workshop line in `modlist.txt` (A4.2c's contract, item 3). The
+//! same check serves a start's update stage (`refitting`). The check runs on its own
 //! thread, so the watch never waits on Steam; the watch reads what it says at each look. One
 //! SteamCMD at a time: a check asked for while one runs joins it. It never downloads an update.
 
@@ -13,13 +15,14 @@ use serde_json::json;
 use super::Watchkeeper;
 use crate::calendar::Ticks;
 use crate::protocol::UpdateCheckRequested;
+use crate::refit::Survey;
 use crate::steamcmd::{self, Checking};
 
 /// What the check's thread tells the watch.
 enum Word {
     Fetched(steamcmd::Fetched),
     Step(Checking),
-    Done(std::result::Result<String, String>),
+    Done(Survey),
 }
 
 /// The check under way, if any, and the last one's outcome.
@@ -35,10 +38,10 @@ struct Running {
     try_number: Option<u32>,
 }
 
-/// A finished check: when, and the latest build or why it failed.
+/// A finished check: when, and what it found.
 pub(super) struct Checked {
     pub at: Ticks,
-    pub latest: std::result::Result<String, String>,
+    pub survey: Survey,
 }
 
 impl Watchkeeper {
@@ -47,12 +50,24 @@ impl Watchkeeper {
         if self.quartermaster.running.is_some() {
             return Ok(UpdateCheckRequested { joined: true });
         }
+        // One SteamCMD at a time (amendment of 2026-11-20, item 3): a start's update on record,
+        // its SteamCMD perhaps still running from before an Overwatch restart, comes first.
+        if self.update_on_record() {
+            return Err(WireError::new(crate::protocol::code::STEAMCMD_BUSY, "SteamCMD is updating this install; check again once it's done"));
+        }
         let branch = crate::standing_orders::read(&self.quarters).map_err(|error| error.wire().clone())?.branch;
         let (tell, words) = channel();
         let quarters = self.quarters.clone();
+        // The Workshop lines as the file holds them now; a list that can't be read fails the
+        // Workshop half, never reads as no mods.
+        let lines = workshop_lines(&self.install);
         std::thread::Builder::new()
             .name("update-check".into())
-            .spawn(move || check(&quarters, branch, &tell))
+            .spawn(move || {
+                let server_latest = server_latest(&quarters, branch, &tell);
+                let workshop = lines.and_then(|ids| crate::workshop::published(&ids).map_err(|error| error.message().to_string()));
+                let _ = tell.send(Word::Done(Survey { server_latest, workshop }));
+            })
             .map_err(|error| WireError::new(crate::protocol::code::WATCHKEEPER_UNAVAILABLE, format!("The update check couldn't start: {error}")))?;
         self.quartermaster.running = Some(Running { words, try_number: None });
         self.record("update_check_started", json!({"branch": branch.steam_name()}));
@@ -66,7 +81,10 @@ impl Watchkeeper {
             let word = match running.words.try_recv() {
                 Ok(word) => word,
                 Err(TryRecvError::Empty) => return,
-                Err(TryRecvError::Disconnected) => Word::Done(Err("the update check stopped without an answer".into())),
+                Err(TryRecvError::Disconnected) => {
+                    let lost = "the update check stopped without an answer".to_string();
+                    Word::Done(Survey { server_latest: Err(lost.clone()), workshop: Err(lost) })
+                }
             };
             match word {
                 Word::Fetched(fetched) => self.record("steamcmd_fetched", json!({"bytes": fetched.zip_bytes, "sha1": fetched.zip_sha1})),
@@ -75,14 +93,17 @@ impl Watchkeeper {
                     self.record("update_check_try", json!({"try": number, "seconds": given.as_secs()}));
                 }
                 Word::Step(Checking::Unanswered(number)) => self.record("update_check_unanswered", json!({"try": number})),
-                Word::Done(latest) => {
+                Word::Done(survey) => {
                     self.quartermaster.running = None;
                     let installed = crate::papers::server(&self.install).ok().flatten().map(|build| build.build);
-                    match &latest {
-                        Ok(build) => self.record("update_check_done", json!({"installed": installed, "latest": build, "found": installed.as_deref() != Some(build.as_str())})),
-                        Err(problem) => self.record("update_check_failed", json!({"problem": problem})),
+                    match (&survey.server_latest, &survey.workshop) {
+                        (Ok(build), Ok(items)) => self.record(
+                            "update_check_done",
+                            json!({"installed": installed, "latest": build, "found": installed.as_deref() != Some(build.as_str()), "workshop_items": items.len()}),
+                        ),
+                        (server, workshop) => self.record("update_check_failed", json!({"server": server.as_ref().err(), "workshop": workshop.as_ref().err()})),
                     }
-                    self.quartermaster.last = Some(Checked { at: Ticks::now(), latest });
+                    self.quartermaster.last = Some(Checked { at: Ticks::now(), survey });
                     return;
                 }
             }
@@ -97,11 +118,26 @@ impl Watchkeeper {
     pub(super) fn last_check(&self) -> Option<&Checked> {
         self.quartermaster.last.as_ref()
     }
+
+    /// Whether a check runs now.
+    pub(super) fn check_running(&self) -> bool {
+        self.quartermaster.running.is_some()
+    }
 }
 
-/// The check itself, on its own thread: SteamCMD ready (fetched if it isn't there), then its
+/// The Workshop ids of `modlist.txt`'s lines, in order.
+pub(super) fn workshop_lines(install: &crate::install::Install) -> std::result::Result<Vec<String>, String> {
+    let listing = crate::modlist::listing(install).map_err(|error| error.message().to_string())?;
+    let ids = listing.entries.iter().filter_map(|entry| match crate::modlist::kind(&entry.path) {
+        crate::modlist::Kind::Workshop(id) => Some(id),
+        crate::modlist::Kind::Local => None,
+    });
+    Ok(ids.collect())
+}
+
+/// The server half, on the check's thread: SteamCMD ready (fetched if it isn't there), then its
 /// app info read in up to three tries, then the branch's latest build.
-fn check(quarters: &crate::quarters::Quarters, branch: crate::standing_orders::Branch, tell: &Sender<Word>) {
+fn server_latest(quarters: &crate::quarters::Quarters, branch: crate::standing_orders::Branch, tell: &Sender<Word>) -> std::result::Result<String, String> {
     let program = match steamcmd::ready(quarters) {
         Ok(program) => Ok(program),
         Err(error) if error.code() == crate::error::Code::SteamcmdMissing => steamcmd::fetch(quarters).map(|fetched| {
@@ -124,5 +160,5 @@ fn check(quarters: &crate::quarters::Quarters, branch: crate::standing_orders::B
         let _ = forward.join();
         output.and_then(|output| steamcmd::latest_build(&output, branch))
     });
-    let _ = tell.send(Word::Done(latest.map_err(|error| error.message().to_string())));
+    latest.map_err(|error| error.message().to_string())
 }

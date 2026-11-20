@@ -5,7 +5,7 @@ import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
 import { branchWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords } from "../src/presentation.ts";
 
-const STATES: readonly State[] = ["unknown", "stopped", "starting", "running", "stopping", "stalled", "foreign"];
+const STATES: readonly State[] = ["unknown", "stopped", "starting", "updating", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
 
 test("Unknown never looks like Stopped (CLAUDE.md §11 case 3)", () => {

@@ -365,3 +365,59 @@ Recommended by the engineer while building A4.2b; decided by the user.
    downloading an update (`conan-recovery.md` §4.6), and never to a server (`CLAUDE.md` §2).
 3. **One SteamCMD at a time per install** (user: "good"): a check asked for while another check
    or an update is running joins the one already running; a second SteamCMD is never started.
+
+## Amendment — user decisions, 2026-11-20: step A4.2c's contract, applying updates at start and restart
+
+Drafted by the engineer; accepted whole by the user ("Yes to all"). Each item is marked Decided.
+Already decided and not reopened: the order Start:
+preflight → check → [snapshot → update] → spawn and Restart: stop (verified) → check →
+[snapshot → update] → start; a failed check or a failed snapshot lets the start go ahead on the
+installed build; a failed update is never a start that worked (amendment of 2026-11-18, items
+2–6); Workshop lines downloaded with `validate` at every start (`conan-mods.md` §4); SteamCMD
+spawned detached, found again by its path after an Overwatch restart, state **Updating**, never
+run twice (`conan-recovery.md` §4.6, test 8); D6 (an interrupted start resumes on its own only
+when automation asked for it); the check's 2/5/7-minute tries (amendment of 2026-11-20).
+
+**The stages.** A start's record gains three stages before `spawning`, each written before its
+side effect, as §4.1's are:
+
+| Stage | Side effect | If the Overwatch was lost here |
+|---|---|---|
+| `checking` | SteamCMD's app info (leashed, 2/5/7 min); Steam's Workshop answer | re-run: it changes nothing |
+| `snapshotting` | the before-update slot (saves §3) | re-run (§4.4) |
+| `updating` | SteamCMD, detached, identity (PID, path, creation time) on record before it runs | found by identity: **Updating** until it exits, then `verifying` |
+| `verifying` | none: the manifests read | re-run |
+
+Then `spawning` and the rest, unchanged.
+
+1. Decided: **What one SteamCMD run does** (as Funcom's command line does, `conan-mods.md` finding 4):
+   `+force_install_dir <install> +login anonymous +app_update 443030 -beta <branch> validate`
+   only when the server check found a newer build, then `+workshop_download_item 440900 <id>
+   validate` for every Workshop line in `modlist.txt`, then `+quit`.
+2. Decided: **When the snapshot is taken:** only when the check found something (a newer server build,
+   or a Workshop item whose content differs or is missing). The every-start Workshop `validate`
+   with nothing found is a repair of files, not an update, and takes no slot;
+   otherwise every start would make a before-update slot.
+3. Decided: **The Workshop check:** Steam's `GetPublishedFileDetails` answer for every Workshop line,
+   compared by content id (`hcontent_file` against the install's `manifest`,
+   `conan-branches-2026-11-19.md` §3). An item Steam says doesn't exist (`result` 9) is a warning
+   on its line, never a refusal.
+4. Decided: **Verifying:** the server is the build asked for (`buildid`) with `StateFlags` 4, and each
+   Workshop line's item has the content id Steam named. **SteamCMD's exit code alone is never
+   taken as success.** A mismatch fails the start (`update_failed`, with what didn't match); the
+   next Start checks again. A Start is still allowed while `StateFlags` reads 4 (some complete
+   build, §4.6); what other values mean is *verify*, and any other value refuses a start until an
+   update completes.
+5. Decided: **Progress while Updating:** read from SteamCMD's own log files in its folder
+   (`content_log.txt`, `workshop_log.txt`), since a detached SteamCMD has no pipe to read.
+   Which lines say what is *verify* on the first live run.
+6. Decided: **Lost while Updating, then SteamCMD exits:** verified as above. A manual start or restart
+   then stops at Stopped with Start offered (D6); one a schedule asked for goes on to spawn. A
+   SteamCMD still running when the Overwatch comes back is watched, never started again.
+  
+7. Decided: **Proofs:** with a stand-in SteamCMD (an Overwatch test, outside cargo's job): a found update
+   snapshots, runs, verifies and spawns; a failed snapshot skips the update and starts; a
+   mismatch fails the start; an Overwatch killed while Updating finds the same SteamCMD and never
+   a second. Live, on the DSL install with approval: a start with nothing found (validate only),
+   then a branch switch to Legacy and back, which is a real download of a whole build (the
+   installed one is 4.6 GB on disk) and so asked for separately.
