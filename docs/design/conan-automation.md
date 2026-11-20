@@ -311,3 +311,57 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment — user decisions, 2026-11-19: step A4.2 opening, SteamCMD, the update check and apply
+
+Drafted by the engineer and accepted whole by the user ("All those recommendations are the shape that I
+would choose"); each item is marked Decided. What's already decided and isn't reopened: one SteamCMD per install in its
+data folder (`conan-mods.md`, A4 opening, item 2); the check and apply at every start and restart,
+in the order and with the failure rules of the amendment of 2026-11-18 above; the check never
+downloads; Workshop lines downloaded with `validate` at every start (`conan-mods.md` §4); SteamCMD
+spawned detached and found again by its path after an Overwatch restart, never run twice for an
+install (`conan-recovery.md` §4.6). Evidence: `../evidence/conan-branches-2026-11-19.md`
+(provisional), `../evidence/conan-mods.md` finding 4 (Funcom's command line).
+
+**Blocked until the user is back:** the first run of Mosaic's own SteamCMD, to confirm
+`+app_info_print 443030` and its output format. Nothing that parses it is built before that.
+
+1. Decided: **The branch is a per-install setting, `public` (Enhanced, the default) or
+   `conan-exiles-legacy` (Legacy, UE4),** kept in `settings.json`, passed as `-beta <branch>`,
+   and shown beside the build. A branch not in the app's info is refused, never guessed.
+   Whether `-beta default` (Funcom's) means `public` is *verify*.
+2. Decided: **The server check:** the chosen branch's `buildid` from `+app_info_update 1
+   +app_info_print 443030` against the install's `appmanifest_443030.acf` `buildid`. Newer = an
+   update.
+3. Decided: **The Workshop check:** Steam's keyless `GetPublishedFileDetails` `time_updated` against
+   `appworkshop_440900.acf`, as `conan-mods.md` §4 decided; **a Workshop line whose files are
+   missing counts as found.**
+4. Decided: **Getting SteamCMD the first time is automatic when it's first needed:** fetched from
+   Valve's URL into the install's data folder, unpacked, and kept only when `steamcmd.exe`'s
+   signature is valid and its signer is Valve; otherwise refused and reported. Journaled with its
+   size and hash. SteamCMD updates itself from Valve at each run, which is part of using it.
+   The alternative is a "Set up SteamCMD" button the user presses once per install.
+5. Decided: **The Server card shows the build:** "Build 26672347 · Enhanced", then "up to date",
+   "update found: 26xxxxxx", "check failed (when)" or "never checked". While Updating, the
+   status shows SteamCMD's progress lines.
+6. Decided: **The order inside a start's update stage:** the server build first, then every Workshop
+   line, in one SteamCMD run, as Funcom's command line does; success needs SteamCMD's exit 0
+   **and** the manifests showing what was asked (§4.6's verify stage).
+
+## Amendment — user decisions, 2026-11-20: step A4.2b, how the check runs
+
+Recommended by the engineer while building A4.2b; decided by the user.
+
+1. **HTTPS and zip use Windows' own pieces, no new libraries** (user: "ok"): WinHTTP for HTTPS
+   (Valve's SteamCMD download, Steam's Workshop answer), and Windows' own `tar.exe` (System32),
+   run with fixed arguments, to unpack SteamCMD's zip. `windows-sys` gains feature flags only.
+2. **A check that doesn't answer is tried three times** (user: "2 minutes, restart process, 5
+   minutes, restart process, 7 minutes, fail"): SteamCMD's app-info read is given 2 minutes,
+   then ended and tried again with 5, then ended and tried again with 7; after that the check
+   counts as failed, and a start goes ahead on the installed build (amendment of 2026-11-18,
+   item 4). At most 14 minutes. Each try is journaled and shown ("checking for updates, try 2
+   of 3"). **This is a clock that ends a process, approved for this one case:** the check only
+   reads app info and writes nothing to the install. It never applies to a SteamCMD that's
+   downloading an update (`conan-recovery.md` §4.6), and never to a server (`CLAUDE.md` §2).
+3. **One SteamCMD at a time per install** (user: "good"): a check asked for while another check
+   or an update is running joins the one already running; a second SteamCMD is never started.

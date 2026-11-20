@@ -3,6 +3,8 @@
 
 import type { Tone } from "@mosaic/ui/theme/tones.ts";
 
+import type { Branch } from "../../bindings/Branch";
+import type { BuildFacts } from "../../bindings/BuildFacts";
 import type { CapabilityFacts } from "../../bindings/CapabilityFacts";
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { Origin } from "../../bindings/Origin";
@@ -62,6 +64,21 @@ export function capabilityLook(capability: CapabilityFacts): { tone: Tone; label
     case "unavailable":
       return { tone: "danger", label };
   }
+}
+
+/** A branch as the person knows it (`docs/evidence/conan-branches-2026-11-19.md`). */
+export function branchWords(branch: Branch): string {
+  return branch === "public" ? "Enhanced" : "Legacy";
+}
+
+/** What the last update check found, for the Server card (`conan-automation.md`, A4.2 opening,
+ * item 5): every fact is the Overwatch's; only the words are here. */
+export function updateWords(build: BuildFacts, shownTime: (iso: string) => string): string {
+  if (build.checking_try !== null) return build.checking_try === 0 ? "checking for updates: getting SteamCMD ready" : `checking for updates (try ${build.checking_try} of 3)`;
+  if (build.checked_at === null) return "never checked";
+  const when = shownTime(build.checked_at);
+  if (build.check_problem !== null) return `check failed ${when}: ${build.check_problem}`;
+  return build.update_found ? `update found: ${build.latest ?? "?"} (checked ${when})` : `up to date (checked ${when})`;
 }
 
 /** Where the run came from, for the Server card (`ui-spec.md`, amendment of 2026-11-19, later). */

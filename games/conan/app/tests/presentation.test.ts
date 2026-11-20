@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
-import { exitLook, exitPhrase, originWords, stateLook, underWayWords } from "../src/presentation.ts";
+import { branchWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords } from "../src/presentation.ts";
 
 const STATES: readonly State[] = ["unknown", "stopped", "starting", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
@@ -53,4 +53,20 @@ test("the operation under way is said in plain words, without its op id", () => 
   const said = underWayWords({ stop, start: null, restart });
   assert.equal(said[0], "Restart: stopping the server first");
   assert.ok(said.every((line) => !line.includes("-1")));
+});
+
+test("a branch is said as the person knows it", () => {
+  assert.equal(branchWords("public"), "Enhanced");
+  assert.equal(branchWords("conan-exiles-legacy"), "Legacy");
+});
+
+test("an update check is said as the Overwatch reports it, never up to date unless it answered", () => {
+  const base = { installed: "26672347", installed_branch: "public", branch: "public" as const, branch_differs: false, problem: null, latest: null, checked_at: null, check_problem: null, checking_try: null, update_found: false };
+  const at = (iso: string) => `at ${iso}`;
+  assert.equal(updateWords(base, at), "never checked");
+  assert.equal(updateWords({ ...base, checking_try: 0 }, at), "checking for updates: getting SteamCMD ready");
+  assert.equal(updateWords({ ...base, checking_try: 2 }, at), "checking for updates (try 2 of 3)");
+  assert.equal(updateWords({ ...base, checked_at: "t", check_problem: "no answer" }, at), "check failed at t: no answer");
+  assert.equal(updateWords({ ...base, checked_at: "t", latest: "26672347" }, at), "up to date (checked at t)");
+  assert.equal(updateWords({ ...base, checked_at: "t", latest: "26700000", update_found: true }, at), "update found: 26700000 (checked at t)");
 });

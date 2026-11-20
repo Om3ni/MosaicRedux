@@ -207,7 +207,7 @@ impl Hold {
     /// The installed server build, from Steam's manifest; None when it can't be read, which
     /// only ever makes a mount ask to confirm.
     pub fn server_build(&self) -> Option<String> {
-        server_build(&fs::read_to_string(&self.server_manifest).ok()?)
+        crate::papers::build_in(&fs::read_to_string(&self.server_manifest).ok()?)
     }
 
     /// The name an automatic slot gets: its trigger, then the moment, to the second.
@@ -622,14 +622,6 @@ pub fn sanitize(name: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-/// `buildid` from Steam's app manifest: a line `"buildid"  "25792439"`.
-fn server_build(manifest: &str) -> Option<String> {
-    manifest.lines().find_map(|line| {
-        let rest = line.trim().strip_prefix("\"buildid\"")?;
-        let value = rest.trim().strip_prefix('"')?.strip_suffix('"')?;
-        (!value.is_empty() && value.chars().all(|c| c.is_ascii_digit())).then(|| value.to_string())
-    })
-}
 
 /// Whether a file name in `Saved` is one of Conan's backups: Some(true) for the upgrade
 /// snapshot, Some(false) for a rolling backup, None otherwise. A name with a path in it never is.
@@ -748,9 +740,7 @@ mod tests {
 
     #[test]
     fn the_server_build_is_read_from_steam_s_manifest() {
-        assert_eq!(server_build("\t\"buildid\"\t\t\"25792439\"\n").as_deref(), Some("25792439"));
-        assert_eq!(server_build("\"buildid\" \"\"\n"), None);
-        assert_eq!(server_build("\"appid\" \"443030\"\n"), None);
+        // The manifest's reading is `papers`'; the hold only asks it.
         let bench = Bench::new("build");
         assert_eq!(bench.hold.server_build().as_deref(), Some("25792439"));
     }

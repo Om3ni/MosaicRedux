@@ -11,14 +11,17 @@ pub mod adapters;
 pub mod clock;
 pub mod endpoint;
 pub mod file;
+pub mod job;
 pub mod memory;
 pub mod mutex;
 pub mod path;
 pub mod process;
 pub mod security;
+pub mod signature;
 pub mod spawn;
 pub mod terminate;
 pub mod unelevated;
+pub mod web;
 pub mod window;
 
 use std::ffi::OsStr;

@@ -31,6 +31,14 @@ pub enum Code {
     SettingsUnreadable,
     /// `ConanSandbox\Mods\modlist.txt` exists but can't be read (`modlist`).
     ModlistUnreadable,
+    /// One of Steam's manifests in the install exists but can't be read (`papers`).
+    SteamManifestUnreadable,
+    /// The install has no SteamCMD of its own yet (`steamcmd`).
+    SteamcmdMissing,
+    /// The install's SteamCMD isn't signed by Valve as Windows sees it, so it isn't run.
+    SteamcmdUntrusted,
+    /// SteamCMD's output doesn't say what was asked.
+    SteamcmdOutput,
     /// Windows refused to create the server's stub (`os::spawn`): the program is missing,
     /// blocked, or can't be run by this user.
     SpawnFailed,
@@ -65,6 +73,10 @@ impl Code {
             Code::DataFolder => "data_folder",
             Code::SettingsUnreadable => "settings_unreadable",
             Code::ModlistUnreadable => "modlist_unreadable",
+            Code::SteamManifestUnreadable => "steam_manifest_unreadable",
+            Code::SteamcmdMissing => "steamcmd_missing",
+            Code::SteamcmdUntrusted => "steamcmd_untrusted",
+            Code::SteamcmdOutput => "steamcmd_output",
             Code::SpawnFailed => "spawn_failed",
             Code::OverwatchInJob => "overwatch_in_job",
             Code::SlotExists => "slot_exists",

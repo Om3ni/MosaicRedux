@@ -14,6 +14,7 @@ use crate::hold::{ConanBackup, Manifest, Slot};
 use crate::ledger::{AfterStopSnapshot, ExitRecord, RestoreOffer, Operation, Origin, RestartRecord, RestartStage, StartStage, StopRecord, Stowage, StowageKind, StowageStage};
 use crate::watchkeeper::Orders;
 use crate::reckoning::ExitClass;
+use crate::standing_orders::Branch;
 
 /// The methods an observer may call. Everything else, including a method that doesn't
 /// exist, is refused to an observer, so a future command is never open to one by default.
@@ -106,6 +107,11 @@ pub struct Methods {
     /// Settle a conflict between the queued mod list and the file: keep yours (written, or
     /// queued again on the file as it is now) or the file's (the queued edit is dropped).
     pub resolve_mod_list: Method<ResolveModListParams, ModListResolved>,
+    /// Ask Steam, through the install's own SteamCMD, for the latest build of the install's
+    /// branch (`conan-automation.md`, A4.2 opening). Answers at once; the outcome arrives in the
+    /// snapshot's `build`. A check already running is joined. Downloads nothing but SteamCMD
+    /// itself, the first time.
+    pub check_updates: Method<NoParams, UpdateCheckRequested>,
 }
 
 pub const METHODS: Methods = Methods {
@@ -131,6 +137,7 @@ pub const METHODS: Methods = Methods {
     set_mod_list: Method::NEW,
     discard_mod_list_edit: Method::NEW,
     resolve_mod_list: Method::NEW,
+    check_updates: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -413,6 +420,8 @@ pub struct Snapshot {
     pub reach: ReachFacts,
     /// The mod list, as `modlist.txt` holds it, with the edit queued for the next stop.
     pub mod_list: ModListFacts,
+    /// The server build installed, and the branch the install is kept on.
+    pub build: BuildFacts,
     pub can: Can,
 }
 
@@ -512,6 +521,40 @@ pub struct ModsFacts {
     /// Listed but not mounted by a run that's Running: the mods that failed to load.
     pub not_mounted: Vec<String>,
     pub problem: Option<String>,
+}
+
+/// The server build (`conan-automation.md`, A4.2 opening, items 1 and 5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct BuildFacts {
+    /// The build Steam's manifest says is installed; null with no manifest (an install SteamCMD
+    /// didn't make) or one that can't be read (`problem` says why).
+    pub installed: Option<String>,
+    /// The branch that build came from, as Steam's manifest names it.
+    pub installed_branch: Option<String>,
+    /// The branch Mosaic keeps the install on; null when its settings can't be read.
+    pub branch: Option<Branch>,
+    /// The installed build came from another branch than the one Mosaic keeps it on: the next
+    /// update moves it (A4.2).
+    pub branch_differs: bool,
+    pub problem: Option<String>,
+    /// The branch's latest build, as the last check that answered read it.
+    pub latest: Option<String>,
+    /// When the last check ended, answered or not; null before the first.
+    pub checked_at: Option<String>,
+    /// Why the last check failed; null when it answered (or none has run).
+    pub check_problem: Option<String>,
+    /// A check runs now: its try, 1 to 3 (0 while SteamCMD is being fetched or readied).
+    pub checking_try: Option<u32>,
+    /// The last check's latest build isn't the one installed.
+    pub update_found: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct UpdateCheckRequested {
+    /// True: a check was already running, and this joined it.
+    pub joined: bool,
 }
 
 /// The mod list (`conan-mods.md`, A4.1's contract).
@@ -1348,6 +1391,18 @@ impl Snapshot {
             metrics: None,
             reach: ReachFacts::unread(),
             mod_list: ModListFacts { lines: Vec::new(), base: None, problem: None, applies: EditApplies::AtNextStop, pending: None, pending_problem: None },
+            build: BuildFacts {
+                installed: None,
+                installed_branch: None,
+                branch: None,
+                branch_differs: false,
+                problem: None,
+                latest: None,
+                checked_at: None,
+                check_problem: None,
+                checking_try: None,
+                update_found: false,
+            },
             can: Can {
                 adopt: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 discard_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
@@ -1410,6 +1465,10 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "passwords" => {
             let NoParams {} = METHODS.passwords.params(method, params)?;
             METHODS.passwords.result(method, orders.passwords().await?)
+        }
+        "check_updates" => {
+            let NoParams {} = METHODS.check_updates.params(method, params)?;
+            METHODS.check_updates.result(method, orders.check_updates().await?)
         }
         "set_mod_list" => {
             let params = METHODS.set_mod_list.params(method, params)?;
@@ -1514,7 +1573,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 22);
+        assert_eq!(names.len(), 23);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

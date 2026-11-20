@@ -49,7 +49,7 @@ use crate::protocol::{
     OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
     StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
-use crate::protocol::{ModListEditDiscarded, ModListResolved, ModListSet, ResolveModListParams, SetModListParams};
+use crate::protocol::{ModListEditDiscarded, ModListResolved, ModListSet, ResolveModListParams, SetModListParams, UpdateCheckRequested};
 use crate::protocol::{Capability, CapabilityFacts, CapabilityStatus, CaptureParams, Captured, Passwords, DeleteSlotParams, MountParams, Mounted, RestoreDismissed, SlotDeleted, Slots, WipeParams, Wiped};
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
@@ -62,6 +62,7 @@ use crate::vitals;
 
 mod lookout;
 mod outfitting;
+mod quartermaster;
 mod stowing;
 
 /// How often the watchkeeper looks when nothing asks it to.
@@ -94,6 +95,7 @@ enum Order {
     SetModList(SetModListParams, Reply<ModListSet>),
     DiscardModListEdit(Reply<ModListEditDiscarded>),
     ResolveModList(ResolveModListParams, Reply<ModListResolved>),
+    CheckUpdates(Reply<UpdateCheckRequested>),
     /// Wakes it to see the stop flag.
     Wake,
 }
@@ -191,6 +193,10 @@ impl Orders {
 
     pub async fn resolve_mod_list(&self, params: ResolveModListParams) -> std::result::Result<ModListResolved, WireError> {
         self.ask(|reply| Order::ResolveModList(params, reply)).await
+    }
+
+    pub async fn check_updates(&self) -> std::result::Result<UpdateCheckRequested, WireError> {
+        self.ask(Order::CheckUpdates).await
     }
 
     async fn ask<T>(&self, order: impl FnOnce(Reply<T>) -> Order) -> std::result::Result<T, WireError> {
@@ -326,6 +332,8 @@ struct Watchkeeper {
     /// Why the queued mod-list edit couldn't be settled at the last try; cleared by one that
     /// could (`outfitting`).
     docket_problem: Option<String>,
+    /// The update check under way, and the last one's outcome (`quartermaster`).
+    quartermaster: quartermaster::Quartermaster,
 }
 
 impl Watchkeeper {
@@ -363,6 +371,7 @@ impl Watchkeeper {
             archive_problem: None,
             lookout: lookout::Lookout::default(),
             docket_problem: None,
+            quartermaster: quartermaster::Quartermaster::default(),
         };
         keeper.refresh_orphans();
         keeper
@@ -371,6 +380,13 @@ impl Watchkeeper {
     fn keep_watch(mut self, orders: Receiver<Order>, stop: Arc<AtomicBool>) {
         self.memoir.note(format!("watchkeeper: reckoning {}", self.install.root().display()));
         self.observe(Look::Tick);
+        // The check at the Overwatch's start (`conan-automation.md`, amendment of 2026-10-25), for
+        // an install SteamCMD made: one without Steam's manifest has nothing to compare.
+        if matches!(crate::papers::server(&self.install), Ok(Some(_)))
+            && let Err(refused) = self.check_updates()
+        {
+            self.memoir.note(format!("watchkeeper: the update check at start couldn't begin: {}", refused.message));
+        }
         while !stop.load(Ordering::SeqCst) {
             let look = match orders.recv_timeout(TICK) {
                 Ok(order) => {
@@ -434,6 +450,7 @@ impl Watchkeeper {
         self.settle_snapshot();
         // Then the mod-list edit queued for this stop, once the files may be written.
         self.settle_docket();
+        self.hear_check();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -1192,6 +1209,7 @@ impl Watchkeeper {
         let metrics = self.metrics_facts();
         let mod_list = self.mod_list_facts();
         let reach = self.reach_facts(&mod_list);
+        let build = self.build_facts();
         self.bulletin.revise(|snapshot| {
             snapshot.state = state;
             snapshot.reason = reason.map(str::to_string);
@@ -1214,6 +1232,7 @@ impl Watchkeeper {
             snapshot.metrics = metrics;
             snapshot.reach = reach;
             snapshot.mod_list = mod_list;
+            snapshot.build = build;
         });
     }
 
@@ -1543,6 +1562,9 @@ impl Watchkeeper {
             }
             Order::ResolveModList(params, reply) => {
                 let _ = reply.send(self.resolve_mod_list(params));
+            }
+            Order::CheckUpdates(reply) => {
+                let _ = reply.send(self.check_updates());
             }
             Order::Wipe(params, reply) => {
                 let _ = reply.send(self.wipe(params));

@@ -3,7 +3,8 @@
 //! folders. They hold the instance's ports, which 4.2 passes at spawn as `-Port=` and
 //! `-QueryPort=` (`conan-lifecycle.md`, amendment of 2026-11-01, item 1), and how many copies of
 //! Conan's own backups the hold's archive keeps (`conan-saves.md` and `conan-config.md`,
-//! amendments of 2026-11-18).
+//! amendments of 2026-11-18), and the Steam branch the server is kept on (`conan-automation.md`,
+//! A4.2 opening, item 1).
 //!
 //! No file means the defaults. A file that exists but can't be read, or doesn't hold exactly
 //! this shape, is an error and never the defaults (`CLAUDE.md` §4).
@@ -30,6 +31,29 @@ pub struct StandingOrders {
     pub ports: Ports,
     /// How many archived copies of Conan's backups to keep; 0: no archive.
     pub archive_keep: u32,
+    pub branch: Branch,
+}
+
+/// The server app's Steam branch (`docs/evidence/conan-branches-2026-11-19.md` §1): Enhanced is
+/// the default branch, `public`; Legacy is `conan-exiles-legacy`. No other name is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum Branch {
+    #[default]
+    #[serde(rename = "public")]
+    Enhanced,
+    #[serde(rename = "conan-exiles-legacy")]
+    Legacy,
+}
+
+impl Branch {
+    /// Its name as Steam knows it, for `-beta`.
+    pub fn steam_name(self) -> &'static str {
+        match self {
+            Branch::Enhanced => "public",
+            Branch::Legacy => "conan-exiles-legacy",
+        }
+    }
 }
 
 /// The instance's UDP ports.
@@ -47,6 +71,8 @@ struct File {
     ports: Ports,
     #[serde(default = "archive_keep")]
     archive_keep: u32,
+    #[serde(default)]
+    branch: Branch,
 }
 
 fn archive_keep() -> u32 {
@@ -55,7 +81,7 @@ fn archive_keep() -> u32 {
 
 impl Default for StandingOrders {
     fn default() -> StandingOrders {
-        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP }
+        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP, branch: Branch::Enhanced }
     }
 }
 
@@ -79,7 +105,7 @@ pub fn read(quarters: &Quarters) -> Result<StandingOrders> {
     if game == query {
         return Err(invalid(format!("names port {game} as both the game and the query port")).with("port", game));
     }
-    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep })
+    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep, branch: file.branch })
 }
 
 #[cfg(test)]
@@ -89,7 +115,7 @@ mod tests {
     #[test]
     fn no_file_means_the_ports_a_server_binds_unasked() {
         let (root, quarters) = Quarters::scratch("orders-none");
-        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50 });
+        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50, branch: Branch::Enhanced });
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -101,6 +127,10 @@ mod tests {
         assert_eq!(read(&quarters).expect("read").archive_keep, 50, "absent means 50");
         fs::write(quarters.path(FILE), r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": 0}"#).expect("plant");
         assert_eq!(read(&quarters).expect("read").archive_keep, 0, "0 turns the archive off");
+        assert_eq!(read(&quarters).expect("read").branch, Branch::Enhanced, "absent means Enhanced");
+        fs::write(quarters.path(FILE), r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "conan-exiles-legacy"}"#).expect("plant");
+        assert_eq!(read(&quarters).expect("read").branch, Branch::Legacy);
+        assert_eq!(Branch::Legacy.steam_name(), "conan-exiles-legacy");
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -120,6 +150,8 @@ mod tests {
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": -1}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": "50"}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": 2.5}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "beta"}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "Enhanced"}"#,
         ] {
             fs::write(quarters.path(FILE), planted).expect("plant");
             assert_eq!(read(&quarters).expect_err(planted).code(), Code::SettingsUnreadable, "{planted}");

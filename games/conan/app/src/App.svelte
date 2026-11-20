@@ -127,6 +127,9 @@
       if (told && asked.delete(told.opId)) toasts.say(told.tone, told.text);
     });
     client = opened;
+    // The update check at window open (`conan-automation.md`, amendment of 2026-10-25): it joins
+    // one already running, and its outcome arrives in the snapshot.
+    void run(() => opened.call("check_updates", {}));
   }
 
   async function add() {

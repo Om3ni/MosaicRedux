@@ -11,7 +11,7 @@ use mosaic_core::conduit::Error as WireError;
 
 use super::Watchkeeper;
 use crate::calendar::Ticks;
-use crate::protocol::{MetricsFacts, ModListFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StatusFacts};
+use crate::protocol::{BuildFacts, MetricsFacts, ModListFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StatusFacts};
 use crate::reckoning::Verdict;
 
 /// How often the server is asked who is on, and the machine's addresses and the mod list re-read.
@@ -121,6 +121,34 @@ impl Watchkeeper {
             problem: mod_list.problem.clone(),
         };
         reach
+    }
+
+    /// The build installed, as Steam's manifest says, and the branch Mosaic keeps it on. Read at
+    /// every look: one small file, and an update may land between looks.
+    pub(super) fn build_facts(&self) -> BuildFacts {
+        let (installed, problem) = match crate::papers::server(&self.install) {
+            Ok(build) => (build, None),
+            Err(error) => (None, Some(error.message().to_string())),
+        };
+        let branch = crate::standing_orders::read(&self.quarters).ok().map(|orders| orders.branch);
+        let installed_branch = installed.as_ref().and_then(|build| build.branch.clone());
+        let branch_differs = matches!((&installed_branch, branch), (Some(from), Some(kept)) if from != kept.steam_name());
+        let installed = installed.map(|build| build.build);
+        let last = self.last_check();
+        let latest = last.and_then(|checked| checked.latest.as_ref().ok().cloned());
+        let update_found = matches!((&installed, &latest), (Some(have), Some(newest)) if have != newest);
+        BuildFacts {
+            installed,
+            installed_branch,
+            branch,
+            branch_differs,
+            problem,
+            latest,
+            checked_at: last.map(|checked| checked.at.to_string()),
+            check_problem: last.and_then(|checked| checked.latest.as_ref().err().cloned()),
+            checking_try: self.checking_try(),
+            update_found,
+        }
     }
 
     /// The join and admin passwords, read from the server's settings when asked.

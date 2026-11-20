@@ -11,14 +11,14 @@
   import InfoCell from "@mosaic/ui/components/InfoCell.svelte";
   import InfoGrid from "@mosaic/ui/components/InfoGrid.svelte";
   import Panel from "@mosaic/ui/components/Panel.svelte";
-  import { elapsed, plural } from "@mosaic/ui/format.ts";
+  import { elapsed, localTime } from "@mosaic/ui/format.ts";
   import { copy, run } from "@mosaic/ui/run.ts";
   import { hint } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Methods } from "../../bindings/Methods";
   import type { Passwords } from "../../bindings/Passwords";
   import type { Snapshot } from "../../bindings/Snapshot";
-  import { originWords, stateLook } from "./presentation.ts";
+  import { branchWords, originWords, stateLook, updateWords } from "./presentation.ts";
 
   type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot; now: number };
   type Which = "join" | "admin";
@@ -47,6 +47,14 @@
     if (listed === null) return problem ?? "the mod list can't be read";
     return notMounted.length > 0 && running ? `${listed} (${notMounted.length} not mounted)` : String(listed);
   });
+  const build = $derived.by(() => {
+    const facts = snapshot.build;
+    if (facts.problem) return facts.problem;
+    if (facts.installed === null) return "not installed by SteamCMD";
+    const branch = facts.branch === null ? "" : ` · ${branchWords(facts.branch)}`;
+    return facts.branch_differs ? `${facts.installed}${branch} (installed from ${facts.installed_branch ?? "?"})` : `${facts.installed}${branch}`;
+  });
+  const updates = $derived(updateWords(snapshot.build, (iso) => localTime(iso)));
   const portsNote = $derived.by(() => {
     const set = reach.settings_ports;
     if (!reach.ports_differ || !server || !set) return null;
@@ -98,6 +106,11 @@
     <InfoCell key="FPS" mono>{status ? status.fps_avg.toFixed(0) : "—"}</InfoCell>
     <InfoCell key="Map">{report?.map ?? "—"}</InfoCell>
     <InfoCell key="Active mods" mono>{mods}</InfoCell>
+    <InfoCell key="Build" mono>
+      <span>{build}</span>
+      <IconButton icon="restart" label="Check for updates" disabled={snapshot.build.checking_try !== null} onclick={() => void run(() => client.call("check_updates", {}))} />
+    </InfoCell>
+    <InfoCell key="Updates">{updates}</InfoCell>
   </InfoGrid>
   <InfoGrid>
     <InfoCell key="Public connect" mono>

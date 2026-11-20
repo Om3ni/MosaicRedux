@@ -29,6 +29,7 @@ import type { Slots } from "./Slots";
 import type { Snapshot } from "./Snapshot";
 import type { StartRequested } from "./StartRequested";
 import type { StopRequested } from "./StopRequested";
+import type { UpdateCheckRequested } from "./UpdateCheckRequested";
 import type { WipeParams } from "./WipeParams";
 import type { Wiped } from "./Wiped";
 
@@ -156,4 +157,11 @@ discard_mod_list_edit: Method<NoParams, ModListEditDiscarded>,
  * Settle a conflict between the queued mod list and the file: keep yours (written, or
  * queued again on the file as it is now) or the file's (the queued edit is dropped).
  */
-resolve_mod_list: Method<ResolveModListParams, ModListResolved>, };
+resolve_mod_list: Method<ResolveModListParams, ModListResolved>, 
+/**
+ * Ask Steam, through the install's own SteamCMD, for the latest build of the install's
+ * branch (`conan-automation.md`, A4.2 opening). Answers at once; the outcome arrives in the
+ * snapshot's `build`. A check already running is joined. Downloads nothing but SteamCMD
+ * itself, the first time.
+ */
+check_updates: Method<NoParams, UpdateCheckRequested>, };
