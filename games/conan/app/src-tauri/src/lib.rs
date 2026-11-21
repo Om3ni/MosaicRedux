@@ -16,6 +16,6 @@ pub fn run() -> tauri::Result<()> {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(courier::Courier::default())
-        .invoke_handler(tauri::generate_handler![roster::installs, roster::add_install, picker::pick_pak, signpost::open_workshop_page, courier::watch, courier::call])
+        .invoke_handler(tauri::generate_handler![roster::installs, roster::add_install, picker::pick_pak, signpost::open_workshop_page, signpost::show_mod_file, courier::watch, courier::call])
         .run(tauri::generate_context!())
 }

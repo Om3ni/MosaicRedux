@@ -4,7 +4,9 @@
 //! base, dropped if the file already holds it, or put to the user as a conflict. The server
 //! reads `modlist.txt` only at boot, and owns it while it runs (`CLAUDE.md` §4).
 
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use mosaic_core::conduit::Error as WireError;
 use serde_json::json;
@@ -22,6 +24,18 @@ use crate::protocol::{
 use crate::reckoning::Verdict;
 
 type Answer<T> = std::result::Result<T, WireError>;
+
+/// What each Local line's pak says it carries, kept against the file's size and last-written time
+/// so a new cook is read again and a look that changes nothing reads nothing (`conan-mods.md`,
+/// step A4.4 opening, item 5). Only the lines on the list or queued are kept.
+#[derive(Default)]
+pub(super) struct Ladings(HashMap<PathBuf, Laded>);
+
+struct Laded {
+    size: u64,
+    written: Option<SystemTime>,
+    read: Result<crate::lading::Lading, String>,
+}
 
 impl Watchkeeper {
     /// Whether the server's own files may be written now: exactly when the world may be touched,
@@ -184,6 +198,36 @@ impl Watchkeeper {
         Ok(kept)
     }
 
+    /// Reads again the pak of each Local line on the list or queued whose file changed, and
+    /// forgets the rest. A line whose file can't be read is left out: its problem is the line's.
+    pub(super) fn refresh_ladings(&mut self) {
+        let listed = modlist::listing(&self.install).map(|listing| listing.entries.into_iter().map(|entry| entry.path).collect::<Vec<_>>()).unwrap_or_default();
+        let queued = docket::read(&self.quarters).ok().flatten().map(|queued| [queued.paths, queued.conflict.unwrap_or_default()].concat()).unwrap_or_default();
+        let mut kept = HashMap::new();
+        for path in listed.into_iter().chain(queued) {
+            if kept.contains_key(&path) || modlist::kind(&path) != Kind::Local || modlist::resolve(&path).is_err() {
+                continue;
+            }
+            let Ok(meta) = std::fs::metadata(&path) else { continue };
+            let (size, written) = (meta.len(), meta.modified().ok());
+            let laded = match self.ladings.0.remove(&path) {
+                Some(laded) if laded.size == size && laded.written == written => laded,
+                _ => Laded { size, written, read: crate::lading::read(&path).map_err(|why| why.0) },
+            };
+            kept.insert(path, laded);
+        }
+        self.ladings.0 = kept;
+    }
+
+    /// The Workshop items the Local lines' paks name, for the update check to ask Steam about:
+    /// their pictures, never their downloads (step A4.4 opening, items 3 and 4).
+    pub(super) fn packed_workshop_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.ladings.0.values().filter_map(|laded| laded.read.as_ref().ok()?.workshop_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
     /// The mod list for the snapshot: the file's lines, whether each resolves and, for a run
     /// that's Running, whether it mounted; the queued edit; what an edit now would do.
     pub(super) fn mod_list_facts(&self) -> ModListFacts {
@@ -196,7 +240,14 @@ impl Watchkeeper {
             .filter(|mounted: &Vec<String>| !mounted.is_empty());
         // Names and pictures from the last check's Workshop answer (A4.3 opening, item 3).
         let published: Vec<crate::workshop::Published> = self.last_check().and_then(|checked| checked.survey.workshop.as_ref().ok().cloned()).unwrap_or_default();
-        let described = |paths: &[PathBuf]| paths.iter().map(|path| line_facts(path, mounted.as_deref(), &published)).collect::<Vec<_>>();
+        let described = |paths: &[PathBuf]| {
+            let on_list: Vec<String> = paths.iter().filter_map(|path| match modlist::kind(path) {
+                Kind::Workshop(id) => Some(id),
+                Kind::Local => None,
+            }).collect();
+            let seen = Seen { mounted: mounted.as_deref(), published: &published, ladings: &self.ladings, workshop_lines: &on_list };
+            paths.iter().map(|path| line_facts(path, &seen)).collect::<Vec<_>>()
+        };
         let (pending, pending_problem) = match docket::read(&self.quarters) {
             Ok(queued) => (
                 queued.map(|queued| PendingModList { lines: described(&queued.paths), queued_at: queued.queued_at, conflict: queued.conflict.as_deref().map(described) }),
@@ -237,32 +288,54 @@ impl Watchkeeper {
     }
 }
 
+/// What a line is described against.
+struct Seen<'a> {
+    mounted: Option<&'a [String]>,
+    published: &'a [crate::workshop::Published],
+    ladings: &'a Ladings,
+    /// The Workshop ids of the list the line is on.
+    workshop_lines: &'a [String],
+}
+
 /// One line as the snapshot describes it: its name, its Workshop item, whether its file can be
-/// read and, for a run that's Running, whether it mounted.
-fn line_facts(path: &std::path::Path, mounted: Option<&[String]>, published: &[crate::workshop::Published]) -> ModLineFacts {
+/// read and, for a run that's Running, whether it mounted. A Local line's name and the item it
+/// names come from its pak (step A4.4 opening, items 2 to 4).
+fn line_facts(path: &Path, seen: &Seen) -> ModLineFacts {
     let shown = path.display().to_string();
     let workshop_id = match modlist::kind(path) {
         Kind::Workshop(id) => Some(id),
         Kind::Local => None,
     };
-    let item = workshop_id.as_ref().and_then(|id| published.iter().find(|item| &item.id == id));
+    let laded = seen.ladings.0.get(path).map(|laded| &laded.read);
+    let lading = laded.and_then(|read| read.as_ref().ok());
+    let packed_workshop_id = lading.and_then(|lading| lading.workshop_id.clone());
+    let local_picture = modlist::dev_kit_preview(path).and_then(|preview| std::fs::metadata(preview).ok()).is_some_and(|meta| meta.is_file() && meta.len() <= MOST_SOURCE);
+    let item = workshop_id.as_ref().or(packed_workshop_id.as_ref()).and_then(|id| seen.published.iter().find(|item| &item.id == id));
+    let name = match (&workshop_id, lading) {
+        (Some(_), _) => item.and_then(|item| item.title.clone()),
+        (None, Some(lading)) => Some(lading.name.clone()),
+        (None, None) => None,
+    };
     ModLineFacts {
-        name: item.and_then(|item| item.title.clone()).unwrap_or_else(|| modlist::shown_name(path)),
-        picture: item.and_then(|item| item.picture.clone()),
-        gone_from_workshop: item.is_some_and(|item| item.content.is_none()),
-        local_picture: modlist::dev_kit_preview(path).and_then(|preview| std::fs::metadata(preview).ok()).is_some_and(|meta| meta.is_file() && meta.len() <= MOST_PICTURE),
+        name: name.unwrap_or_else(|| modlist::shown_name(path)),
+        // A Dev Kit cook's own preview comes first: it's the one to be uploaded (item 3).
+        picture: if workshop_id.is_none() && local_picture { None } else { item.and_then(|item| item.picture.clone()) },
+        gone_from_workshop: workshop_id.is_some() && item.is_some_and(|item| item.content.is_none()),
+        local_picture,
+        twin: packed_workshop_id.as_ref().is_some_and(|id| seen.workshop_lines.contains(id)),
+        packed_problem: laded.and_then(|read| read.as_ref().err().cloned()),
+        packed_workshop_id,
         workshop_id,
         problem: modlist::resolve(path).err().map(|why| why.code().to_string()),
-        mounted: mounted.map(|mounted| mounted.contains(&shown.to_lowercase())),
+        mounted: seen.mounted.map(|mounted| mounted.contains(&shown.to_lowercase())),
         path: shown,
     }
 }
 
-/// The largest picture sent: its data URL must fit one conduit message (64 KiB,
-/// `mosaic_core::conduit::MAX_MESSAGE_BYTES`) with room to spare, or the Overwatch would fail its
-/// own reply and drop the window's connection (seen 2026-11-21 with an 845 KB preview). A larger
-/// one is refused, and the card keeps its placeholder.
-const MOST_PICTURE: u64 = 40 * 1024;
+/// The largest `preview.png` read. What's sent is its miniature, at most `miniature::MOST`, so its
+/// data URL fits one conduit message (64 KiB, `mosaic_core::conduit::MAX_MESSAGE_BYTES`); a reply
+/// over it would drop the window's connection (seen 2026-11-21 with an 845 KB preview sent whole).
+const MOST_SOURCE: u64 = 16 * 1024 * 1024;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 impl Watchkeeper {
@@ -279,15 +352,16 @@ impl Watchkeeper {
         let preview = modlist::dev_kit_preview(std::path::Path::new(&params.line)).ok_or_else(|| none("it isn't a Dev Kit cook"))?;
         let mut bytes = Vec::new();
         std::fs::File::open(&preview)
-            .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MOST_PICTURE + 1), &mut bytes))
+            .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MOST_SOURCE + 1), &mut bytes))
             .map_err(|error| none(&format!("{} can't be read: {error}", preview.display())))?;
         if !bytes.starts_with(PNG_SIGNATURE) {
             return Err(none(&format!("{} isn't a PNG", preview.display())));
         }
-        if bytes.len() as u64 > MOST_PICTURE {
-            return Err(none(&format!("{} is larger than the 40 KB a picture may be", preview.display())).with("too_large", true));
+        if bytes.len() as u64 > MOST_SOURCE {
+            return Err(none(&format!("{} is larger than the 16 MiB a picture may be read from", preview.display())).with("too_large", true));
         }
-        Ok(crate::protocol::ModPicture { data_url: format!("data:image/png;base64,{}", base64(&bytes)) })
+        let small = crate::miniature::miniature(&bytes).map_err(|why| none(&format!("{}: {}", preview.display(), why.0)))?;
+        Ok(crate::protocol::ModPicture { data_url: format!("data:image/png;base64,{}", base64(&small)) })
     }
 }
 

@@ -60,7 +60,17 @@ impl Watchkeeper {
         let quarters = self.quarters.clone();
         // The Workshop lines as the file holds them now; a list that can't be read fails the
         // Workshop half, never reads as no mods.
-        let lines = workshop_lines(&self.install);
+        // Then the items the Local lines' paks name, for their pictures only (step A4.4 opening,
+        // item 3): `refit::decide` plans downloads for the Workshop lines alone.
+        let packed = self.packed_workshop_ids();
+        let lines = workshop_lines(&self.install).map(|mut ids| {
+            for id in packed {
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+            ids
+        });
         std::thread::Builder::new()
             .name("update-check".into())
             .spawn(move || {

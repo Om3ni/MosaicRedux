@@ -357,6 +357,8 @@ struct Watchkeeper {
     archive_problem: Option<String>,
     /// What the watch sees of a running server, between looks (`lookout`).
     lookout: lookout::Lookout,
+    /// What each Local line's pak says it carries (`outfitting`).
+    ladings: outfitting::Ladings,
     /// Why the queued mod-list edit couldn't be settled at the last try; cleared by one that
     /// could (`outfitting`).
     docket_problem: Option<String>,
@@ -403,6 +405,7 @@ impl Watchkeeper {
             stowage_problem: None,
             archive_problem: None,
             lookout: lookout::Lookout::default(),
+            ladings: outfitting::Ladings::default(),
             docket_problem: None,
             quartermaster: quartermaster::Quartermaster::default(),
             refitting: None,
@@ -1247,6 +1250,7 @@ impl Watchkeeper {
         let capabilities = self.capabilities(&troubles);
         let report = self.report_facts();
         let metrics = self.metrics_facts();
+        self.refresh_ladings();
         let mod_list = self.mod_list_facts();
         let reach = self.reach_facts(&mod_list);
         let build = self.build_facts();

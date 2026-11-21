@@ -539,17 +539,30 @@ export const rollBody = style({ flex: "1 1 auto", minWidth: 0, display: "flex", 
 export const rollHead = style({ display: "flex", alignItems: "center", gap: "7px", flexWrap: "wrap" });
 export const rollName = style({ fontSize: "13.5px", fontWeight: 600, overflowWrap: "anywhere" });
 export const rollDetail = style({ fontSize: "10.5px", color: vars.text.textFaint, fontFamily: vars.font.mono, overflowWrap: "anywhere" });
+/** A detail that opens what it names: a plain button drawn as the text, underlined on hover. */
+export const rollDetailLink = style({
+  appearance: "none",
+  border: 0,
+  background: "none",
+  padding: 0,
+  textAlign: "left",
+  cursor: "pointer",
+  selectors: {
+    "&:hover": { color: vars.text.textDim, textDecoration: "underline" },
+    "&:focus-visible": { outline: "none", color: vars.text.textDim, textDecoration: "underline" },
+  },
+});
 export const rollActions = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "8px" });
 /** What sits before a row's body: its position, a handle. */
 export const rollLead = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "8px" });
 /** A row being dragged to a new place, and the row it would land on. */
 export const rollRowDragging = style({ opacity: 0.45 });
 export const rollRowDropTarget = style({ boxShadow: `inset 0 2px 0 ${vars.accent.accent}` });
-/** A picture on a card, 150 × 150. */
+/** A picture on a list's row, 75 × 75 (the user, 2026-11-21: half the 150 of decision 13). */
 export const picture = style({
   flex: "0 0 auto",
-  width: "150px",
-  height: "150px",
+  width: "75px",
+  height: "75px",
   borderRadius: "8px",
   objectFit: "cover",
   background: vars.surface.bg3,
@@ -557,6 +570,57 @@ export const picture = style({
 });
 /** Where a picture isn't known: the same square, with the mod icon in its middle. */
 export const picturePlaceholder = style([picture, { display: "grid", placeItems: "center", color: vars.text.textFaint }]);
+/** A picture that opens its item's page: a plain button around it. */
+export const pictureLink = style({
+  appearance: "none",
+  border: 0,
+  background: "none",
+  padding: 0,
+  borderRadius: "8px",
+  cursor: "pointer",
+  lineHeight: 0,
+  selectors: {
+    "&:hover": { boxShadow: `0 0 0 2px ${vars.accent.accentGlow}` },
+    "&:focus-visible": { outline: "none", boxShadow: `0 0 0 2px ${vars.accent.accent}` },
+  },
+});
+/** A picture in a search grid: the full 150 × 150, to browse by. */
+export const searchPicture = style([picture, { width: "150px", height: "150px" }]);
+export const searchPicturePlaceholder = style([picturePlaceholder, { width: "150px", height: "150px" }]);
+/** A panel's title that opens something: drawn as the title, underlined on hover. */
+export const panelTitleLink = style({
+  appearance: "none",
+  border: 0,
+  background: "none",
+  padding: 0,
+  font: "inherit",
+  color: "inherit",
+  cursor: "pointer",
+  selectors: {
+    "&:hover": { textDecoration: "underline" },
+    "&:focus-visible": { outline: "none", textDecoration: "underline" },
+  },
+});
+/** Lines typed in place, one per line, in mono: a list edited as text. */
+export const textArea = style({
+  display: "block",
+  width: "100%",
+  minHeight: "220px",
+  padding: "10px 12px",
+  borderRadius: "6px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg,
+  color: vars.text.text,
+  fontFamily: vars.font.mono,
+  fontSize: "11.5px",
+  lineHeight: 1.5,
+  resize: "vertical",
+  whiteSpace: "pre",
+  selectors: {
+    "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
+    "&:disabled": { opacity: 0.5 },
+  },
+});
 /** A line of text typed in place: a Workshop link or id. */
 export const textInput = style({
   flex: "1 1 auto",

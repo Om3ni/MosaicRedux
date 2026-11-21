@@ -373,6 +373,7 @@ name = "conan-dlo"
 version = "2.0.0"
 dependencies = [
  "mosaic-core",
+ "png",
  "rusqlite",
  "serde",
  "serde_json",

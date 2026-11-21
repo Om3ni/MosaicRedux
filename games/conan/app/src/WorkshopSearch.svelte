@@ -10,7 +10,7 @@
   import Panel from "@mosaic/ui/components/Panel.svelte";
   import { bytes } from "@mosaic/ui/format.ts";
   import { run } from "@mosaic/ui/run.ts";
-  import { buttonGroup, hint, picture, picturePlaceholder, searchGrid, searchTile, searchTitle, textInput } from "@mosaic/ui/theme/base.css.ts";
+  import { buttonGroup, hint, searchGrid, searchPicture, searchPicturePlaceholder, searchTile, searchTitle, textInput } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Methods } from "../../bindings/Methods";
   import type { Snapshot } from "../../bindings/Snapshot";
@@ -54,7 +54,7 @@
 
 <Panel title="Search the Workshop" badge={found ? String(found.total) : undefined}>
   {#snippet aside()}{#if searching}<span class={hint}>searching…</span>{/if}{/snippet}
-  <input class={textInput} aria-label="Search the Workshop" placeholder="A mod's name or id; empty for the most popular" bind:value={text} />
+  <input class={textInput} aria-label="Search the Workshop" placeholder="A mod's name, id or Workshop link; empty for the most popular" bind:value={text} />
   {#if found}
     {#if found.items.length === 0}
       <p class={hint}>Nothing on the Workshop matches.</p>
@@ -69,9 +69,9 @@
             ondragstart={(event) => event.dataTransfer?.setData("text/uri-list", link(item.id))}
           >
             {#if item.picture}
-              <img class={picture} src={item.picture} alt="" width="150" height="150" draggable="false" />
+              <img class={searchPicture} src={item.picture} alt="" width="150" height="150" draggable="false" />
             {:else}
-              <span class={picturePlaceholder} aria-hidden="true"><Icon name="mods" /></span>
+              <span class={searchPicturePlaceholder} aria-hidden="true"><Icon name="mods" /></span>
             {/if}
             <span class={searchTitle}>{item.title ?? `Workshop item ${item.id}`}</span>
             <span class={hint}>{item.size === null ? "size not given" : bytes(item.size)}</span>

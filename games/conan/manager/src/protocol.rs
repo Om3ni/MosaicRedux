@@ -753,11 +753,11 @@ pub enum EditApplies {
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct ModLineFacts {
     pub path: String,
-    /// Its `.pak` file's stem; for a Workshop line, its name on the Workshop once the update check
-    /// has read it.
+    /// For a Workshop line, its name on the Workshop once the update check has read it; for a
+    /// Local line, the name its packed `modinfo.json` gives (A4.4); else its `.pak` file's stem.
     pub name: String,
-    /// A Workshop line's picture on Steam's image host, once the check has read it; null for a
-    /// Local line (A4.4) and before any check.
+    /// The picture on Steam's image host, once the check has read it: a Workshop line's item's,
+    /// or for a Local line without a Dev Kit preview, the item its pak names. Null otherwise.
     pub picture: Option<String>,
     /// The last check found Steam has no such Workshop item any more (A4.3 opening, item 5).
     pub gone_from_workshop: bool,
@@ -766,6 +766,15 @@ pub struct ModLineFacts {
     pub local_picture: bool,
     /// The Workshop item its folder names; null for a Local line.
     pub workshop_id: Option<String>,
+    /// For a Local line, the Workshop item its packed `modinfo.json` names (`mainClient`). Never
+    /// updated or downloaded by Mosaic: the line stays local (A4.4 opening, item 4).
+    pub packed_workshop_id: Option<String>,
+    /// Why a Local line's packed `modinfo.json` can't be read, in words; its name is then its
+    /// file's.
+    pub packed_problem: Option<String>,
+    /// A Local line whose pak names a Workshop item that's also on the same list as a Workshop
+    /// line: the same mod twice. Reported; neither line is touched.
+    pub twin: bool,
     /// Why its file can't be read: `not_absolute`, `missing` or `unreadable`; null when it can.
     pub problem: Option<String>,
     /// Whether the run that's Running mounted it; null with no such run, or before its mods

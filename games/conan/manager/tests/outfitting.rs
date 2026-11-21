@@ -18,6 +18,19 @@ use mosaic_core::conduit::client::Client;
 use serde_json::{Value, json};
 use stage::{Stage, lay_out};
 
+/// A real PNG of the given pixels, as a Dev Kit `preview.png` would be.
+fn png_of(width: u32, height: u32, mut pixel: impl FnMut(u32, u32) -> [u8; 4]) -> Vec<u8> {
+    let pixels: Vec<u8> = (0..height).flat_map(|y| (0..width).map(move |x| (x, y))).flat_map(|(x, y)| pixel(x, y)).collect();
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, width, height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().expect("header");
+    writer.write_image_data(&pixels).expect("pixels");
+    writer.finish().expect("finish");
+    out
+}
+
 fn modlist(root: &Path) -> PathBuf {
     root.join(r"ConanSandbox\Mods\modlist.txt")
 }
@@ -183,36 +196,78 @@ async fn a_workshop_mod_is_refused_offline_when_its_link_names_none_or_it_s_list
 }
 
 #[tokio::test]
-async fn a_cook_s_picture_is_sent_only_when_it_fits_one_message() {
+async fn a_cook_s_picture_is_sent_as_a_miniature_that_fits_one_message() {
     let root = scratch_install("outfit-picture");
     let kit = root.join("kit");
-    let cook = |name: &str, picture: usize| {
+    let cook = |name: &str, png: Vec<u8>| {
         let pak = kit.join(format!(r"UE4\Saved\Mods\{name}\Output\{name}.pak"));
         fs::create_dir_all(pak.parent().expect("output")).expect("output");
         fs::write(&pak, b"pak").expect("pak");
         let preview = kit.join(format!(r"UE4\Content\Mods\{name}\preview.png"));
         fs::create_dir_all(preview.parent().expect("source")).expect("source");
-        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-        png.resize(picture, 0);
         fs::write(preview, png).expect("preview");
         pak.display().to_string()
     };
-    let (small, large) = (cook("Small", 2_000), cook("Large", 845_000));
+    // A picture over a megabyte, as the user's own preview is (845 KB): noise, so it can't compress.
+    let mut seed = 0x9E37_79B9u32;
+    let large_png = png_of(1024, 1024, |_, _| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed.to_le_bytes()
+    });
+    assert!(large_png.len() > 1_000_000, "{}", large_png.len());
+    let mut broken = png_of(40, 40, |x, y| [x as u8, y as u8, 0, 255]);
+    broken.truncate(broken.len() / 2);
+    let (small, large, torn) = (cook("Small", png_of(64, 40, |_, _| [200, 10, 10, 255])), cook("Large", large_png), cook("Torn", broken));
     fs::create_dir_all(root.join(r"ConanSandbox\Mods")).expect("Mods");
-    fs::write(modlist(&root), format!("{small}\r\n{large}\r\n")).expect("modlist");
+    fs::write(modlist(&root), format!("{small}\r\n{large}\r\n{torn}\r\n")).expect("modlist");
     let overwatch = Overwatch::start_at(root.clone());
     let (mut client, first) = connect(&overwatch).await;
     let stopped = settle(&mut client, first, state_is("stopped")).await;
     assert_eq!(stopped["mod_list"]["lines"][0]["local_picture"], json!(true));
-    assert_eq!(stopped["mod_list"]["lines"][1]["local_picture"], json!(false), "too large to send: not offered");
+    assert_eq!(stopped["mod_list"]["lines"][1]["local_picture"], json!(true), "however large, it's offered");
     let picture = client.call("mod_picture", json!({ "line": small })).await.expect("small");
     assert!(picture["data_url"].as_str().expect("url").starts_with("data:image/png;base64,iVBORw0KGgo"));
-    let error = client.call("mod_picture", json!({ "line": large })).await.expect_err("too large");
+    let picture = client.call("mod_picture", json!({ "line": large })).await.expect("a miniature of the large one");
+    let url = picture["data_url"].as_str().expect("url");
+    assert!(url.len() < 40 * 1024 * 4 / 3 + 64, "{}", url.len());
+    let error = client.call("mod_picture", json!({ "line": torn })).await.expect_err("torn");
     assert_eq!(error.code, "no_picture");
+    assert!(error.message.contains("isn't a PNG that can be read"), "{}", error.message);
     // The connection survives the refusal: the next call is answered.
     client.call("snapshot", Value::Null).await.expect("still connected");
     let error = client.call("mod_picture", json!({ "line": r"C:\Elsewhere\Kit\UE4\Saved\Mods\X\Output\X.pak" })).await.expect_err("not listed");
     assert_eq!(error.code, "no_picture");
+    drop(overwatch);
+    remove_install(&root);
+}
+
+#[tokio::test]
+async fn a_local_pak_is_named_by_its_packed_modinfo_and_stays_local() {
+    let root = scratch_install("outfit-lading");
+    let cooks = root.join("cooks");
+    fs::create_dir_all(&cooks).expect("cooks");
+    // A synthetic pak in the observed layout (`docs/evidence/conan-pak-index-2026-11-21.md`),
+    // naming Workshop item 3721090132; no real mod's data.
+    let laden = cooks.join("FixtureMod.pak");
+    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join(r"tests\fixtures\laden-mod.pak"), &laden).expect("fixture");
+    let torn = pak(&root, "Torn");
+    let workshop = root.join(r"steamapps\workshop\content\440900\3721090132\ModAdmin.pak");
+    fs::create_dir_all(workshop.parent().expect("item")).expect("item");
+    fs::write(&workshop, b"pak").expect("item pak");
+    fs::create_dir_all(root.join(r"ConanSandbox\Mods")).expect("Mods");
+    fs::write(modlist(&root), format!("{}\r\n{torn}\r\n{}\r\n", laden.display(), workshop.display())).expect("modlist");
+    let overwatch = Overwatch::start_at(root.clone());
+    let (mut client, first) = connect(&overwatch).await;
+    let stopped = settle(&mut client, first, state_is("stopped")).await;
+    let lines = &stopped["mod_list"]["lines"];
+    assert_eq!((lines[0]["name"].clone(), lines[0]["packed_workshop_id"].clone(), lines[0]["workshop_id"].clone()), (json!("Fixture Mod 1.0"), json!("3721090132"), Value::Null), "{}", lines[0]);
+    assert_eq!(lines[0]["twin"], json!(true), "the same item is on the list from the Workshop");
+    assert_eq!(lines[0]["packed_problem"], Value::Null);
+    assert_eq!(lines[1]["name"], json!("Torn"), "an unreadable pak keeps its file's name");
+    assert!(lines[1]["packed_problem"].as_str().expect("why").contains("too small"), "{}", lines[1]);
+    assert_eq!((lines[2]["workshop_id"].clone(), lines[2]["twin"].clone()), (json!("3721090132"), json!(false)), "the Workshop line itself is left as it is");
     drop(overwatch);
     remove_install(&root);
 }

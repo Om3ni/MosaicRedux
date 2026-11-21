@@ -58,3 +58,8 @@ export function choose(what: "install" | "pak"): Promise<string | null> {
 export function openWorkshopPage(id: string): Promise<void> {
   return invoke<void>("open_workshop_page", { id });
 }
+
+/** Shows a mod's `.pak` selected in its folder in Explorer; the shell opens only an existing `.pak`. */
+export function showModFile(path: string): Promise<void> {
+  return invoke<void>("show_mod_file", { path });
+}

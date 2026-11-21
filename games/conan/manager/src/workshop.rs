@@ -122,7 +122,7 @@ pub fn search(key: &str, text: &str, page: u32) -> Result<SearchPage> {
     let query = format!(
         "{SEARCH_PATH}?key={key}&appid={CONAN_APP}&query_type=0&numperpage={PER_PAGE}&page={}&return_previews=true&return_metadata=true&search_text={}",
         page.max(1),
-        form_encode(text.trim())
+        form_encode(&search_words(text))
     );
     let answer = web::ask(HOST, &query, Ask::Get, MOST)?;
     if answer.status == 401 || answer.status == 403 {
@@ -132,6 +132,12 @@ pub fn search(key: &str, text: &str, page: u32) -> Result<SearchPage> {
         return Err(Error::new(Code::WorkshopUnanswered, format!("Steam's Workshop search answered {}", answer.status)).with("status", answer.status));
     }
     read_page(&answer.body)
+}
+
+/// What's searched for: a pasted Workshop link is searched by its id, which Steam's search finds
+/// (`docs/evidence/conan-branches-2026-11-19.md` §6); the link's own words would match nothing.
+fn search_words(text: &str) -> String {
+    id_in(text).unwrap_or_else(|| text.trim().to_string())
 }
 
 #[derive(Deserialize)]
@@ -255,6 +261,8 @@ mod tests {
         assert_eq!(id_in("https://steamcommunity.com/sharedfiles/filedetails/"), None);
         assert_eq!(id_in("Sudo"), None);
         assert_eq!(id_in(""), None);
+        assert_eq!(search_words(" https://steamcommunity.com/sharedfiles/filedetails/?id=3721090132 "), "3721090132", "a link is searched by its id");
+        assert_eq!(search_words(" Sudo "), "Sudo");
     }
 
     #[test]

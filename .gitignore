@@ -23,6 +23,8 @@
 *.log
 *.dmp
 *.pak
+# A synthetic pak in the observed layout, holding no mod (tests/outfitting.rs, step A4.4).
+!games/conan/manager/tests/fixtures/laden-mod.pak
 *.ucas
 *.utoc
 *.acf

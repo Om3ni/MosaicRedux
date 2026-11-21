@@ -3,7 +3,8 @@
 //! `mutex::hold`, and securing its pipe, `security`), the start's spawn (`spawn`, which
 //! creates a program suspended and resumes it, or ends it before it has ever run), the
 //! stop's one message (`window::close`, which posts `WM_CLOSE`), the force (`terminate`), and
-//! a GUI shell's start of an Overwatch unelevated (`unelevated`). Only this game uses them today,
+//! a GUI shell's start of an Overwatch unelevated (`unelevated`), and its hand-over of a web address
+//! or a folder to Windows' shell to open (`shell`). Only this game uses them today,
 //! so they live here, written to move to `core/` as a file move when a second game needs them
 //! (`CLAUDE.md` §5).
 
@@ -17,6 +18,7 @@ pub mod mutex;
 pub mod path;
 pub mod process;
 pub mod security;
+pub mod shell;
 pub mod signature;
 pub mod spawn;
 pub mod terminate;

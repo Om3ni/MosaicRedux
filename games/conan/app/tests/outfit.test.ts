@@ -35,7 +35,7 @@ test("several typed positions apply in row order, the rest keeping theirs", () =
   assert.deepEqual(without(list, 1), ["A", "C", "D", "E"]);
 });
 
-const line = (path: string): ModLineFacts => ({ path, name: path, picture: null, gone_from_workshop: false, local_picture: false, workshop_id: null, problem: null, mounted: null });
+const line = (path: string): ModLineFacts => ({ path, name: path, picture: null, gone_from_workshop: false, local_picture: false, workshop_id: null, packed_workshop_id: null, packed_problem: null, twin: false, problem: null, mounted: null });
 
 test("the list edited is the queued one when there is one, else the file's", () => {
   const facts: ModListFacts = { lines: [line("file")], base: "b", problem: null, applies: "at_next_stop", pending: null, pending_problem: null, downloading: null, waiting: [], download_problem: null, steam_key: false };

@@ -52,3 +52,9 @@ read only. Used for `docs/evidence/conan-start-2026-11-08.md`, update of the sam
 prints the answers. It starts, stops and changes nothing. Player names are shown only with
 `--names`, and are never committed or pasted into evidence (`CLAUDE.md` §8). Use:
 `py -3 -I tools/Evidence/a2s-query.py 127.0.0.1 <query port>`.
+
+`pak_index.py` (step A4.4, 2026-11-21) reads an Unreal `.pak`'s footer, its index and its full
+directory index as data, and prints every `modinfo.json` entry it finds, with that file's name and
+Workshop ids. It writes nothing and runs nothing. `--list` also prints every file the index names:
+`python -I tools\Evidence\pak_index.py [--list] <pak> …`
+(`docs/evidence/conan-pak-index-2026-11-21.md`).

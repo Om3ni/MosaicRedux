@@ -253,3 +253,87 @@ instead ("B it is").
    seen in `conan-branches-2026-11-19.md` §6). Adding goes through a card; dragging a card onto
    the list stays. The Overwatch's `add_workshop_mod` and the command line's `add-workshop-mod`
    stay, for the cards and for running with every window closed.
+
+## Amendment — user decision, 2026-11-21: a local picture is sent as a miniature
+
+The user found a Dev Kit mod's card blank: its `preview.png` is 845 KB, over the 40 KB a picture
+could be sent whole since the reconnect loop of the same date (`TODO.md`, step A4.3). Offered:
+(A) the Overwatch shrinks it, a new dependency; (B) the window's shell reads the file itself, a
+first file read for a shell that only relays. **Decided (user): A** ("Im ok with this").
+
+1. **`mod_picture` sends a miniature,** made by `miniature.rs`: fitted inside 150×150 with its
+   shape kept, by averaging the pixels each covers (weighted by alpha), encoded at most
+   `miniature::MOST` (40 KB) or made smaller again (120, then 96, which always fits). A picture
+   already inside 150×150 keeps its size.
+2. **Any `preview.png` up to 16 MiB is offered** (`local_picture`); a file that isn't a PNG that
+   can be read is refused with why, and the card keeps its placeholder.
+3. **The dependency is the `png` crate (`=0.18.1`),** already in the lock through the window's
+   own build, rather than `image`: it's the PNG half of `image` alone, which is all this needs.
+
+## Step A4.4 opening, 2026-11-21: a local mod's name and Workshop id, from its `.pak` — DRAFT
+
+Recommended by the engineer, for the user to decide. Evidence:
+`docs/evidence/conan-pak-index-2026-11-21.md` (thirteen mod paks, the user's cooks and the Workshop's,
+read through their index). It settles decision 13's "a mod loaded directly from a `.pak` takes its
+Workshop id from the `modinfo.json` packed in it" and item 4 of the A4.3 opening. ❓ marks a point
+open, with a recommendation.
+
+1. **The mechanism is the index, never a text search:** the footer 204 bytes from the end, the
+   full directory index, the `/modinfo.json` entry, its 53-byte header, its bytes. Only what was
+   observed is accepted: pak versions 11 and 12, an unencrypted index, the entry neither compressed
+   nor encrypted. Anything else is a line problem said in words (`pak_unreadable`, with why), and
+   the line keeps its file's name. Never an empty name standing in for a failed read (`CLAUDE.md`
+   §4). The `.pak` is read only, a few hundred bytes from its end and the entry itself (at most
+   64 KiB, Steam's description limit being 8,000 bytes).
+2. ❓ **What it gives a Local line.** *Recommended:* its **name** is `modinfo.json`'s `name` (the
+   server's own name for the mod, finding 7) and its **Workshop id** is
+   `steamWorkshopFileIds.mainClient` (finding 6); `steamPublishedFileId` is never used. The file's
+   stem stays visible as the line's detail, since it's what `modlist.txt` holds. *The alternative:*
+   the folder name (`folderName`), shorter but not what players or the log see.
+3. ❓ **Its picture.** *Recommended, in order:* the Dev Kit's `preview.png` when the pak is a Dev Kit
+   cook and the file fits one message (today's rule, 2026-11-20: it's the picture you'll upload);
+   else the Workshop item's picture for that id, read with the Workshop lines' own keyless call at
+   the update check; else the placeholder. *The alternative:* the Workshop picture first, which
+   shows what players see now but hides a new picture you haven't pushed yet.
+4. ❓ **A Local line with a Workshop id isn't a Workshop line.** *Recommended:* it's never updated,
+   downloaded or replaced by SteamCMD, and a Workshop line for the same id beside it is reported
+   (the server would mount the same mod twice; *verify* what Conan does then), never removed.
+5. **When it's read:** once per file, kept against the file's size and last-written time, so a new
+   cook is read again and the publish of every look costs no I/O.
+6. **Where it lives:** `games/conan/manager` alone (one consumer, `CLAUDE.md` §5). ❓ Its name:
+   *recommended* **`lading.rs`**, the bill of lading: what a `.pak` says it carries. It sits with
+   the watch's other shipboard names (watchkeeper, quartermaster, stowing, refit).
+7. **Proof:** unit tests on bytes built to the observed layout, and refusals for each unaccepted
+   shape; then a read of the user's three cooks and the DSL install's Workshop paks through the
+   Overwatch, compared with this evidence. No server is started.
+
+**Decided (user, 2026-11-21, 02:53 UTC):** asked "are the four A4.4 recommendations fine as they
+stand?", the user answered "yes". Items 2, 3 and 4 and the name in item 6 are decided as
+recommended; the ❓ above stand as the record of what was asked.
+
+## Amendment — user requests, 2026-11-21: the mod list's pictures and links
+
+Four gaps the user found in the Mods screen, the same night.
+
+1. **Pictures on the list are 75×75,** half decision 13's 150 ("reduce our image size by about
+   50%"). The search grid keeps 150×150 to browse by. The miniature stays 150 (`miniature.rs`),
+   which is sharp at twice the size on a high-density screen.
+2. **A line's picture opens its Workshop page** in the person's browser: a Workshop line's item,
+   or a Local line's packed item (A4.4). A line with neither has no link.
+3. **"Go to mod" opened the Documents folder,** not the page: the shell gave the address to
+   `explorer.exe` as an argument, which this machine's Explorer didn't take as a web address.
+   Fixed: the address goes to Windows' shell to open (`ShellExecuteW`, `os/shell.rs`), as a
+   double-click on a link would.
+4. **A line's path shows its file in its folder,** selected, in Explorer. The window sends the
+   line's path; the shell opens it only when it's an absolute path to an existing `.pak` file
+   (`signpost.rs`), so nothing but a mod's folder is ever opened, and nothing is run.
+5. **The "Mod list" title opens the list as text** (asked at 03:40), for typing, copying and
+   pasting paths, one per line in load order. It's edited inside the window, not in an outside
+   editor: saving is the same `set_mod_list` as every other edit, so it's written at once while
+   Stopped, queued for the next stop while the server runs, and refused by line when the Overwatch
+   can't take a path (`CLAUDE.md` §4). An outside editor would write `modlist.txt` while the server
+   owns it, with nothing to stop it. A refused save keeps the text as typed.
+6. **A Workshop link pasted into the search box is searched by its id** (03:57: "Web address in
+   the search bar still doesn't work"). The box searched the link's own words, which match no mod;
+   the Overwatch now takes the id out of a Steam link (`workshop::id_in`, the same parser as
+   `add_workshop_mod`) and searches for that, as a typed id already was.

@@ -15,7 +15,7 @@
   import type { TagItem } from "@mosaic/ui/components/Tag.svelte";
   import { codeWords, localTime } from "@mosaic/ui/format.ts";
   import { run } from "@mosaic/ui/run.ts";
-  import { buttonGroup, dropping, hint, iconButtonGlyph, numberInput, picture, picturePlaceholder, rollRowDragging, rollRowDropTarget, stack, textInput, wide } from "@mosaic/ui/theme/base.css.ts";
+  import { buttonGroup, dropping, hint, iconButtonGlyph, numberInput, picture, pictureLink, picturePlaceholder, rollRowDragging, rollRowDropTarget, stack, textArea, textInput, wide } from "@mosaic/ui/theme/base.css.ts";
   import { toasts } from "@mosaic/ui/toasts.ts";
 
   import type { Methods } from "../../bindings/Methods";
@@ -23,7 +23,7 @@
   import type { Snapshot } from "../../bindings/Snapshot";
   import { applyTyped, moveTo, shownLines, typedPosition, without } from "./outfit.ts";
   import WorkshopSearch from "./WorkshopSearch.svelte";
-  import { choose } from "./transport.ts";
+  import { choose, openWorkshopPage, showModFile } from "./transport.ts";
 
   type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot };
 
@@ -33,6 +33,8 @@
   let dragFrom = $state<number | undefined>();
   let dropAt = $state<number | undefined>();
   let sending = $state(false);
+  /** The list as text, while it's being edited that way (the user, 2026-11-21); undefined when not. */
+  let asText = $state<string | undefined>();
 
   const list = $derived(snapshot.mod_list);
   const lines = $derived(shownLines(list));
@@ -47,19 +49,34 @@
     if (line.mounted === true) tags.push({ text: "mounted", tone: "ok", mark: "✓" });
     if (line.mounted === false) tags.push({ text: "not mounted", tone: "danger", mark: "⚠", title: "The running server didn't mount this mod" });
     if (line.gone_from_workshop) tags.push({ text: "gone from the Workshop", tone: "warn", mark: "⚠", title: "Steam says this Workshop item no longer exists; its line is left as it is" });
+    if (line.packed_workshop_id) tags.push({ text: `built for ${line.packed_workshop_id}`, tone: "kind", title: "The Workshop item its packed modinfo.json names. Mosaic never updates or downloads a local mod" });
+    if (line.packed_problem) tags.push({ text: "modinfo.json unreadable", tone: "warn", mark: "⚠", title: `Its name is its file's: ${line.packed_problem}` });
+    if (line.twin) tags.push({ text: "also on the list from the Workshop", tone: "warn", mark: "⚠", title: "The same mod is on the list twice, once local and once from the Workshop; neither line is changed" });
     return tags;
   }
 
-  async function send(paths: string[]) {
-    if (list.base === null) return;
+  /** Sends the whole list as an edit; whether the Overwatch took it. */
+  async function send(paths: string[]): Promise<boolean> {
+    if (list.base === null) return false;
     sending = true;
     const answer = await run(() => client.call("set_mod_list", { base: list.base ?? "", paths }));
     sending = false;
     typed = new Map();
     if (answer) toasts.say("ok", answer.written ? "Mod list written" : "Mod list queued: it applies at the next stop");
+    return answer !== undefined;
   }
 
   const paths = (from: ModLineFacts[]) => from.map((line) => line.path);
+
+  /** The text's lines as the list: one path per line, blank lines dropped. The Overwatch checks
+   * each path, and refuses a line it can't take, naming it. */
+  const textLines = (text: string) => text.split(/\r?\n/).map((each) => each.trim()).filter((each) => each !== "");
+
+  async function saveText() {
+    if (asText === undefined) return;
+    // A refused list keeps the text as typed, to be put right.
+    if (await send(textLines(asText))) asText = undefined;
+  }
 
   function applyOrder() {
     const numbers = new Map<number, number>();
@@ -170,12 +187,27 @@
       if (link && editable) void addWorkshop(link);
     }}
   >
-  <Panel title="Mod list" badge={String(lines.length)} flush>
+  <Panel
+    title="Mod list"
+    opentitle={editable ? { title: "Edit the list as text: type, copy or paste its paths", onopen: () => (asText = paths(lines).join("\n")) } : undefined}
+    badge={String(lines.length)}
+    flush
+  >
     {#snippet aside()}
       <span class={hint}>{list.pending && !conflict ? `queued ${localTime(list.pending.queued_at)}: applies at the next stop` : appliesWords}</span>
     {/snippet}
     {#if list.problem}<p class={hint} style:padding="10px 14px">{list.problem}</p>{/if}
     {#if list.pending_problem}<p class={hint} style:padding="10px 14px">The queued mod list: {list.pending_problem}</p>{/if}
+    {#if asText !== undefined}
+      <div class={stack} style:padding="12px 14px">
+        <p class={hint}>One path per line, in load order: the first loads first. Saving follows the list's own rule: {appliesWords}.</p>
+        <textarea class={textArea} aria-label="The mod list as text" spellcheck="false" disabled={sending} bind:value={asText}></textarea>
+        <div class={buttonGroup}>
+          <Button variant="primary" disabled={sending || !editable} onclick={() => void saveText()}>Save</Button>
+          <Button disabled={sending} onclick={() => (asText = undefined)}>Cancel</Button>
+        </div>
+      </div>
+    {/if}
     <Roll items={list.base === null ? [] : lines} key={(line) => line.path} reading="Reading the mod list…" empty="No mods: the server boots without any.">
       {#snippet entry(line)}
         {@const row = lines.indexOf(line)}
@@ -202,11 +234,27 @@
             drop(row);
           }}
         >
-          <RollRow name={line.name} tags={tagsOf(line)} detail={line.path} biting={line.problem !== null || line.mounted === false}>
+          <RollRow
+            name={line.name}
+            tags={tagsOf(line)}
+            detail={line.path}
+            opendetail={line.problem === null ? { title: "Show this file in its folder", onopen: () => void run(() => showModFile(line.path)) } : undefined}
+            biting={line.problem !== null || line.mounted === false}
+          >
             {#snippet lead()}
+              {@const shown = line.picture ?? localPictures.get(line.path)}
+              {@const item = line.workshop_id ?? line.packed_workshop_id}
               <span title={editable ? "Drag to reorder" : undefined}><Icon name="grip" class={iconButtonGlyph} /></span>
-              {#if line.picture ?? localPictures.get(line.path)}
-                <img class={picture} src={line.picture ?? localPictures.get(line.path)} alt="" width="150" height="150" draggable="false" />
+              {#if item}
+                <button type="button" class={pictureLink} title="Open its Workshop page in your browser" aria-label={`Open the Workshop page of ${line.name}`} onclick={() => void run(() => openWorkshopPage(item))}>
+                  {#if shown}
+                    <img class={picture} src={shown} alt="" width="75" height="75" draggable="false" />
+                  {:else}
+                    <span class={picturePlaceholder} aria-hidden="true"><Icon name="mods" /></span>
+                  {/if}
+                </button>
+              {:else if shown}
+                <img class={picture} src={shown} alt="" width="75" height="75" draggable="false" />
               {:else}
                 <span class={picturePlaceholder} aria-hidden="true"><Icon name="mods" /></span>
               {/if}
