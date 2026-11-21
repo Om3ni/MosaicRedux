@@ -24,9 +24,10 @@ exit /b 0
 
 :gate
 call %*
-set "RC=%errorlevel%"
-if "%RC%"=="77" (
+rem Not "RC": Windows build tools read RC as the resource compiler to run (tauri-winres does).
+set "GATE_EXIT=%errorlevel%"
+if "%GATE_EXIT%"=="77" (
   set "NOT_RUN=%NOT_RUN% %~n1"
   exit /b 0
 )
-exit /b %RC%
+exit /b %GATE_EXIT%

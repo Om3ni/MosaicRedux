@@ -196,3 +196,60 @@ The user accepted every recommendation at A4's opening ("Those recs are good as 
 - **Not in A4.1:** the countdown for a `modlist.txt` edited outside Mosaic (§2) comes with the
   schedules (A9), which own countdowns; Copy mode for Local mods (§3) with A4.2's start-time
   work; pictures and Workshop names with A4.3.
+
+## Amendment — user decisions, 2026-11-20: step A4.3 opening, the Workshop
+
+Recommended by the engineer and accepted whole by the user ("Yes to all"). Already settled and
+not reopened: decisions 11, 13 and 23 of `conan-dev-workflow.md` (search in a window of Steam's
+own pages, a link or an id pasted, added only once Steam confirms it, nothing added when Steam
+can't be reached; the cards with a 150×150 picture and the mod's name) and the recommendation on
+pictures (one image host, `images.steamusercontent.com`, `conan-branches-2026-11-19.md` §3).
+
+1. **Adding a Workshop mod not yet downloaded:** the Overwatch confirms the id with Steam (found,
+   and an item of app 440900). While Stopped it's downloaded at once by the install's own
+   SteamCMD (one at a time) and its line written once the file exists; while the server runs it's
+   queued with the docket and downloaded in the next start's update stage, before the spawn.
+2. **The browsing window** is a separate window on `steamcommunity.com`'s Conan Workshop pages,
+   with **no access to Mosaic at all** (no commands, no events; a plain view). The Mods screen
+   accepts a dropped Workshop link. That a dragged item hands over its link is *verify* before
+   it's built; pasting a link or an id is the fallback either way.
+3. **Workshop lines' pictures and names** come from the Steam answer the update check already
+   reads; the window's content-security policy gains `images.steamusercontent.com` for images
+   only.
+4. **A local `.pak`'s picture and name** (its packed `modinfo.json`, found through the pak's
+   index) is **A4.4**, opened read-only on the user's cooks; until then a local mod shows its
+   file's name and a plain placeholder.
+5. **A mod Steam says no longer exists** gets a warning tag on its card; its line is left as it
+   is (A4.2c's contract, item 3).
+
+## Amendment — user decision, 2026-11-20: the Workshop is searched through Steam's Web API
+
+Replaces item 2 of the A4.3 opening above, and decision 23's "the Workshop shown in a second
+window of Steam's own pages (no key)" (`conan-dev-workflow.md`). Steam's own pages put a content
+gate before Conan's Workshop for anyone not signed in to Steam ("This game contains content you
+have asked not to see"), seen in a browser on 2026-11-20; the user chose the GPortal-like way
+instead ("B it is").
+
+1. **A Steam Web API key, the user's own,** is kept by the Overwatch as a secret: masked, never
+   logged, journaled or put in a snapshot (`CLAUDE.md` §8). The user makes it on Steam and types
+   it into Mosaic; Mosaic never makes or fetches one.
+2. **The Mods screen gets its own search grid:** Steam's Workshop queried with that key, each
+   result shown with its picture and name, and dragged onto the list (or added with a button).
+   No Steam page, no sign-in, no content gate.
+3. **Which call, and what it answers, is *verify*** against a real reply before it's built on:
+   the query, its paging, its mature-content filter, and the fields it returns.
+4. **Unchanged:** a mod is added only once Steam confirms it; pasting a link or an id still works,
+   and needs no key.
+
+## Amendment — user decisions, 2026-11-21: one live search replaces the link-and-id box
+
+1. **The search updates as the user types** (user: "as you search the names of mods it populates a
+   list in real time"): a short pause after the last key, then one search; only the latest
+   search's answer is shown. Just the cards.
+2. **Each card has Add and Go to mod.** Go to mod opens the mod's Workshop page in the user's own
+   web browser, a separate program: the window builds the address itself from the item's digits
+   (`https://steamcommunity.com/sharedfiles/filedetails/?id=<id>`) and opens nothing else.
+3. **The add-by-link-or-id box is removed** (user: "you can already search the workshop BY ID",
+   seen in `conan-branches-2026-11-19.md` §6). Adding goes through a card; dragging a card onto
+   the list stays. The Overwatch's `add_workshop_mod` and the command line's `add-workshop-mod`
+   stay, for the cards and for running with every window closed.

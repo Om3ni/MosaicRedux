@@ -23,3 +23,17 @@ from step 4 on.
 Not covered here: a conflict (a hand edit while an edit waits) and a discard, which the
 end-to-end tests cover against a stand-in server (`tests/outfitting.rs`); the window's Mods
 screen itself, which the user is to try.
+
+## Updated 2026-11-20: a Workshop mod added by its link, downloaded while stopped
+
+Approved by the user ("any random mod off steam will work"). The DSL install, stopped. The mod:
+"Pickup+", Workshop item 864199675 (1,367,081 bytes, app 440900), chosen for its size.
+
+| Time (UTC) | What happened |
+|---|---|
+| 22:46:54 | `add-workshop-mod --link https://steamcommunity.com/sharedfiles/filedetails/?id=864199675`: Steam confirmed it (found, app 440900); its folder wasn't in the install, so the install's own SteamCMD was started detached, on record first (`workshop_mod_downloading`). State **Updating**. |
+| 22:46:59 | SteamCMD gone (5 s); the item's manifest showed the content Steam named; its one `.pak`, `steamapps\workshop\content\440900\864199675\Pickup+.pak`, was appended as line 8 (`mod_list_written`, the old file kept, then `workshop_mod_added`). State Stopped. |
+| 22:47:07 | The original list set back from its saved copy: byte-identical (SHA-1 `140cd0a3…`). The downloaded item stays in the install's Workshop folder. |
+
+Seen: the new line's picture isn't known until the next update check reads Steam's answer for it;
+the name shown meanwhile is its file's stem.

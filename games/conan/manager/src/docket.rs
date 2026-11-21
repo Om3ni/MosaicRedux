@@ -51,12 +51,33 @@ pub fn write(quarters: &Quarters, docket: &Docket) -> Result<()> {
 
 /// Clears the queued edit; one already gone is cleared.
 pub fn clear(quarters: &Quarters) -> Result<()> {
-    let path = quarters.path(FILE);
-    match fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(Error::file(Code::DataFolder, "remove", &path, &error)),
+    quarters.remove(FILE)
+}
+
+/// Workshop items asked for while the server ran (`conan-mods.md`, A4.3 opening, item 1):
+/// downloaded in the next start's update stage and added to the list before its spawn. Kept apart
+/// from the queued list edit, which settles at the stop and doesn't wait for a download.
+const ADDS: &str = "pending-workshop.json";
+
+/// The Workshop items waiting for the next start; none when there's no file.
+pub fn workshop_adds(quarters: &Quarters) -> Result<Vec<String>> {
+    let path = quarters.path(ADDS);
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(Error::file(Code::DataFolder, "read", &path, &error)),
+    };
+    serde_json::from_slice(&bytes).map_err(|error| Error::new(Code::DataFolder, format!("{} isn't a list of Workshop ids: {error}", path.display())).with("path", path.display()))
+}
+
+/// Records the Workshop items waiting; an empty list removes the file.
+pub fn keep_workshop_adds(quarters: &Quarters, ids: &[String]) -> Result<()> {
+    if ids.is_empty() {
+        return quarters.remove(ADDS);
     }
+    let path = quarters.path(ADDS);
+    let bytes = serde_json::to_vec(ids).map_err(|error| Error::new(Code::DataFolder, format!("The Workshop list can't be encoded: {error}")))?;
+    file::replace(&path, &bytes).map_err(|error| Error::new(Code::DataFolder, error.to_string()))
 }
 
 /// Keeps a copy of the `modlist.txt` about to be replaced, named by the moment, and drops the
@@ -107,6 +128,19 @@ mod tests {
         clear(&quarters).expect("clear");
         clear(&quarters).expect("clear again");
         assert_eq!(read(&quarters).expect("gone"), None);
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn workshop_adds_are_kept_until_cleared_and_never_read_as_none_when_broken() {
+        let (root, quarters) = quarters("adds");
+        assert!(workshop_adds(&quarters).expect("none").is_empty());
+        keep_workshop_adds(&quarters, &["11".to_string(), "22".to_string()]).expect("keep");
+        assert_eq!(workshop_adds(&quarters).expect("read"), vec!["11".to_string(), "22".to_string()]);
+        keep_workshop_adds(&quarters, &[]).expect("clear");
+        assert!(!quarters.path(ADDS).exists());
+        fs::write(quarters.path(ADDS), b"{").expect("plant");
+        assert_eq!(workshop_adds(&quarters).expect_err("broken").code(), Code::DataFolder);
         fs::remove_dir_all(root).expect("clean up");
     }
 

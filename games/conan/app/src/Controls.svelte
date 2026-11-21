@@ -31,7 +31,7 @@
   const why = (permission: Permission) => (permission.allowed ? undefined : codeWords(permission.reason ?? "denied"));
 
   /** Asks for one of the operations that take nothing, and follows it to its outcome. */
-  async function ask(method: "start" | "stop" | "restart", ok: string) {
+  async function ask(method: "start" | "stop" | "restart" | "update", ok: string) {
     const answer = await run(() => client.call(method, {}), { ok });
     if (answer) asked(answer.op_id);
   }
@@ -74,6 +74,7 @@
   {/if}
   <Button variant="success" disabled={!snapshot.can.start.allowed} title={why(snapshot.can.start)} onclick={() => ask("start", "Start requested")}><Icon name="start" />Start</Button>
   <Button disabled={!snapshot.can.restart.allowed} title={why(snapshot.can.restart)} onclick={() => ask("restart", "Restart requested: it starts again once its stop is verified")}><Icon name="restart" />Restart</Button>
+  <Button disabled={!snapshot.can.update.allowed} title={why(snapshot.can.update) ?? "Update the server and its Workshop mods, without starting it"} onclick={() => ask("update", "Update requested: checking Steam first")}><Icon name="update" />Update</Button>
   <Button disabled={!snapshot.can.stop.allowed} title={why(snapshot.can.stop)} onclick={() => ask("stop", "Stop requested: the server saves and exits in its own time")}><Icon name="stop" />Stop</Button>
   <span class={vrule}></span>
   <Button variant="danger" disabled={!snapshot.can.force_stop.allowed} title={why(snapshot.can.force_stop)} onclick={() => askToEnd(false)}>Force</Button>

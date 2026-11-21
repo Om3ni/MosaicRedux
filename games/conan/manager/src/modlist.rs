@@ -110,6 +110,21 @@ pub fn shown_name(path: &Path) -> String {
     path.file_stem().map_or_else(|| path.display().to_string(), |stem| stem.to_string_lossy().into_owned())
 }
 
+/// A local line's picture (user, 2026-11-20): for a cook output,
+/// `<DevKitRoot>\UE4\Saved\Mods\<Mod>\Output\<file>.pak`, the mod's own
+/// `<DevKitRoot>\UE4\Content\Mods\<Mod>\preview.png` (`docs/evidence/conan-mods.md`, update of
+/// 2026-11-20). None for any other path; whether the file exists is the caller's to ask.
+pub fn dev_kit_preview(pak: &Path) -> Option<PathBuf> {
+    let parts: Vec<&std::ffi::OsStr> = pak.components().map(|part| part.as_os_str()).collect();
+    let folded: Vec<String> = parts.iter().map(|part| part.to_string_lossy().to_lowercase()).collect();
+    let at = folded.windows(6).position(|run| run[0] == "ue4" && run[1] == "saved" && run[2] == "mods" && run[4] == "output" && run[5].ends_with(".pak"))?;
+    if at + 6 != folded.len() {
+        return None;
+    }
+    let root: PathBuf = parts[..at].iter().collect();
+    Some(root.join("UE4").join("Content").join("Mods").join(parts[at + 3]).join("preview.png"))
+}
+
 /// The file as read now: its base, for a later edit to be checked against, and its lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Listing {
@@ -251,6 +266,16 @@ mod tests {
         assert_eq!(kind(Path::new(r"C:\workshop\content\440900\notanid\A.pak")), Kind::Local);
         assert_eq!(kind(Path::new(r"C:\workshop\content\221100\42\A.pak")), Kind::Local, "another game's Workshop");
         assert_eq!(shown_name(workshop), "VivariumAdminAssets");
+    }
+
+    #[test]
+    fn a_cook_output_s_picture_is_its_mod_s_preview_and_nothing_else_has_one() {
+        let cook = Path::new(r"C:\CEDevKit\CEUE5Devkit\UE4\Saved\Mods\VivariumAdminAssets\Output\VivariumAdminAssets.pak");
+        assert_eq!(dev_kit_preview(cook), Some(PathBuf::from(r"C:\CEDevKit\CEUE5Devkit\UE4\Content\Mods\VivariumAdminAssets\preview.png")));
+        assert_eq!(dev_kit_preview(Path::new(r"D:\Kit\ue4\saved\MODS\Sigil\output\Sigil.pak")), Some(PathBuf::from(r"D:\Kit\UE4\Content\Mods\Sigil\preview.png")));
+        assert_eq!(dev_kit_preview(Path::new(r"C:\Steam\workshop\content\440900\42\A.pak")), None);
+        assert_eq!(dev_kit_preview(Path::new(r"C:\Kit\UE4\Saved\Mods\A\Output\Staged\A.pak")), None, "only the output's own pak");
+        assert_eq!(dev_kit_preview(Path::new(r"C:\Mods\A.pak")), None);
     }
 
     #[test]

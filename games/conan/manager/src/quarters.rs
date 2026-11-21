@@ -148,6 +148,16 @@ impl Quarters {
         self.dir.join(name)
     }
 
+    /// Removes one of the install's own files; one already gone is removed.
+    pub fn remove(&self, name: &str) -> Result<()> {
+        let path = self.path(name);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(Error::file(Code::DataFolder, "remove", &path, &error)),
+        }
+    }
+
     fn install_record(&self) -> Result<Option<InstallRecord>> {
         read_install_record(&self.path(INSTALL_FILE))
     }

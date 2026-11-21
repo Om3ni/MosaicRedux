@@ -14,7 +14,7 @@ import { exitLook, exitPhrase } from "./presentation.ts";
 /** What to say about an ended operation, and which operation it was. */
 export type Tidings = { opId: string; tone: ToastTone; text: string };
 
-const KINDS: readonly OpKind[] = ["start", "stop", "restart"];
+const KINDS: readonly OpKind[] = ["start", "update", "stop", "restart"];
 const EXIT_CLASSES: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
 
 /** The tidings of an `op_done` event's data; nothing when the data names no operation. */
@@ -40,6 +40,8 @@ export function tidings(data: unknown): Tidings | undefined {
       return { opId, tone: "ok", text: "The server is ready" };
     case "restart":
       return { opId, tone: "ok", text: "Restarted: the server is ready" };
+    case "update":
+      return { opId, tone: "ok", text: "Updated: the server and its Workshop mods are as Steam has them" };
   }
 }
 

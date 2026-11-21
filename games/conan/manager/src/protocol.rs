@@ -112,6 +112,91 @@ pub struct Methods {
     /// snapshot's `build`. A check already running is joined. Downloads nothing but SteamCMD
     /// itself, the first time.
     pub check_updates: Method<NoParams, UpdateCheckRequested>,
+    /// Add a Workshop mod by its link or id (`conan-mods.md`, A4.3 opening): confirmed with
+    /// Steam first; downloaded now by the install's own SteamCMD while the server is stopped, or
+    /// in the next start's update stage while it runs; its line written once it's there.
+    pub add_workshop_mod: Method<AddWorkshopModParams, WorkshopModAdded>,
+    /// A Local line's picture, its mod's `preview.png` in the Dev Kit, as a data URL: only for a
+    /// line on the list or queued, and only that one file (user, 2026-11-20).
+    pub mod_picture: Method<ModPictureParams, ModPicture>,
+    /// Keep the user's own Steam Web API key, for searching the Workshop (`conan-mods.md`,
+    /// amendment of 2026-11-20). A secret: never echoed back, logged or put in a snapshot.
+    pub set_steam_key: Method<SetSteamKeyParams, SteamKeyKept>,
+    /// Forget the Steam Web API key.
+    pub forget_steam_key: Method<NoParams, SteamKeyKept>,
+    /// One page of the Workshop for some text, most popular first, through the user's own Steam
+    /// Web API key (`conan-mods.md`, amendment of 2026-11-20). Asked off the watch.
+    pub search_workshop: Method<SearchWorkshopParams, WorkshopPage>,
+    /// Update the server and the Workshop mods without starting it (`conan-automation.md`,
+    /// amendment of 2026-11-21): the start's update stage alone. Answers at once with its
+    /// `op_id`; its stages arrive as `op_progress`, its outcome as `op_done`.
+    pub update: Method<NoParams, UpdateRequested>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct UpdateRequested {
+    pub op_id: String,
+    /// An update already under way was joined.
+    pub joined: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SearchWorkshopParams {
+    /// What to look for; empty for the most popular.
+    pub text: String,
+    /// From 1.
+    pub page: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct WorkshopFound {
+    pub id: String,
+    pub title: Option<String>,
+    pub picture: Option<String>,
+    #[ts(type = "number | null")]
+    pub size: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct WorkshopPage {
+    #[ts(type = "number")]
+    pub total: u64,
+    pub per_page: u32,
+    pub items: Vec<WorkshopFound>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SetSteamKeyParams {
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SteamKeyKept {
+    /// Whether a key is kept now.
+    pub kept: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModPictureParams {
+    /// The line's path, as the snapshot gave it.
+    pub line: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModPicture {
+    /// `data:image/png;base64,…`
+    pub data_url: String,
 }
 
 pub const METHODS: Methods = Methods {
@@ -138,6 +223,12 @@ pub const METHODS: Methods = Methods {
     discard_mod_list_edit: Method::NEW,
     resolve_mod_list: Method::NEW,
     check_updates: Method::NEW,
+    add_workshop_mod: Method::NEW,
+    mod_picture: Method::NEW,
+    set_steam_key: Method::NEW,
+    forget_steam_key: Method::NEW,
+    search_workshop: Method::NEW,
+    update: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -207,6 +298,20 @@ pub mod code {
     pub const UPDATE_FAILED: &str = "update_failed";
     /// SteamCMD is already running for this install (a start's update): a check waits for it.
     pub const STEAMCMD_BUSY: &str = "steamcmd_busy";
+    /// Steam doesn't have that Workshop item, or it isn't a Conan Exiles mod: nothing is added.
+    pub const WORKSHOP_ITEM_MISSING: &str = "workshop_item_missing";
+    /// No picture for that line: it isn't on the list, it isn't a Dev Kit cook, or its mod has no
+    /// readable `preview.png`.
+    pub const NO_PICTURE: &str = "no_picture";
+    /// No Steam Web API key is kept, so the Workshop can't be searched.
+    pub const NO_STEAM_KEY: &str = "no_steam_key";
+    /// An update is under way; a start, a mount or another update waits for it.
+    pub const UPDATING: &str = "updating";
+    /// The install wasn't made by SteamCMD (no Steam manifest), so there's nothing to update
+    /// against.
+    pub const NOT_STEAM_INSTALL: &str = "not_steam_install";
+    /// An update's check couldn't reach Steam, so nothing was updated.
+    pub const UPDATE_CHECK_FAILED: &str = "update_check_failed";
     /// A restart is under way and its start doesn't exist yet: a Start waits for it. Once its
     /// start exists, a Start joins that.
     pub const RESTARTING: &str = "restarting";
@@ -338,6 +443,21 @@ pub enum OpResult {
     Stopped(ExitFacts),
     Started(Started),
     Restarted(Restarted),
+    Updated(Updated),
+}
+
+/// An update's result (`conan-automation.md`, amendment of 2026-11-21): what it updated, verified
+/// by the manifests, and the before-update slot when one was taken.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Updated {
+    /// The server build it updated to; null when the installed one was the latest.
+    pub server: Option<String>,
+    /// How many Workshop mods it downloaded or validated.
+    pub workshop: u32,
+    /// The before-update slot; null when nothing new was found, so none was needed.
+    pub snapshot: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -345,6 +465,7 @@ pub enum OpResult {
 #[ts(export, export_to = "games/conan/bindings/")]
 pub enum OpKind {
     Start,
+    Update,
     Stop,
     Restart,
 }
@@ -555,6 +676,26 @@ pub struct BuildFacts {
     pub update_found: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct AddWorkshopModParams {
+    /// A Workshop item's link, or its id, as the person pasted or dropped it.
+    pub link: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct WorkshopModAdded {
+    pub id: String,
+    /// Its name on the Workshop.
+    pub title: Option<String>,
+    /// SteamCMD is downloading it now; its line is written once it's there.
+    pub downloading: bool,
+    /// Its line is written now (it was already downloaded, and the server is stopped).
+    pub written: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct UpdateCheckRequested {
@@ -577,6 +718,14 @@ pub struct ModListFacts {
     pub pending: Option<PendingModList>,
     /// Why the docket can't be read, when it can't: an edit may be waiting that isn't shown.
     pub pending_problem: Option<String>,
+    /// A Workshop mod downloading now for the list (the state Updating), by id.
+    pub downloading: Option<String>,
+    /// Workshop mods asked for while the server ran: added at the next start.
+    pub waiting: Vec<String>,
+    /// What the last Workshop download couldn't do.
+    pub download_problem: Option<String>,
+    /// A Steam Web API key is kept, so the Workshop can be searched. Never the key itself.
+    pub steam_key: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -592,8 +741,17 @@ pub enum EditApplies {
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct ModLineFacts {
     pub path: String,
-    /// Its `.pak` file's stem, until the mod's own name is read (A4.3).
+    /// Its `.pak` file's stem; for a Workshop line, its name on the Workshop once the update check
+    /// has read it.
     pub name: String,
+    /// A Workshop line's picture on Steam's image host, once the check has read it; null for a
+    /// Local line (A4.4) and before any check.
+    pub picture: Option<String>,
+    /// The last check found Steam has no such Workshop item any more (A4.3 opening, item 5).
+    pub gone_from_workshop: bool,
+    /// A Local line from a Dev Kit cook whose mod has a `preview.png`: its picture is asked for
+    /// with `mod_picture` (user, 2026-11-20).
+    pub local_picture: bool,
     /// The Workshop item its folder names; null for a Local line.
     pub workshop_id: Option<String>,
     /// Why its file can't be read: `not_absolute`, `missing` or `unreadable`; null when it can.
@@ -799,11 +957,14 @@ pub struct StartFacts {
     pub stage: StartStage,
     /// The ports the server was asked to bind.
     pub ports: PortFacts,
+    /// The update stage alone (the Update button), with no start after it.
+    pub update: bool,
 }
 
 impl From<&Operation> for StartFacts {
     fn from(operation: &Operation) -> StartFacts {
         StartFacts {
+            update: operation.kind == crate::ledger::OperationKind::Update,
             op_id: operation.op_id.clone(),
             requested_at: operation.requested_at.clone(),
             stage: operation.stage,
@@ -1053,6 +1214,9 @@ pub struct Can {
     /// Allowed while a mount is halted too: a mount is how its world's place is filled.
     pub mount: Permission,
     pub wipe: Permission,
+    /// The Update button: only while nothing runs from the install, and only for an install
+    /// Steam's manifest records.
+    pub update: Permission,
 }
 
 /// A mount or a wipe on record, as the snapshot shows it.
@@ -1398,7 +1562,18 @@ impl Snapshot {
             report: None,
             metrics: None,
             reach: ReachFacts::unread(),
-            mod_list: ModListFacts { lines: Vec::new(), base: None, problem: None, applies: EditApplies::AtNextStop, pending: None, pending_problem: None },
+            mod_list: ModListFacts {
+                lines: Vec::new(),
+                base: None,
+                problem: None,
+                applies: EditApplies::AtNextStop,
+                pending: None,
+                pending_problem: None,
+                downloading: None,
+                waiting: Vec::new(),
+                download_problem: None,
+                steam_key: false,
+            },
             build: BuildFacts {
                 installed: None,
                 installed_branch: None,
@@ -1424,6 +1599,7 @@ impl Snapshot {
                 capture: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 mount: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 wipe: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                update: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -1473,6 +1649,38 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "passwords" => {
             let NoParams {} = METHODS.passwords.params(method, params)?;
             METHODS.passwords.result(method, orders.passwords().await?)
+        }
+        "update" => {
+            let NoParams {} = METHODS.update.params(method, params)?;
+            METHODS.update.result(method, orders.update().await?)
+        }
+        "search_workshop" => {
+            // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
+            // the watchkeeper and goes only to Steam.
+            let params = METHODS.search_workshop.params(method, params)?;
+            let key = orders.steam_key().await?;
+            let found = tokio::task::spawn_blocking(move || crate::workshop::search(&key, &params.text, params.page))
+                .await
+                .map_err(|error| Error::new(conduit_code::INTERNAL, format!("The Workshop search couldn't be made: {error}")))?
+                .map_err(|error| error.wire().clone())?;
+            let items = found.items.into_iter().map(|item| WorkshopFound { id: item.id, title: item.title, picture: item.picture, size: item.size }).collect();
+            METHODS.search_workshop.result(method, WorkshopPage { total: found.total, per_page: crate::workshop::PER_PAGE, items })
+        }
+        "set_steam_key" => {
+            let params = METHODS.set_steam_key.params(method, params)?;
+            METHODS.set_steam_key.result(method, orders.set_steam_key(params).await?)
+        }
+        "forget_steam_key" => {
+            let NoParams {} = METHODS.forget_steam_key.params(method, params)?;
+            METHODS.forget_steam_key.result(method, orders.forget_steam_key().await?)
+        }
+        "mod_picture" => {
+            let params = METHODS.mod_picture.params(method, params)?;
+            METHODS.mod_picture.result(method, orders.mod_picture(params).await?)
+        }
+        "add_workshop_mod" => {
+            let params = METHODS.add_workshop_mod.params(method, params)?;
+            METHODS.add_workshop_mod.result(method, orders.add_workshop_mod(params).await?)
         }
         "check_updates" => {
             let NoParams {} = METHODS.check_updates.params(method, params)?;
@@ -1581,7 +1789,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 23);
+        assert_eq!(names.len(), 29);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

@@ -89,3 +89,23 @@ updated it, §4), and from the Overwatch's first live update check, which refuse
   the first run on. The check first accepted only `Valve` and refused the updated program
   ("signed by Valve Corp., not by Valve; it isn't run"): safe, but wrong. It now accepts both
   names, and no other.
+
+## 6. Updated 2026-11-21: a Workshop search through Steam's Web API
+
+The user's own Steam Web API key, typed by the user into the Mods screen and kept by the
+Overwatch (never seen, logged or journaled). One search through the Overwatch's
+`search_workshop`: `GET https://api.steampowered.com/IPublishedFileService/QueryFiles/v1/` with
+`appid=440900`, `query_type=0`, `numperpage=30`, `page`, `return_previews=true`,
+`return_metadata=true` and `search_text`.
+
+- **"pickup", page 1:** `total` 40; 30 items, each with `publishedfileid`, `title`, a
+  `preview_url` on `images.steamusercontent.com`, and `file_size` (a string). First:
+  "Pickup+" (864199675, 1,367,081 bytes), then "Better Thralls v3.6.2 (Enhanced)", then
+  "Pickup+_Legacy". Page 2: the remaining 10.
+- **Legacy and Enhanced mods come mixed** in the same app's results (titles say which); the reply
+  fields read don't say which build a mod is for (*verify* whether another field does).
+- **Mature content:** whether the reply hides items marked for adults, as Steam's page gate does,
+  isn't seen in these results (*verify*: no flag was read).
+- **Updated the same day: an id is found by the search.** `search_text=864199675` answers
+  `total` 2, the first item being 864199675 ("Pickup+") itself; `search_text=Pickup` answers 40,
+  the same item first. So a search box covers what an "add by id" box did.

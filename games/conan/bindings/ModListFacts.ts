@@ -23,4 +23,20 @@ applies: EditApplies, pending: PendingModList | null,
 /**
  * Why the docket can't be read, when it can't: an edit may be waiting that isn't shown.
  */
-pending_problem: string | null, };
+pending_problem: string | null, 
+/**
+ * A Workshop mod downloading now for the list (the state Updating), by id.
+ */
+downloading: string | null, 
+/**
+ * Workshop mods asked for while the server ran: added at the next start.
+ */
+waiting: Array<string>, 
+/**
+ * What the last Workshop download couldn't do.
+ */
+download_problem: string | null, 
+/**
+ * A Steam Web API key is kept, so the Workshop can be searched. Never the key itself.
+ */
+steam_key: boolean, };

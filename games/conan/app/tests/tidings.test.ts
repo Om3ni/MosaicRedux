@@ -51,7 +51,7 @@ test("an outcome that can't be read is said as such, never as success", () => {
     [done("start", "ok"), "The start ended, but its outcome can't be read here"],
     [done("restart", {}), "The restart ended, but its outcome can't be read here"],
     [done("stop", { err: "gone" }), "The stop ended, but its outcome can't be read here"],
-    [done("update", { ok: {} }), "The operation ended, but its outcome can't be read here"],
+    [done("reboot", { ok: {} }), "The operation ended, but its outcome can't be read here"],
     [{ op_id: "op-1" }, "The operation ended, but its outcome can't be read here"],
   ] as const;
   for (const [data, text] of unread) assert.deepEqual(tidings(data), { opId: "op-1", tone: "warn", text }, JSON.stringify(data));

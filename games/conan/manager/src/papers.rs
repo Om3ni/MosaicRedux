@@ -71,6 +71,31 @@ pub fn workshop(install: &Install) -> Result<Vec<WorkshopItem>> {
         .collect()
 }
 
+/// The `.pak` a Workshop item installed into the install: the one `.pak` in
+/// `steamapps\workshop\content\440900\<id>\` (`docs/evidence/conan-mods.md`, update of
+/// 2026-11-17: each shipped item is a single `.pak`). None when the folder isn't there; more than
+/// one `.pak` is an error, never a guess at which.
+pub fn content_pak(install: &Install, id: &str) -> Result<Option<std::path::PathBuf>> {
+    let folder = install.root().join("steamapps").join("workshop").join("content").join("440900").join(id);
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::file(Code::SteamManifestUnreadable, "list", &folder, &error)),
+    };
+    let mut paks = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(|error| Error::file(Code::SteamManifestUnreadable, "list", &folder, &error))?.path();
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pak")) {
+            paks.push(path);
+        }
+    }
+    match paks.len() {
+        0 => Ok(None),
+        1 => Ok(paks.pop()),
+        found => Err(Error::new(Code::SteamManifestUnreadable, format!("Workshop item {id} holds {found} .pak files; which one to list isn't guessed")).with("path", folder.display())),
+    }
+}
+
 fn read(path: &Path) -> Result<Option<Value>> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
@@ -112,6 +137,20 @@ mod tests {
         assert_eq!(server(&install).expect_err("no build").code(), Code::SteamManifestUnreadable);
         fs::write(install.server_manifest(), "\"AppState\" { \"buildid\" ").expect("torn");
         assert_eq!(server(&install).expect_err("torn").code(), Code::SteamManifestUnreadable, "never read as nothing installed");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn an_item_s_one_pak_is_found_and_two_are_never_guessed_between() {
+        let (root, install) = install("pak");
+        assert_eq!(content_pak(&install, "11").expect("none"), None);
+        let folder = root.join(r"steamapps\workshop\content\440900\11");
+        fs::create_dir_all(&folder).expect("folder");
+        fs::write(folder.join("Mod.pak"), b"pak").expect("pak");
+        fs::write(folder.join("readme.txt"), b"x").expect("other");
+        assert_eq!(content_pak(&install, "11").expect("one"), Some(folder.join("Mod.pak")));
+        fs::write(folder.join("Other.pak"), b"pak").expect("second");
+        assert_eq!(content_pak(&install, "11").expect_err("two").code(), Code::SteamManifestUnreadable);
         fs::remove_dir_all(root).expect("clean up");
     }
 

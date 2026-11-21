@@ -2,10 +2,11 @@
 import type { ExitFacts } from "./ExitFacts";
 import type { Restarted } from "./Restarted";
 import type { Started } from "./Started";
+import type { Updated } from "./Updated";
 
 /**
  * A finished operation's result: a stop's is how the run ended; a start's, the server it
  * started; a restart's, both. Each shape denies fields it doesn't have, so a result read back
  * from the journal is never taken for another kind's.
  */
-export type OpResult = ExitFacts | Started | Restarted;
+export type OpResult = ExitFacts | Started | Restarted | Updated;

@@ -47,8 +47,10 @@ test("the operation under way is said in plain words, without its op id", () => 
   assert.deepEqual(underWayWords({ stop, start: null, restart: null }), ["Stopping: waiting for the server to take the request"]);
   assert.deepEqual(underWayWords({ stop: { ...stop, acknowledged: true }, start: null, restart: null }), ["Stopping: the server is saving and shutting down"]);
   assert.deepEqual(underWayWords({ stop: { ...stop, forced: "t", scuttle: true }, start: null, restart: null }), ["Scuttled: waiting for the process to end"]);
-  const start = { op_id: "start-1", requested_at: "t", stage: "spawning" as const, ports };
+  const start = { op_id: "start-1", requested_at: "t", stage: "spawning" as const, ports, update: false };
   assert.deepEqual(underWayWords({ stop: null, start, restart: null }), ["Starting: launching the server, ports 7787/27025"]);
+  const update = { ...start, op_id: "update-1", stage: "updating" as const, update: true };
+  assert.deepEqual(underWayWords({ stop: null, start: update, restart: null }), ["Updating: SteamCMD is downloading the update"]);
   const restart = { op_id: "restart-1", requested_at: "t", stage: "stopping" as const, stop: "stop-1", start: null };
   const said = underWayWords({ stop, start: null, restart });
   assert.equal(said[0], "Restart: stopping the server first");

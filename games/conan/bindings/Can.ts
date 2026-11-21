@@ -28,4 +28,9 @@ capture: Permission,
 /**
  * Allowed while a mount is halted too: a mount is how its world's place is filled.
  */
-mount: Permission, wipe: Permission, };
+mount: Permission, wipe: Permission, 
+/**
+ * The Update button: only while nothing runs from the install, and only for an install
+ * Steam's manifest records.
+ */
+update: Permission, };

@@ -33,9 +33,9 @@ use crate::standing_orders::Ports;
 /// `stowage` and `last_exit.snapshot` (amendment of 2026-11-18, step A2 opening). Format 11 adds
 /// `stop.scuttle` and `last_exit.restore_offer` (`conan-lifecycle.md`, amendment of 2026-11-18,
 /// Scuttle).
-pub const FORMAT: u32 = 12;
+pub const FORMAT: u32 = 14;
 /// Every format this Overwatch reads: its own, and the ten before it.
-const READS: [u32; 12] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, FORMAT];
+const READS: [u32; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, FORMAT];
 const FILE: &str = "ledger.json";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +76,28 @@ pub struct Ledger {
     /// watchkeeper never lets the two coexist. Boxed, as `last_exit` is.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stowage: Option<Box<Stowage>>,
+    /// A Workshop mod being downloaded while the server is stopped, to be added to the mod list
+    /// once it's there (`conan-mods.md`, A4.3 opening, item 1; format 13). Never beside a start
+    /// or a mount. Boxed, as `last_exit` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fetch: Option<Box<Fetch>>,
+}
+
+/// A Workshop mod's download, as recorded: written before SteamCMD runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Fetch {
+    pub op_id: String,
+    pub requested_at: String,
+    /// The Workshop item, and the content Steam named for it when it was confirmed.
+    pub id: String,
+    pub content: String,
+    /// Its name on the Workshop, for what's said about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// SteamCMD, its identity on record before it ran, detached as for an update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub steamcmd: Option<SpawnedStub>,
 }
 
 /// A mount or a wipe, as recorded: written before each stage's side effect (§1.3).
@@ -224,6 +246,9 @@ pub struct RefitRecord {
 #[serde(rename_all = "snake_case")]
 pub enum OperationKind {
     Start,
+    /// The update stage alone, with no spawn after it (`conan-automation.md`, amendment of
+    /// 2026-11-21; format 14): the Update button, while the server is stopped.
+    Update,
 }
 
 /// How far a Start has proven itself (`conan-recovery.md` §4.1). `preflight` has no stage of
@@ -431,7 +456,7 @@ pub enum Read {
 
 impl Ledger {
     pub fn new(install: String) -> Ledger {
-        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None, restart: None, stowage: None }
+        Ledger { format: FORMAT, install, run: None, stop: None, last_exit: None, footprint: None, operation: None, restart: None, stowage: None, fetch: None }
     }
 }
 
@@ -552,8 +577,8 @@ mod tests {
             fs::write(quarters.path(FILE), &planted).expect("plant");
             assert!(matches!(read(quarters.dir(), INSTALL), Read::Unreadable(_)), "{planted}");
         }
-        fs::write(quarters.path(FILE), r#"{"format":13,"install":"C:\\Conan"}"#).expect("plant");
-        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(13));
+        fs::write(quarters.path(FILE), r#"{"format":15,"install":"C:\\Conan"}"#).expect("plant");
+        assert_eq!(read(quarters.dir(), INSTALL), Read::Newer(15));
         fs::remove_dir_all(root).expect("clean up");
     }
 

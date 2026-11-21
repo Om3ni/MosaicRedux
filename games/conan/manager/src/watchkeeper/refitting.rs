@@ -13,7 +13,7 @@ use super::{Watchkeeper, ledger_fine};
 use crate::calendar::Ticks;
 use crate::hold::{Hold, Trigger};
 use crate::identity::{ProcessIdentity, Recheck};
-use crate::ledger::{AfterStopSnapshot, Ledger, Operation, RefitRecord, SpawnedStub, StartStage};
+use crate::ledger::{AfterStopSnapshot, Ledger, Operation, OperationKind, RefitRecord, SpawnedStub, StartStage};
 use crate::os::process::Process;
 use crate::os::spawn;
 use crate::protocol::{OpDone, OpKind, OpOutcome, code};
@@ -65,10 +65,22 @@ impl Watchkeeper {
                     let Some(checked) = self.last_check().filter(|checked| checked.at.0 >= asked.0 && !self.check_running()) else { return Ok(()) };
                     let survey = checked.survey.clone();
                     let installed = crate::papers::server(&self.install).ok().flatten();
-                    let lines = super::quartermaster::workshop_lines(&self.install).unwrap_or_default();
+                    // The list's Workshop lines, and the mods asked for while the server ran:
+                    // those are downloaded here too, and their lines added before the spawn.
+                    let mut lines = super::quartermaster::workshop_lines(&self.install).unwrap_or_default();
+                    for waiting in crate::docket::workshop_adds(&self.quarters).unwrap_or_default() {
+                        if !lines.contains(&waiting) {
+                            lines.push(waiting);
+                        }
+                    }
                     let items = crate::papers::workshop(&self.install).unwrap_or_default();
                     match refit::decide(installed.as_ref(), &lines, &items, &survey) {
                         Decision::CheckFailed(why) => {
+                            // An update alone has nothing to go ahead with: it fails, said why.
+                            if operation.kind == OperationKind::Update {
+                                let error = WireError::new(code::UPDATE_CHECK_FAILED, format!("Nothing was updated: {why}")).with("op_id", &operation.op_id);
+                                return self.refit_failed(ledger, &operation, error);
+                            }
                             self.record("update_skipped", json!({"op_id": operation.op_id, "why": why}));
                             return self.refit_spawn(ledger, operation);
                         }
@@ -139,6 +151,7 @@ impl Watchkeeper {
                     match self.verify_refit(&plan) {
                         Ok(()) => {
                             self.record("update_verified", json!({"op_id": operation.op_id, "server": plan.server, "workshop": plan.workshop.len()}));
+                            self.add_waiting_mods(&plan);
                             return self.refit_spawn(ledger, operation);
                         }
                         Err(wrong) => {
@@ -165,6 +178,20 @@ impl Watchkeeper {
             return Ok(());
         }
         let verified = refit.plan.as_ref().filter(|_| refit.steamcmd.is_some()).map(|plan| self.verify_refit(plan));
+        // An update alone, lost meanwhile: it ends with what the manifests say, nothing to resume.
+        if operation.kind == OperationKind::Update {
+            return match verified {
+                Some(Ok(())) => self.refit_spawn(ledger, operation),
+                Some(Err(wrong)) => {
+                    let error = WireError::new(code::UPDATE_FAILED, format!("The update didn't do what was asked: {}", wrong.join("; "))).with("op_id", &operation.op_id);
+                    self.refit_failed(ledger, &operation, error)
+                }
+                None => {
+                    let error = WireError::new(code::START_INTERRUPTED, "The update was interrupted before SteamCMD ran; nothing was downloaded").with("op_id", &operation.op_id);
+                    self.refit_failed(ledger, &operation, error)
+                }
+            };
+        }
         let why = match &verified {
             Some(Ok(())) => "the Overwatch was lost during the start's update; the update verified, and Start is offered",
             Some(Err(_)) => "the Overwatch was lost during the start's update; the update didn't verify, and Start checks again",
@@ -183,9 +210,23 @@ impl Watchkeeper {
         Ok(())
     }
 
-    /// The update stage is over: the start's spawn, as it always was.
+    /// The update stage is over: the start's spawn, as it always was; or, for an update alone,
+    /// its end, with what it did.
     fn refit_spawn(&mut self, ledger: Ledger, operation: Operation) -> crate::error::Result<()> {
         self.refitting = None;
+        if operation.kind == OperationKind::Update {
+            let refit = operation.refit.as_deref().cloned().unwrap_or_default();
+            let updated = crate::protocol::Updated {
+                server: refit.plan.as_ref().and_then(|plan| plan.server.clone()),
+                workshop: refit.plan.as_ref().map_or(0, |plan| plan.workshop.len() as u32),
+                snapshot: match refit.snapshot {
+                    Some(AfterStopSnapshot::Taken(slot)) => Some(slot),
+                    _ => None,
+                },
+            };
+            let done = OpDone { op_id: operation.op_id.clone(), kind: OpKind::Update, outcome: OpOutcome::Ok(crate::protocol::OpResult::Updated(updated.clone())) };
+            return self.end_update(ledger, done, json!({"op_id": operation.op_id, "server": updated.server, "workshop": updated.workshop}));
+        }
         let current = Ledger { operation: None, ..ledger.clone() };
         if let Err(error) = self.spawn_start(current, ledger, operation.clone(), Vec::new()) {
             // The spawn rolled the record back; the start's outcome is said here, since the
@@ -199,12 +240,64 @@ impl Watchkeeper {
 
     fn refit_failed(&mut self, ledger: Ledger, operation: &Operation, error: WireError) -> crate::error::Result<()> {
         self.refitting = None;
+        let facts = json!({"op_id": operation.op_id, "code": error.code, "message": error.message});
+        if operation.kind == OperationKind::Update {
+            let done = OpDone { op_id: operation.op_id.clone(), kind: OpKind::Update, outcome: OpOutcome::Err(error) };
+            return self.end_update(ledger, done, facts);
+        }
         let done = OpDone { op_id: operation.op_id.clone(), kind: OpKind::Start, outcome: OpOutcome::Err(error.clone()) };
-        self.end_start(ledger, done, "update_failed", json!({"op_id": operation.op_id, "code": error.code, "message": error.message}))
+        self.end_start(ledger, done, "update_failed", facts)
+    }
+
+    /// An update alone ends: its record goes, its outcome is said.
+    fn end_update(&mut self, ledger: Ledger, done: OpDone, facts: serde_json::Value) -> crate::error::Result<()> {
+        self.keep(Ledger { operation: None, ..ledger })?;
+        self.record(if matches!(done.outcome, OpOutcome::Ok(_)) { "update_done" } else { "update_failed" }, facts);
+        self.finish(done);
+        Ok(())
+    }
+
+    /// The Update button: the update stage alone, while nothing runs from the install.
+    pub(super) fn update(&mut self) -> std::result::Result<crate::protocol::UpdateRequested, WireError> {
+        if let crate::ledger::Read::Fine(ledger) = &self.ledger
+            && let Some(operation) = ledger.operation.as_deref().filter(|operation| operation.kind == OperationKind::Update)
+        {
+            return Ok(crate::protocol::UpdateRequested { op_id: operation.op_id.clone(), joined: true });
+        }
+        self.may_update().map_err(super::refusal)?;
+        let current = ledger_fine(&self.ledger).map_err(super::refusal)?.clone();
+        let ports = crate::standing_orders::read(&self.quarters).map_err(|error| error.wire().clone())?.ports;
+        let op_id = super::new_op_id("update");
+        let operation = Operation {
+            op_id: op_id.clone(),
+            kind: OperationKind::Update,
+            requested_at: Ticks::now().to_string(),
+            stage: StartStage::Checking,
+            ports,
+            stub: None,
+            refit: Some(Box::default()),
+        };
+        self.keep(Ledger { operation: Some(Box::new(operation)), ..current }).map_err(|error| error.wire().clone())?;
+        self.record("update_requested", json!({"op_id": op_id}));
+        self.begin_refit(&op_id)?;
+        Ok(crate::protocol::UpdateRequested { op_id, joined: false })
+    }
+
+    /// Whether the Update button may run now: an install Steam's manifest records, and nothing
+    /// running from it or under way (as for a start).
+    pub(super) fn may_update(&self) -> std::result::Result<(), &'static str> {
+        if !matches!(crate::papers::server(&self.install), Ok(Some(_))) {
+            return Err(code::NOT_STEAM_INSTALL);
+        }
+        // A check already running is joined by the update's own check stage, never doubled.
+        if self.update_on_record() {
+            return Err(code::STEAMCMD_BUSY);
+        }
+        self.may_start()
     }
 
     /// SteamCMD for the plan, created suspended outside any job, with its identity read.
-    fn launch_steamcmd(&self, plan: &Plan) -> crate::error::Result<(SpawnedStub, spawn::Suspended)> {
+    pub(super) fn launch_steamcmd(&self, plan: &Plan) -> crate::error::Result<(SpawnedStub, spawn::Suspended)> {
         let program = crate::steamcmd::ready(&self.quarters)?;
         let branch = crate::standing_orders::read(&self.quarters)?.branch;
         let arguments = crate::steamcmd::download_arguments(self.install.root(), branch, plan)?;
@@ -224,6 +317,28 @@ impl Watchkeeper {
         let process = suspended.process();
         let identity = SpawnedStub { pid: process.pid(), created: process.times()?.created, image: program.display().to_string(), thread: suspended.thread_id() };
         Ok((identity, suspended))
+    }
+
+    /// The Workshop mods asked for while the server ran, now downloaded by this start's update:
+    /// their lines are added before the spawn, and they stop waiting. One that isn't there stays
+    /// waiting, said in the journal.
+    fn add_waiting_mods(&mut self, plan: &Plan) {
+        let Ok(waiting) = crate::docket::workshop_adds(&self.quarters) else { return };
+        let mut still = Vec::new();
+        for id in waiting {
+            let pak = plan.workshop.contains(&id).then(|| crate::papers::content_pak(&self.install, &id)).and_then(Result::ok).flatten();
+            match pak.map(|pak| (self.append_mod_line(&pak), pak)) {
+                Some((Ok(()), pak)) => self.record("workshop_mod_added", json!({"id": id, "path": pak.display().to_string()})),
+                Some((Err(error), _)) => {
+                    self.record("workshop_mod_failed", json!({"id": id, "code": error.code, "message": error.message}));
+                    still.push(id);
+                }
+                None => still.push(id),
+            }
+        }
+        if let Err(error) = crate::docket::keep_workshop_adds(&self.quarters, &still) {
+            self.memoir.note(format!("watchkeeper: the waiting Workshop mods couldn't be updated: {error}"));
+        }
     }
 
     fn verify_refit(&self, plan: &Plan) -> std::result::Result<(), Vec<String>> {
@@ -249,7 +364,7 @@ impl Watchkeeper {
 /// Whether the recorded SteamCMD is still the same running process (`CLAUDE.md` §2: identity,
 /// never the image name). One Windows won't let this user check is taken as running: a second
 /// SteamCMD is never started beside a first (§4.6).
-fn alive(identity: &SpawnedStub) -> bool {
+pub(super) fn alive(identity: &SpawnedStub) -> bool {
     let identity = ProcessIdentity { pid: identity.pid, image: identity.image.clone().into(), created: crate::identity::CreationTime::from_filetime(identity.created) };
     matches!(crate::identity::recheck(&identity), Ok(Recheck::Same | Recheck::Inaccessible) | Err(_))
 }

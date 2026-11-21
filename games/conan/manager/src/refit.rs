@@ -106,7 +106,7 @@ mod tests {
         WorkshopItem { id: id.into(), time_updated: 1, manifest: manifest.into() }
     }
     fn published(id: &str, content: Option<&str>) -> Published {
-        Published { id: id.into(), content: content.map(str::to_string), title: None, result: if content.is_some() { 1 } else { 9 } }
+        Published { id: id.into(), content: content.map(str::to_string), title: None, result: if content.is_some() { 1 } else { 9 }, app: Some(440900), picture: None }
     }
     fn survey(latest: &str, items: Vec<Published>) -> Survey {
         Survey { server_latest: Ok(latest.into()), workshop: Ok(items) }

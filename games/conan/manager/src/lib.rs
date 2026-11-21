@@ -45,6 +45,7 @@ pub mod rolling;
 pub mod run_log;
 pub mod sitrep;
 pub mod standing_orders;
+pub mod steam_key;
 pub mod steamcmd;
 pub mod survey;
 pub mod switchboard;

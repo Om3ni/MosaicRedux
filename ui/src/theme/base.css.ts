@@ -519,6 +519,51 @@ export const rollLead = style({ flex: "0 0 auto", display: "flex", alignItems: "
 /** A row being dragged to a new place, and the row it would land on. */
 export const rollRowDragging = style({ opacity: 0.45 });
 export const rollRowDropTarget = style({ boxShadow: `inset 0 2px 0 ${vars.accent.accent}` });
+/** A picture on a card, 150 × 150. */
+export const picture = style({
+  flex: "0 0 auto",
+  width: "150px",
+  height: "150px",
+  borderRadius: "8px",
+  objectFit: "cover",
+  background: vars.surface.bg3,
+  border: `1px solid ${vars.surface.border}`,
+});
+/** Where a picture isn't known: the same square, with the mod icon in its middle. */
+export const picturePlaceholder = style([picture, { display: "grid", placeItems: "center", color: vars.text.textFaint }]);
+/** A line of text typed in place: a Workshop link or id. */
+export const textInput = style({
+  flex: "1 1 auto",
+  minWidth: 0,
+  height: "30px",
+  padding: "0 11px",
+  borderRadius: "6px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg,
+  color: vars.text.text,
+  fontSize: "12.5px",
+  selectors: {
+    "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
+    "&:disabled": { opacity: 0.5 },
+  },
+});
+/** Search results as tiles, as many to a row as fit. */
+export const searchGrid = style({ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "12px", marginTop: "12px" });
+export const searchTile = style({
+  display: "flex",
+  flexDirection: "column",
+  alignItems: "center",
+  gap: "6px",
+  padding: "10px",
+  borderRadius: "8px",
+  border: `1px solid ${vars.surface.borderSoft}`,
+  background: vars.surface.bg2,
+  cursor: "grab",
+  minWidth: 0,
+});
+export const searchTitle = style({ fontSize: "12.5px", fontWeight: 600, textAlign: "center", overflowWrap: "anywhere" });
+/** A panel that takes a dropped link, while one is held over it. */
+export const dropping = style({ outline: `2px dashed ${vars.accent.accent}`, outlineOffset: "-6px" });
 /** A small number typed in place: a row's position (PZ's position box). */
 export const numberInput = style({
   width: "46px",

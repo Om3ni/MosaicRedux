@@ -49,7 +49,7 @@ use crate::protocol::{
     OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
     StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
-use crate::protocol::{ModListEditDiscarded, ModListResolved, ModListSet, ResolveModListParams, SetModListParams, UpdateCheckRequested};
+use crate::protocol::{AddWorkshopModParams, ModListEditDiscarded, ModListResolved, ModListSet, ResolveModListParams, SetModListParams, UpdateCheckRequested, WorkshopModAdded};
 use crate::protocol::{Capability, CapabilityFacts, CapabilityStatus, CaptureParams, Captured, Passwords, DeleteSlotParams, MountParams, Mounted, RestoreDismissed, SlotDeleted, Slots, WipeParams, Wiped};
 use crate::pulse::{Pulse, Reading};
 use crate::quarters::{Orphan, Quarters};
@@ -62,6 +62,7 @@ use crate::vitals;
 
 mod lookout;
 mod outfitting;
+mod provisioning;
 mod quartermaster;
 mod refitting;
 mod stowing;
@@ -97,6 +98,12 @@ enum Order {
     DiscardModListEdit(Reply<ModListEditDiscarded>),
     ResolveModList(ResolveModListParams, Reply<ModListResolved>),
     CheckUpdates(Reply<UpdateCheckRequested>),
+    AddWorkshopMod(AddWorkshopModParams, Reply<WorkshopModAdded>),
+    ModPicture(crate::protocol::ModPictureParams, Reply<crate::protocol::ModPicture>),
+    SetSteamKey(crate::protocol::SetSteamKeyParams, Reply<crate::protocol::SteamKeyKept>),
+    ForgetSteamKey(Reply<crate::protocol::SteamKeyKept>),
+    SteamKey(Reply<String>),
+    Update(Reply<crate::protocol::UpdateRequested>),
     /// Wakes it to see the stop flag.
     Wake,
 }
@@ -198,6 +205,31 @@ impl Orders {
 
     pub async fn check_updates(&self) -> std::result::Result<UpdateCheckRequested, WireError> {
         self.ask(Order::CheckUpdates).await
+    }
+
+    pub async fn add_workshop_mod(&self, params: AddWorkshopModParams) -> std::result::Result<WorkshopModAdded, WireError> {
+        self.ask(|reply| Order::AddWorkshopMod(params, reply)).await
+    }
+
+    pub async fn mod_picture(&self, params: crate::protocol::ModPictureParams) -> std::result::Result<crate::protocol::ModPicture, WireError> {
+        self.ask(|reply| Order::ModPicture(params, reply)).await
+    }
+
+    pub async fn set_steam_key(&self, params: crate::protocol::SetSteamKeyParams) -> std::result::Result<crate::protocol::SteamKeyKept, WireError> {
+        self.ask(|reply| Order::SetSteamKey(params, reply)).await
+    }
+
+    pub async fn forget_steam_key(&self) -> std::result::Result<crate::protocol::SteamKeyKept, WireError> {
+        self.ask(Order::ForgetSteamKey).await
+    }
+
+    pub async fn update(&self) -> std::result::Result<crate::protocol::UpdateRequested, WireError> {
+        self.ask(Order::Update).await
+    }
+
+    /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
+    pub async fn steam_key(&self) -> std::result::Result<String, WireError> {
+        self.ask(Order::SteamKey).await
     }
 
     async fn ask<T>(&self, order: impl FnOnce(Reply<T>) -> Order) -> std::result::Result<T, WireError> {
@@ -338,6 +370,8 @@ struct Watchkeeper {
     /// The start whose update stage this Overwatch drives (`refitting`); None for one it found
     /// on record after being lost, which is never carried on to a spawn.
     refitting: Option<refitting::Refitting>,
+    /// What the last Workshop download couldn't do, until the next succeeds (`provisioning`).
+    fetch_problem: Option<String>,
 }
 
 impl Watchkeeper {
@@ -377,6 +411,7 @@ impl Watchkeeper {
             docket_problem: None,
             quartermaster: quartermaster::Quartermaster::default(),
             refitting: None,
+            fetch_problem: None,
         };
         keeper.refresh_orphans();
         keeper
@@ -457,6 +492,7 @@ impl Watchkeeper {
         self.settle_docket();
         self.hear_check();
         self.advance_refit();
+        self.settle_fetch();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -1163,6 +1199,8 @@ impl Watchkeeper {
     fn publish(&mut self) {
         let (state, reason) = match &self.verdict {
             Verdict::Unknown(why) => (State::Unknown, Some(why.code())),
+            // A Workshop mod downloading for the list while the server is stopped.
+            Verdict::Stopped if matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.fetch.is_some()) => (State::Updating, None),
             Verdict::Stopped => (State::Stopped, None),
             Verdict::Foreign(_) => (State::Foreign, None),
             Verdict::Starting if self.updating() => (State::Updating, None),
@@ -1284,7 +1322,8 @@ impl Watchkeeper {
             });
         }
         let start = ledger.operation.as_deref()?;
-        Some(OpProgress { op_id: start.op_id.clone(), kind: OpKind::Start, activity: self.activity(), acknowledged: false, stage: Some(start.stage) })
+        let kind = if start.kind == OperationKind::Update { OpKind::Update } else { OpKind::Start };
+        Some(OpProgress { op_id: start.op_id.clone(), kind, activity: self.activity(), acknowledged: false, stage: Some(start.stage) })
     }
 
     /// The process the state is about when no run is watched by its handle: the recorded run
@@ -1342,6 +1381,7 @@ impl Watchkeeper {
             capture: permission(self.may_touch_world(None)),
             mount: permission(self.may_touch_world(Some(StowageKind::Mount))),
             wipe: permission(self.may_touch_world(Some(StowageKind::Wipe))),
+            update: permission(self.may_update()),
         }
     }
 
@@ -1455,11 +1495,15 @@ impl Watchkeeper {
         if ledger.restart.as_ref().is_some_and(|restart| Some(restart.op_id.as_str()) != relieving) {
             return Err(code::RESTARTING);
         }
-        if ledger.operation.is_some() {
-            return Err(code::STARTING);
+        if let Some(operation) = &ledger.operation {
+            return Err(if operation.kind == OperationKind::Update { code::UPDATING } else { code::STARTING });
         }
         if ledger.stop.is_some() {
             return Err(code::STOPPING);
+        }
+        // A Workshop mod downloading for the list: the start waits for SteamCMD to finish.
+        if ledger.fetch.is_some() {
+            return Err(code::STEAMCMD_BUSY);
         }
         self.stowage_blocks_start()?;
         match self.verdict.beneath() {
@@ -1572,6 +1616,38 @@ impl Watchkeeper {
             }
             Order::CheckUpdates(reply) => {
                 let _ = reply.send(self.check_updates());
+            }
+            Order::AddWorkshopMod(params, reply) => {
+                let _ = reply.send(self.add_workshop_mod(params));
+            }
+            Order::ModPicture(params, reply) => {
+                let _ = reply.send(self.mod_picture(params));
+            }
+            Order::SetSteamKey(params, reply) => {
+                // The key itself is never journaled: only that one was kept.
+                let kept = crate::steam_key::keep(&self.quarters, &params.key).map_err(|error| error.wire().clone());
+                if kept.is_ok() {
+                    self.record("steam_key_kept", json!({}));
+                }
+                let _ = reply.send(kept.map(|()| crate::protocol::SteamKeyKept { kept: true }));
+            }
+            Order::Update(reply) => {
+                let _ = reply.send(self.update());
+            }
+            Order::SteamKey(reply) => {
+                let key = match crate::steam_key::read(&self.quarters) {
+                    Ok(Some(key)) => Ok(key),
+                    Ok(None) => Err(WireError::new(code::NO_STEAM_KEY, "No Steam Web API key is kept; add yours on the Mods screen")),
+                    Err(error) => Err(error.wire().clone()),
+                };
+                let _ = reply.send(key);
+            }
+            Order::ForgetSteamKey(reply) => {
+                let forgot = crate::steam_key::forget(&self.quarters).map_err(|error| error.wire().clone());
+                if forgot.is_ok() {
+                    self.record("steam_key_forgotten", json!({}));
+                }
+                let _ = reply.send(forgot.map(|kept| crate::protocol::SteamKeyKept { kept }));
             }
             Order::Wipe(params, reply) => {
                 let _ = reply.send(self.wipe(params));
@@ -2294,6 +2370,9 @@ fn refusal(reason: &'static str) -> WireError {
         code::STARTING => "A start is under way, and its server isn't identified yet",
         code::INSTALL_IN_USE => "A server Mosaic doesn't manage is running from this install",
         code::RESTARTING => "A restart is under way; its start follows its stop",
+        code::STEAMCMD_BUSY => "SteamCMD is downloading for this install; that comes first",
+        code::UPDATING => "An update is under way; it comes first",
+        code::NOT_STEAM_INSTALL => "This install wasn't made by SteamCMD (it has no Steam manifest), so there's nothing to update it against",
         code::MOUNT_INTERRUPTED => "A mount stopped with the world in its slot and its place empty; mount the same source again, or the slot, to fill it",
         code::WIPE_INTERRUPTED => "A wipe's move of the world into its slot hasn't finished; it's completed at the next look it can be",
         // For a restart: it would stop the server and then leave it stopped.

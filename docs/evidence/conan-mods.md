@@ -81,3 +81,12 @@ step A4.1's live proof.
   saw no mounts, and a mod that failed to load would not have been reported. It now reads both
   (`run_log.rs`, `mounted_path`). What this build logs for a mod that **fails** to mount is not
   observed yet (*verify*).
+
+## Update 2026-11-20: the update of 2026-11-17 missed `preview.png`
+
+The update of 2026-11-17 says "No image file in a mod's source folder". That's wrong for two of
+the four mods: a read-only listing on 2026-11-20 finds `UE4\Content\Mods\<Mod>\preview.png` for
+`TheDeadwood` (5,230 bytes, dated 2026-09-13) and `VivariumAdminAssets` (844,681 bytes, dated
+2026-09-26), both older than that update; `Sigil` and `VivariumAdminAssetsDev` have none. The
+user names this file as a local mod's picture (2026-11-20). How the earlier listing missed it
+isn't known.

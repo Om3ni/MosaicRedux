@@ -42,8 +42,11 @@ impl Watchkeeper {
         if ledger.restart.is_some() {
             return Err(code::RESTARTING);
         }
-        if ledger.operation.is_some() {
-            return Err(code::STARTING);
+        if ledger.fetch.is_some() {
+            return Err(code::STEAMCMD_BUSY);
+        }
+        if let Some(operation) = &ledger.operation {
+            return Err(if operation.kind == crate::ledger::OperationKind::Update { code::UPDATING } else { code::STARTING });
         }
         if ledger.stop.is_some() {
             return Err(code::STOPPING);

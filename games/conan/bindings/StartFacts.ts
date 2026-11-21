@@ -10,4 +10,8 @@ requested_at: string, stage: StartStage,
 /**
  * The ports the server was asked to bind.
  */
-ports: PortFacts, };
+ports: PortFacts, 
+/**
+ * The update stage alone (the Update button), with no start after it.
+ */
+update: boolean, };

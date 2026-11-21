@@ -142,6 +142,24 @@ impl Watchkeeper {
         Ok(())
     }
 
+    /// Appends one line to the list as the file holds it now, unless it's there already: a
+    /// Workshop mod just downloaded (`provisioning`, `refitting`). Only while no server runs from
+    /// the install: the server reads the list at boot and owns it while it runs (`CLAUDE.md` §4).
+    /// A queued edit isn't touched; it settles against the file as it then is.
+    pub(super) fn append_mod_line(&mut self, pak: &std::path::Path) -> Answer<()> {
+        let running = matches!(&self.ledger, crate::ledger::Read::Fine(ledger) if ledger.run.is_some()) || self.watched.is_some();
+        if running {
+            return Err(WireError::new(code::ALREADY_RUNNING, "A server runs from the install; its mod list isn't written while it does"));
+        }
+        let listing = modlist::listing(&self.install).map_err(|error| error.wire().clone())?;
+        if listing.entries.iter().any(|entry| entry.path.as_os_str().eq_ignore_ascii_case(pak.as_os_str())) {
+            return Ok(());
+        }
+        let mut paths: Vec<PathBuf> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
+        paths.push(pak.to_path_buf());
+        self.write_mod_list(&listing, &paths, "a Workshop mod, once downloaded").map(|_| ())
+    }
+
     /// Writes the list, after keeping the file it replaces. Only ever called once
     /// `may_write_server_files` has answered.
     fn write_mod_list(&mut self, listing: &Listing, paths: &[PathBuf], why: &str) -> Answer<Option<String>> {
@@ -176,7 +194,9 @@ impl Watchkeeper {
             .filter(|_| self.watched.is_some() && matches!(self.verdict.beneath(), Verdict::Running))
             .map(|tail| tail.mounted().iter().map(|path| path.to_lowercase()).collect())
             .filter(|mounted: &Vec<String>| !mounted.is_empty());
-        let described = |paths: &[PathBuf]| paths.iter().map(|path| line_facts(path, mounted.as_deref())).collect::<Vec<_>>();
+        // Names and pictures from the last check's Workshop answer (A4.3 opening, item 3).
+        let published: Vec<crate::workshop::Published> = self.last_check().and_then(|checked| checked.survey.workshop.as_ref().ok().cloned()).unwrap_or_default();
+        let described = |paths: &[PathBuf]| paths.iter().map(|path| line_facts(path, mounted.as_deref(), &published)).collect::<Vec<_>>();
         let (pending, pending_problem) = match docket::read(&self.quarters) {
             Ok(queued) => (
                 queued.map(|queued| PendingModList { lines: described(&queued.paths), queued_at: queued.queued_at, conflict: queued.conflict.as_deref().map(described) }),
@@ -184,30 +204,108 @@ impl Watchkeeper {
             ),
             Err(error) => (None, Some(error.to_string())),
         };
+        let downloading = match &self.ledger {
+            crate::ledger::Read::Fine(ledger) => ledger.fetch.as_ref().map(|fetch| fetch.id.clone()),
+            _ => None,
+        };
+        let (waiting, waiting_problem) = match docket::workshop_adds(&self.quarters) {
+            Ok(ids) => (ids, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let download_problem = self.fetch_problem.clone().or(waiting_problem);
+        let steam_key = matches!(crate::steam_key::read(&self.quarters), Ok(Some(_)));
         let listing = match modlist::listing(&self.install) {
             Ok(listing) => listing,
-            Err(error) => return ModListFacts { lines: Vec::new(), base: None, problem: Some(error.to_string()), applies, pending, pending_problem },
+            Err(error) => {
+                return ModListFacts {
+                    lines: Vec::new(),
+                    base: None,
+                    problem: Some(error.to_string()),
+                    applies,
+                    pending,
+                    pending_problem,
+                    downloading,
+                    waiting,
+                    download_problem,
+                    steam_key,
+                };
+            }
         };
         let file: Vec<PathBuf> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
         let lines = described(&file);
-        ModListFacts { lines, base: Some(listing.base), problem: None, applies, pending, pending_problem }
+        ModListFacts { lines, base: Some(listing.base), problem: None, applies, pending, pending_problem, downloading, waiting, download_problem, steam_key }
     }
 }
 
 /// One line as the snapshot describes it: its name, its Workshop item, whether its file can be
 /// read and, for a run that's Running, whether it mounted.
-fn line_facts(path: &std::path::Path, mounted: Option<&[String]>) -> ModLineFacts {
+fn line_facts(path: &std::path::Path, mounted: Option<&[String]>, published: &[crate::workshop::Published]) -> ModLineFacts {
     let shown = path.display().to_string();
+    let workshop_id = match modlist::kind(path) {
+        Kind::Workshop(id) => Some(id),
+        Kind::Local => None,
+    };
+    let item = workshop_id.as_ref().and_then(|id| published.iter().find(|item| &item.id == id));
     ModLineFacts {
-        name: modlist::shown_name(path),
-        workshop_id: match modlist::kind(path) {
-            Kind::Workshop(id) => Some(id),
-            Kind::Local => None,
-        },
+        name: item.and_then(|item| item.title.clone()).unwrap_or_else(|| modlist::shown_name(path)),
+        picture: item.and_then(|item| item.picture.clone()),
+        gone_from_workshop: item.is_some_and(|item| item.content.is_none()),
+        local_picture: modlist::dev_kit_preview(path).and_then(|preview| std::fs::metadata(preview).ok()).is_some_and(|meta| meta.is_file() && meta.len() <= MOST_PICTURE),
+        workshop_id,
         problem: modlist::resolve(path).err().map(|why| why.code().to_string()),
         mounted: mounted.map(|mounted| mounted.contains(&shown.to_lowercase())),
         path: shown,
     }
+}
+
+/// The largest picture sent: its data URL must fit one conduit message (64 KiB,
+/// `mosaic_core::conduit::MAX_MESSAGE_BYTES`) with room to spare, or the Overwatch would fail its
+/// own reply and drop the window's connection (seen 2026-11-21 with an 845 KB preview). A larger
+/// one is refused, and the card keeps its placeholder.
+const MOST_PICTURE: u64 = 40 * 1024;
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+
+impl Watchkeeper {
+    /// A Local line's picture, read only for a line on the list or queued, and only its mod's
+    /// `preview.png`: never a path the window names.
+    pub(super) fn mod_picture(&self, params: crate::protocol::ModPictureParams) -> Answer<crate::protocol::ModPicture> {
+        let none = |why: &str| WireError::new(code::NO_PICTURE, format!("No picture for {}: {why}", params.line)).with("line", &params.line);
+        let listing = modlist::listing(&self.install).map_err(|error| error.wire().clone())?;
+        let queued = docket::read(&self.quarters).ok().flatten().map(|queued| queued.paths).unwrap_or_default();
+        let known = listing.entries.iter().map(|entry| &entry.path).chain(queued.iter()).any(|path| path.as_os_str().eq_ignore_ascii_case(params.line.as_str()));
+        if !known {
+            return Err(none("it isn't on the mod list"));
+        }
+        let preview = modlist::dev_kit_preview(std::path::Path::new(&params.line)).ok_or_else(|| none("it isn't a Dev Kit cook"))?;
+        let mut bytes = Vec::new();
+        std::fs::File::open(&preview)
+            .and_then(|file| std::io::Read::read_to_end(&mut std::io::Read::take(file, MOST_PICTURE + 1), &mut bytes))
+            .map_err(|error| none(&format!("{} can't be read: {error}", preview.display())))?;
+        if !bytes.starts_with(PNG_SIGNATURE) {
+            return Err(none(&format!("{} isn't a PNG", preview.display())));
+        }
+        if bytes.len() as u64 > MOST_PICTURE {
+            return Err(none(&format!("{} is larger than the 40 KB a picture may be", preview.display())).with("too_large", true));
+        }
+        Ok(crate::protocol::ModPicture { data_url: format!("data:image/png;base64,{}", base64(&bytes)) })
+    }
+}
+
+/// Standard Base64 with padding, for a data URL.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let triple = (u32::from(chunk[0]) << 16) | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8) | u32::from(*chunk.get(2).unwrap_or(&0));
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(char::from(ALPHABET[((triple >> (18 - 6 * index)) & 0x3f) as usize]));
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
 }
 
 fn shown(paths: &[PathBuf]) -> Vec<String> {
@@ -223,4 +321,17 @@ fn refused_line(refusal: Refusal) -> WireError {
         Refusal::Unresolved(why, line) => (why, line, "can't be read"),
     };
     WireError::new(code::MODLIST_LINE_REFUSED, format!("{line} {message}")).with("line", &line).with("why", why)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_is_the_standard_alphabet_with_padding() {
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(b"f"), "Zg==");
+        assert_eq!(super::base64(b"fo"), "Zm8=");
+        assert_eq!(super::base64(b"foo"), "Zm9v");
+        assert_eq!(super::base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(super::base64(&[0xff, 0xfe, 0xfd]), "//79");
+    }
 }

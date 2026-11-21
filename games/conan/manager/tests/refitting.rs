@@ -84,3 +84,31 @@ async fn a_start_found_in_its_update_stage_by_another_overwatch_is_ended_interru
     assert!(!journal_events(&stage.root).contains(&"stub_spawned".to_string()), "never carried on to a spawn");
     drop(overwatch);
 }
+
+#[tokio::test]
+async fn the_update_button_refuses_an_install_steam_didn_t_make_and_fails_when_the_check_does() {
+    let stage = EmptyStage::new();
+    let first = Overwatch::start_at(stage.root.clone());
+    let (mut client, seen) = connect(&first).await;
+    let stopped = settle(&mut client, seen, state_is("stopped")).await;
+    assert_eq!(stopped["can"]["update"]["reason"], json!("not_steam_install"));
+    assert_eq!(client.call("update", Value::Null).await.expect_err("refused").code, "not_steam_install");
+    drop(client);
+    drop(first);
+    plant_steam_manifest(&stage.root);
+    plant_untrusted_steamcmd(&stage.root);
+
+    let overwatch = Overwatch::start_at(stage.root.clone());
+    let (mut client, seen) = connect(&overwatch).await;
+    // Once the Overwatch's own check at its start has failed, the button is offered.
+    let quiet = settle(&mut client, seen, |seen| seen["state"] == json!("stopped") && seen["can"]["update"]["allowed"] == json!(true)).await;
+    assert_eq!(quiet["can"]["update"]["allowed"], json!(true));
+    let asked = client.call("update", Value::Null).await.expect("update");
+    let op_id = asked["op_id"].clone();
+    let (outcome, _) = helm::outcome_of(&mut client, &op_id).await;
+    assert_eq!(outcome["err"]["code"], json!("update_check_failed"), "{outcome}");
+    let failed = last_journaled(&stage.root, "update_failed");
+    assert_eq!((failed["op_id"].clone(), failed["code"].clone()), (op_id, json!("update_check_failed")));
+    assert!(!journal_events(&stage.root).contains(&"stub_spawned".to_string()), "an update never starts the server");
+    drop(overwatch);
+}

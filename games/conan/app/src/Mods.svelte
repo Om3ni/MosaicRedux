@@ -15,13 +15,14 @@
   import type { TagItem } from "@mosaic/ui/components/Tag.svelte";
   import { codeWords, localTime } from "@mosaic/ui/format.ts";
   import { run } from "@mosaic/ui/run.ts";
-  import { buttonGroup, hint, iconButtonGlyph, numberInput, rollRowDragging, rollRowDropTarget, stack, wide } from "@mosaic/ui/theme/base.css.ts";
+  import { buttonGroup, dropping, hint, iconButtonGlyph, numberInput, picture, picturePlaceholder, rollRowDragging, rollRowDropTarget, stack, textInput, wide } from "@mosaic/ui/theme/base.css.ts";
   import { toasts } from "@mosaic/ui/toasts.ts";
 
   import type { Methods } from "../../bindings/Methods";
   import type { ModLineFacts } from "../../bindings/ModLineFacts";
   import type { Snapshot } from "../../bindings/Snapshot";
   import { applyTyped, moveTo, shownLines, typedPosition, without } from "./outfit.ts";
+  import WorkshopSearch from "./WorkshopSearch.svelte";
   import { choose } from "./transport.ts";
 
   type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot };
@@ -45,6 +46,7 @@
     if (line.problem) tags.push({ text: codeWords(line.problem), tone: "warn", mark: "⚠", title: "The server can't read this file" });
     if (line.mounted === true) tags.push({ text: "mounted", tone: "ok", mark: "✓" });
     if (line.mounted === false) tags.push({ text: "not mounted", tone: "danger", mark: "⚠", title: "The running server didn't mount this mod" });
+    if (line.gone_from_workshop) tags.push({ text: "gone from the Workshop", tone: "warn", mark: "⚠", title: "Steam says this Workshop item no longer exists; its line is left as it is" });
     return tags;
   }
 
@@ -85,6 +87,48 @@
     dropAt = undefined;
   }
 
+  /** A Workshop link or id, typed, pasted or dropped (`conan-mods.md`, A4.3 opening). */
+  /** The key as typed: sent once, then cleared from the window. */
+  let steamKey = $state("");
+
+  async function keepKey() {
+    const kept = await run(() => client.call("set_steam_key", { key: steamKey }), { ok: "Your Steam Web API key is kept" });
+    if (kept) steamKey = "";
+  }
+
+  /** A Dev Kit cook's picture, its mod's `preview.png`, asked of the Overwatch once per line
+   * (user, 2026-11-20); the window reads no file itself. */
+  let localPictures = $state(new Map<string, string>());
+  const asked = new Set<string>();
+  $effect(() => {
+    for (const line of lines) {
+      if (!line.local_picture || asked.has(line.path)) continue;
+      asked.add(line.path);
+      void run(() => client.call("mod_picture", { line: line.path })).then((found) => {
+        if (found) localPictures = new Map(localPictures).set(line.path, found.data_url);
+      });
+    }
+  });
+  let linkOver = $state(false);
+
+  async function addWorkshop(link: string) {
+    if (link.trim() === "") return;
+    sending = true;
+    const added = await run(() => client.call("add_workshop_mod", { link }));
+    sending = false;
+    if (!added) return;
+    const name = added.title ?? `Workshop item ${added.id}`;
+    toasts.say("ok", added.downloading ? `${name}: downloading, added once it's there` : added.written ? `${name} added` : `${name}: added at the next start`);
+  }
+
+  /** A link dropped from Steam's Workshop pages: the drop's link, as the browser hands it over. */
+  function droppedLink(event: DragEvent): string | undefined {
+    const data = event.dataTransfer;
+    if (!data) return undefined;
+    const uris = data.getData("text/uri-list").split(/\r?\n/).find((line) => line !== "" && !line.startsWith("#"));
+    return uris ?? (data.getData("text/plain") || undefined);
+  }
+
   const pendingTyped = $derived([...typed.values()].some((text) => typedPosition(text) !== undefined));
   const refusedTyped = $derived([...typed.values()].some((text) => text.trim() !== "" && typedPosition(text) === undefined));
 </script>
@@ -107,6 +151,25 @@
     </Panel>
   {/if}
 
+  <!-- A Workshop link dropped anywhere on the list is added; a row dragged within it is moved. -->
+  <div
+    role="region"
+    aria-label="Mod list"
+    class={[linkOver && dropping]}
+    ondragover={(event) => {
+      if (dragFrom !== undefined) return;
+      event.preventDefault();
+      linkOver = true;
+    }}
+    ondragleave={() => (linkOver = false)}
+    ondrop={(event) => {
+      linkOver = false;
+      if (dragFrom !== undefined) return;
+      event.preventDefault();
+      const link = droppedLink(event);
+      if (link && editable) void addWorkshop(link);
+    }}
+  >
   <Panel title="Mod list" badge={String(lines.length)} flush>
     {#snippet aside()}
       <span class={hint}>{list.pending && !conflict ? `queued ${localTime(list.pending.queued_at)}: applies at the next stop` : appliesWords}</span>
@@ -120,7 +183,12 @@
           role="listitem"
           draggable={editable}
           class={[dragFrom === row && rollRowDragging, dropAt === row && dragFrom !== row && rollRowDropTarget]}
-          ondragstart={() => (dragFrom = row)}
+          ondragstart={(event) => {
+            dragFrom = row;
+            // A move within the list: data of its own kind, so nothing else takes it for a link.
+            event.dataTransfer?.setData("application/x-mosaic-row", String(row));
+            if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+          }}
           ondragover={(event) => {
             event.preventDefault();
             dropAt = row;
@@ -137,6 +205,11 @@
           <RollRow name={line.name} tags={tagsOf(line)} detail={line.path} biting={line.problem !== null || line.mounted === false}>
             {#snippet lead()}
               <span title={editable ? "Drag to reorder" : undefined}><Icon name="grip" class={iconButtonGlyph} /></span>
+              {#if line.picture ?? localPictures.get(line.path)}
+                <img class={picture} src={line.picture ?? localPictures.get(line.path)} alt="" width="150" height="150" draggable="false" />
+              {:else}
+                <span class={picturePlaceholder} aria-hidden="true"><Icon name="mods" /></span>
+              {/if}
               <input
                 class={numberInput}
                 aria-label={`Position of ${line.name}`}
@@ -157,7 +230,7 @@
     </Roll>
     {#snippet foot()}
       <div class={buttonGroup}>
-        <Button disabled={!editable} onclick={() => void add()}>Add a .pak…</Button>
+        <Button disabled={!editable} onclick={() => void add()}>Local Path</Button>
         {#if pendingTyped}<Button variant="primary" disabled={!editable || refusedTyped} onclick={applyOrder}>Apply the new order</Button>{/if}
         {#if list.pending && !conflict}
           <Button disabled={sending} onclick={() => void run(() => client.call("discard_mod_list_edit", {}), { ok: "The queued mod list was dropped" })}>Discard the queued changes</Button>
@@ -165,5 +238,44 @@
       </div>
       {#if refusedTyped}<span class={hint}>A position is a whole number.</span>{/if}
     {/snippet}
+  </Panel>
+  </div>
+
+  {#if list.downloading || list.waiting.length > 0 || list.download_problem}
+    <Panel title="Workshop downloads">
+      {#if list.downloading}<p class={hint}>Downloading Workshop item {list.downloading}… its line is added once it's there.</p>{/if}
+      {#if list.waiting.length > 0}<p class={hint}>Waiting for the next start: {list.waiting.map((id) => `Workshop item ${id}`).join(", ")}.</p>{/if}
+      {#if list.download_problem}<p class={hint}>The last Workshop download: {list.download_problem}</p>{/if}
+    </Panel>
+  {/if}
+
+  {#if list.steam_key}
+    <WorkshopSearch {client} disabled={!editable} onadd={(link) => void addWorkshop(link)} />
+  {/if}
+
+  <Panel title="Steam Web API key">
+    {#if list.steam_key}
+      <div class={buttonGroup}>
+        <span class={hint}>A key is kept for searching the Workshop. It's never shown.</span>
+        <Button onclick={() => void run(() => client.call("forget_steam_key", {}), { ok: "The key was forgotten" })}>Forget it</Button>
+      </div>
+    {:else}
+      <div class={buttonGroup}>
+        <input
+          class={textInput}
+          type="password"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Your Steam Web API key"
+          placeholder="Your own key, from steamcommunity.com/dev/apikey"
+          bind:value={steamKey}
+          onkeydown={(event) => {
+            if (event.key === "Enter") void keepKey();
+          }}
+        />
+        <Button variant="primary" disabled={steamKey.trim() === ""} onclick={() => void keepKey()}>Keep</Button>
+      </div>
+      <p class={hint}>For searching the Workshop from this screen. Kept by the Overwatch, never shown, logged or sent anywhere but Steam.</p>
+    {/if}
   </Panel>
 </div>

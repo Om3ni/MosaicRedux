@@ -160,3 +160,59 @@ async fn a_queued_edit_can_be_discarded_and_survives_an_overwatch_restart() {
     assert_eq!(fs::read_to_string(modlist(&stage.root)).expect("modlist"), format!("{first}\r\n"), "the file is left as it is");
     drop(overwatch);
 }
+
+#[tokio::test]
+async fn a_workshop_mod_is_refused_offline_when_its_link_names_none_or_it_s_listed_already() {
+    let root = scratch_install("outfit-workshop");
+    let listed = root.join(r"steamapps\workshop\content\440900\3721090132\ModAdmin.pak");
+    fs::create_dir_all(listed.parent().expect("folder")).expect("folder");
+    fs::write(&listed, b"pak").expect("pak");
+    fs::create_dir_all(root.join(r"ConanSandbox\Mods")).expect("Mods");
+    fs::write(modlist(&root), format!("{}\r\n", listed.display())).expect("modlist");
+    let overwatch = Overwatch::start_at(root.clone());
+    let (mut client, first) = connect(&overwatch).await;
+    settle(&mut client, first, state_is("stopped")).await;
+
+    let error = client.call("add_workshop_mod", json!({ "link": "https://evil.example/?id=1" })).await.expect_err("not Steam's");
+    assert_eq!((error.code.as_str(), error.params["why"].as_str()), ("modlist_line_refused", "not_a_workshop_item"));
+    // Refused before Steam is asked: nothing leaves the machine for a mod already listed.
+    let error = client.call("add_workshop_mod", json!({ "link": "https://steamcommunity.com/sharedfiles/filedetails/?id=3721090132" })).await.expect_err("twice");
+    assert_eq!((error.code.as_str(), error.params["why"].as_str()), ("modlist_line_refused", "twice"));
+    drop(overwatch);
+    remove_install(&root);
+}
+
+#[tokio::test]
+async fn a_cook_s_picture_is_sent_only_when_it_fits_one_message() {
+    let root = scratch_install("outfit-picture");
+    let kit = root.join("kit");
+    let cook = |name: &str, picture: usize| {
+        let pak = kit.join(format!(r"UE4\Saved\Mods\{name}\Output\{name}.pak"));
+        fs::create_dir_all(pak.parent().expect("output")).expect("output");
+        fs::write(&pak, b"pak").expect("pak");
+        let preview = kit.join(format!(r"UE4\Content\Mods\{name}\preview.png"));
+        fs::create_dir_all(preview.parent().expect("source")).expect("source");
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.resize(picture, 0);
+        fs::write(preview, png).expect("preview");
+        pak.display().to_string()
+    };
+    let (small, large) = (cook("Small", 2_000), cook("Large", 845_000));
+    fs::create_dir_all(root.join(r"ConanSandbox\Mods")).expect("Mods");
+    fs::write(modlist(&root), format!("{small}\r\n{large}\r\n")).expect("modlist");
+    let overwatch = Overwatch::start_at(root.clone());
+    let (mut client, first) = connect(&overwatch).await;
+    let stopped = settle(&mut client, first, state_is("stopped")).await;
+    assert_eq!(stopped["mod_list"]["lines"][0]["local_picture"], json!(true));
+    assert_eq!(stopped["mod_list"]["lines"][1]["local_picture"], json!(false), "too large to send: not offered");
+    let picture = client.call("mod_picture", json!({ "line": small })).await.expect("small");
+    assert!(picture["data_url"].as_str().expect("url").starts_with("data:image/png;base64,iVBORw0KGgo"));
+    let error = client.call("mod_picture", json!({ "line": large })).await.expect_err("too large");
+    assert_eq!(error.code, "no_picture");
+    // The connection survives the refusal: the next call is answered.
+    client.call("snapshot", Value::Null).await.expect("still connected");
+    let error = client.call("mod_picture", json!({ "line": r"C:\Elsewhere\Kit\UE4\Saved\Mods\X\Output\X.pak" })).await.expect_err("not listed");
+    assert_eq!(error.code, "no_picture");
+    drop(overwatch);
+    remove_install(&root);
+}

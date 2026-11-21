@@ -34,6 +34,8 @@ Usage: DLO status --install <folder>
        DLO set-mod-list --install <folder> --base <base> --list <file>
        DLO discard-mod-list-edit --install <folder>
        DLO resolve-mod-list --install <folder> --keep (yours | file)
+       DLO add-workshop-mod --install <folder> --link <Workshop link or id>
+       DLO search-workshop --install <folder> --text <words> [--page <n>]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
               Overwatch already holds the install, or if run as administrator.
@@ -108,6 +110,13 @@ Usage: DLO status --install <folder>
   resolve-mod-list
               When modlist.txt was edited while an edit waited, keep yours or the
               file's. No start until one is kept. Requires serve.
+  add-workshop-mod
+              Add a Workshop mod by its link or id, once Steam confirms it. While the
+              server is stopped it's downloaded now and its line written once it's
+              there; while it runs, it's added at the next start. Requires serve.
+  search-workshop
+              One page of Conan's Workshop for some words, most popular first, through
+              the Steam Web API key kept on the Mods screen. Requires serve.
 
 Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
 start and restart: the server is ready); 1 Overwatch or install error, or a refusal;
@@ -144,6 +153,8 @@ pub enum Command {
     SetModList { install: PathBuf, base: String, list: PathBuf },
     DiscardModListEdit { install: PathBuf },
     ResolveModList { install: PathBuf, keep: String },
+    AddWorkshopMod { install: PathBuf, link: String },
+    SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
 }
 
@@ -210,6 +221,20 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             let keep = given.values.get("--keep").cloned().filter(|keep| keep == "yours" || keep == "file");
             let keep = keep.ok_or_else(|| usage("resolve-mod-list needs --keep yours or --keep file"))?;
             Ok(Command::ResolveModList { install: given.install, keep })
+        }
+        Some(word) if word == "search-workshop" => {
+            let given = HoldArguments::parse("search-workshop", args, &["--text", "--page"], &[])?;
+            let text = given.values.get("--text").cloned().ok_or_else(|| usage("search-workshop needs --text <words>"))?;
+            let page = match given.values.get("--page") {
+                Some(page) => page.parse().map_err(|_| usage("--page is a whole number from 1"))?,
+                None => 1,
+            };
+            Ok(Command::SearchWorkshop { install: given.install, text, page })
+        }
+        Some(word) if word == "add-workshop-mod" => {
+            let given = HoldArguments::parse("add-workshop-mod", args, &["--link"], &[])?;
+            let link = given.values.get("--link").cloned().ok_or_else(|| usage("add-workshop-mod needs --link <Workshop link or id>"))?;
+            Ok(Command::AddWorkshopMod { install: given.install, link })
         }
         Some(word) if word == "wipe" => {
             let given = HoldArguments::parse("wipe", args, &[], &["--delete-rolling-backups", "--accept-damaged-world"])?;
@@ -433,6 +458,14 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Command::ResolveModList { install, keep } => {
             print_json(&ask(&install, "resolve_mod_list", json!({"keep": keep}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SearchWorkshop { install, text, page } => {
+            print_json(&ask(&install, "search_workshop", json!({"text": text, "page": page}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::AddWorkshopMod { install, link } => {
+            print_json(&ask(&install, "add_workshop_mod", json!({"link": link}))?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { install } => {
@@ -699,6 +732,10 @@ mod tests {
             Command::SetModList { install: "a".into(), base: "absent".into(), list: "mods.txt".into() }
         );
         assert_eq!(parse(args(&["discard-mod-list-edit", "--install", "a"])).expect("parse"), Command::DiscardModListEdit { install: "a".into() });
+        assert_eq!(
+            parse(args(&["add-workshop-mod", "--install", "a", "--link", "864199675"])).expect("parse"),
+            Command::AddWorkshopMod { install: "a".into(), link: "864199675".into() }
+        );
         assert_eq!(
             parse(args(&["resolve-mod-list", "--install", "a", "--keep", "file"])).expect("parse"),
             Command::ResolveModList { install: "a".into(), keep: "file".into() }

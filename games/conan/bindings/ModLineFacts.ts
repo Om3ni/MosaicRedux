@@ -5,9 +5,24 @@
  */
 export type ModLineFacts = { path: string, 
 /**
- * Its `.pak` file's stem, until the mod's own name is read (A4.3).
+ * Its `.pak` file's stem; for a Workshop line, its name on the Workshop once the update check
+ * has read it.
  */
 name: string, 
+/**
+ * A Workshop line's picture on Steam's image host, once the check has read it; null for a
+ * Local line (A4.4) and before any check.
+ */
+picture: string | null, 
+/**
+ * The last check found Steam has no such Workshop item any more (A4.3 opening, item 5).
+ */
+gone_from_workshop: boolean, 
+/**
+ * A Local line from a Dev Kit cook whose mod has a `preview.png`: its picture is asked for
+ * with `mod_picture` (user, 2026-11-20).
+ */
+local_picture: boolean, 
 /**
  * The Workshop item its folder names; null for a Local line.
  */

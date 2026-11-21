@@ -104,6 +104,7 @@ export function underWayWords(snapshot: Pick<Snapshot, "stop" | "start" | "resta
     else words.push(stop.acknowledged ? "Stopping: the server is saving and shutting down" : "Stopping: waiting for the server to take the request");
   }
   if (start) {
+    const doing = start.update ? "Updating" : "Starting";
     const stages: Record<StartStage, string> = {
       checking: "checking for updates",
       snapshotting: "keeping a copy of the world before the update",
@@ -115,7 +116,7 @@ export function underWayWords(snapshot: Pick<Snapshot, "stop" | "start" | "resta
       starting: "the server is booting",
     };
     const stage = stages[start.stage];
-    words.push(`Starting: ${stage}, ports ${start.ports.game}/${start.ports.query}`);
+    words.push(start.update ? `${doing}: ${stage}` : `${doing}: ${stage}, ports ${start.ports.game}/${start.ports.query}`);
   }
   return words;
 }

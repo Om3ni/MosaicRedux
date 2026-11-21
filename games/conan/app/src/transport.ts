@@ -52,3 +52,9 @@ export function installs(): Promise<Roster> {
 export function choose(what: "install" | "pak"): Promise<string | null> {
   return invoke<string | null>(what === "install" ? "add_install" : "pick_pak");
 }
+
+/** Opens a Workshop item's page in the person's own browser (the shell's signpost): only the
+ * id is sent; the address is built there. */
+export function openWorkshopPage(id: string): Promise<void> {
+  return invoke<void>("open_workshop_page", { id });
+}
