@@ -3,8 +3,9 @@
 //! folders. They hold the instance's ports, which 4.2 passes at spawn as `-Port=` and
 //! `-QueryPort=` (`conan-lifecycle.md`, amendment of 2026-11-01, item 1), and how many copies of
 //! Conan's own backups the hold's archive keeps (`conan-saves.md` and `conan-config.md`,
-//! amendments of 2026-11-18), and the Steam branch the server is kept on (`conan-automation.md`,
-//! A4.2 opening, item 1).
+//! amendments of 2026-11-18), the Steam branch the server is kept on (`conan-automation.md`,
+//! A4.2 opening, item 1), and how long a stall lasts before the window asks whether to scuttle
+//! (`conan-lifecycle.md`, amendment of 2026-11-21, item 4).
 //!
 //! No file means the defaults. A file that exists but can't be read, or doesn't hold exactly
 //! this shape, is an error and never the defaults (`CLAUDE.md` §4).
@@ -25,6 +26,8 @@ const GAME_PORT: u16 = 7777;
 const QUERY_PORT: u16 = 27015;
 /// Archived copies of Conan's backups kept when the file doesn't say (the user, 2026-11-18).
 const ARCHIVE_KEEP: u32 = 50;
+/// Minutes Stalled without a break before the window asks whether to scuttle (the user, 2026-11-21).
+const STALL_ASK_MINUTES: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandingOrders {
@@ -32,6 +35,9 @@ pub struct StandingOrders {
     /// How many archived copies of Conan's backups to keep; 0: no archive.
     pub archive_keep: u32,
     pub branch: Branch,
+    /// Minutes Stalled without a break before the window asks whether to scuttle; at least 1.
+    /// It only decides when to ask (`CLAUDE.md` §2).
+    pub stall_ask_minutes: u32,
 }
 
 /// The server app's Steam branch (`docs/evidence/conan-branches-2026-11-19.md` §1): Enhanced is
@@ -73,15 +79,21 @@ struct File {
     archive_keep: u32,
     #[serde(default)]
     branch: Branch,
+    #[serde(default = "stall_ask_minutes")]
+    stall_ask_minutes: u32,
 }
 
 fn archive_keep() -> u32 {
     ARCHIVE_KEEP
 }
 
+fn stall_ask_minutes() -> u32 {
+    STALL_ASK_MINUTES
+}
+
 impl Default for StandingOrders {
     fn default() -> StandingOrders {
-        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP, branch: Branch::Enhanced }
+        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP, branch: Branch::Enhanced, stall_ask_minutes: STALL_ASK_MINUTES }
     }
 }
 
@@ -105,7 +117,10 @@ pub fn read(quarters: &Quarters) -> Result<StandingOrders> {
     if game == query {
         return Err(invalid(format!("names port {game} as both the game and the query port")).with("port", game));
     }
-    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep, branch: file.branch })
+    if file.stall_ask_minutes == 0 {
+        return Err(invalid("asks after a stall of 0 minutes; at least 1".into()));
+    }
+    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep, branch: file.branch, stall_ask_minutes: file.stall_ask_minutes })
 }
 
 #[cfg(test)]
@@ -115,7 +130,7 @@ mod tests {
     #[test]
     fn no_file_means_the_ports_a_server_binds_unasked() {
         let (root, quarters) = Quarters::scratch("orders-none");
-        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50, branch: Branch::Enhanced });
+        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50, branch: Branch::Enhanced, stall_ask_minutes: 15 });
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -131,6 +146,9 @@ mod tests {
         fs::write(quarters.path(FILE), r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "conan-exiles-legacy"}"#).expect("plant");
         assert_eq!(read(&quarters).expect("read").branch, Branch::Legacy);
         assert_eq!(Branch::Legacy.steam_name(), "conan-exiles-legacy");
+        assert_eq!(read(&quarters).expect("read").stall_ask_minutes, 15, "absent means 15");
+        fs::write(quarters.path(FILE), r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "stall_ask_minutes": 1}"#).expect("plant");
+        assert_eq!(read(&quarters).expect("read").stall_ask_minutes, 1);
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -152,6 +170,8 @@ mod tests {
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "archive_keep": 2.5}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "beta"}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "Enhanced"}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "stall_ask_minutes": 0}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "stall_ask_minutes": "15"}"#,
         ] {
             fs::write(quarters.path(FILE), planted).expect("plant");
             assert_eq!(read(&quarters).expect_err(planted).code(), Code::SettingsUnreadable, "{planted}");

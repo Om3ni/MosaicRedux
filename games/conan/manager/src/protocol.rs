@@ -49,15 +49,12 @@ pub struct Methods {
     /// `op_progress`, and its outcome as `op_done` (and in `last_exit` when a run ended). A
     /// stop already under way is joined, not repeated.
     pub stop: Method<NoParams, StopRequested>,
-    /// Terminate the managed server named by its PID and creation time: only when it's
-    /// Stalled, or has no control window to stop it through. Always ends unverified
-    /// (lifecycle amendment of 2026-10-26, item 4).
-    pub force_stop: Method<ForceStopParams, StopRequested>,
     /// Scuttle: end the managed server named by its PID and creation time at once, so it saves
-    /// nothing more, whatever it's doing, a stop under way included. The user's emergency kill
-    /// (`conan-lifecycle.md`, amendments of 2026-11-18). Ends Stopped (unverified), reason
-    /// `scuttled`, with a restore offered. What the server wrote before it stays.
-    pub scuttle: Method<ForceStopParams, StopRequested>,
+    /// nothing more, whatever it's doing: running, hung, windowless, a stop under way included.
+    /// The one kill (`conan-lifecycle.md`, amendments of 2026-11-18 and 2026-11-21). Ends Stopped
+    /// (unverified), reason `scuttled`, with a restore offered. What the server wrote before it
+    /// stays.
+    pub scuttle: Method<ScuttleParams, StopRequested>,
     /// Close the restore offer a scuttle left open, without restoring.
     pub dismiss_restore: Method<NoParams, RestoreDismissed>,
     /// The join and admin passwords, read from the server's settings when asked. Operator only.
@@ -206,7 +203,6 @@ pub const METHODS: Methods = Methods {
     adopt_ledger: Method::NEW,
     start: Method::NEW,
     stop: Method::NEW,
-    force_stop: Method::NEW,
     scuttle: Method::NEW,
     dismiss_restore: Method::NEW,
     passwords: Method::NEW,
@@ -268,14 +264,12 @@ pub mod code {
     pub const NOT_MANAGED: &str = "not_managed";
     /// A stop is already under way (a repeated `stop` joins it instead).
     pub const STOPPING: &str = "stopping";
-    /// The server has no control window to stop it through; force is the remaining decision.
+    /// The server has no control window to stop it through; a scuttle is the remaining decision.
     pub const NO_CONTROL_WINDOW: &str = "no_control_window";
-    /// Force is only for a server that's Stalled, or has no control window while nobody has
-    /// asked it to stop.
-    pub const NOT_STALLED: &str = "not_stalled";
-    /// The server named for the force isn't the one running now.
+    /// The server named for the scuttle isn't the one running now.
     pub const FORCE_TARGET_CHANGED: &str = "force_target_changed";
-    /// A force intent exists, but the OS result was not durably confirmed.
+    /// A scuttle's intent exists (or an older Overwatch's force), but the OS result was not
+    /// durably confirmed.
     pub const FORCE_OUTCOME_UNCONFIRMED: &str = "force_outcome_unconfirmed";
     /// A recorded stop reached nothing: its automatic re-post failed, or was spent with the
     /// control window still standing. The stop is withdrawn; asking again posts anew.
@@ -548,7 +542,25 @@ pub struct Snapshot {
     pub mod_list: ModListFacts,
     /// The server build installed, and the branch the install is kept on.
     pub build: BuildFacts,
+    /// The managed run held Stalled, and whether the window should ask about a scuttle; null
+    /// while it isn't Stalled.
+    pub stall: Option<StallFacts>,
     pub can: Can,
+}
+
+/// A stall of the managed run, and the question it brings (`conan-lifecycle.md`, amendment of
+/// 2026-11-21, item 4). The clock decides only when to ask; the answer is the user's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct StallFacts {
+    /// When this stall began, ISO 8601 UTC: for display only.
+    pub since: String,
+    /// The install's `stall_ask_minutes`; null when `settings.json` can't be read (`problem`),
+    /// and then the question is asked at once.
+    pub ask_after_minutes: Option<u32>,
+    pub problem: Option<String>,
+    /// Ask whether to scuttle: Stalled without a break for `ask_after_minutes`.
+    pub ask: bool,
 }
 
 /// The server's own startup report, with its latest status report.
@@ -887,7 +899,8 @@ pub enum State {
     /// there's no stop of Mosaic's to join.
     Stopping,
     /// The managed run is alive and its CPU time and I/O stand still; `reason` says what it
-    /// was doing. Reported, never acted on: it makes force available.
+    /// was doing. Reported, never acted on; held long enough, the window asks whether to scuttle
+    /// (`stall`).
     Stalled,
     /// A server runs that this Overwatch didn't start or can't verify. Never touched without a
     /// decision (Adopt).
@@ -1203,7 +1216,6 @@ pub struct Can {
     /// Allowed during a restart's stop, and between its stop and its start: a Stop then makes the
     /// restart give way, so no start follows.
     pub stop: Permission,
-    pub force_stop: Permission,
     pub scuttle: Permission,
     pub dismiss_restore: Permission,
     /// Only the state is checked here; the restart's check of its settings and mod list
@@ -1500,7 +1512,7 @@ pub struct OpStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
-pub struct ForceStopParams {
+pub struct ScuttleParams {
     /// The managed server's PID and creation time, as the snapshot showed them.
     pub pid: u32,
     pub created: String,
@@ -1562,6 +1574,7 @@ impl Snapshot {
             report: None,
             metrics: None,
             reach: ReachFacts::unread(),
+            stall: None,
             mod_list: ModListFacts {
                 lines: Vec::new(),
                 base: None,
@@ -1592,7 +1605,6 @@ impl Snapshot {
                 adopt_ledger: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 start: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
-                force_stop: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 scuttle: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 dismiss_restore: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 restart: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
@@ -1633,10 +1645,6 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "stop" => {
             let NoParams {} = METHODS.stop.params(method, params)?;
             METHODS.stop.result(method, orders.stop().await?)
-        }
-        "force_stop" => {
-            let params = METHODS.force_stop.params(method, params)?;
-            METHODS.force_stop.result(method, orders.force_stop(params).await?)
         }
         "scuttle" => {
             let params = METHODS.scuttle.params(method, params)?;
@@ -1789,7 +1797,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 29);
+        assert_eq!(names.len(), 28);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");
@@ -1809,7 +1817,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_observer_cannot_command() {
-        for method in ["adopt", "discard_ledger", "adopt_ledger", "start", "stop", "force_stop", "preflight", "restart", "no_such_method"] {
+        for method in ["adopt", "discard_ledger", "adopt_ledger", "start", "stop", "scuttle", "preflight", "restart", "no_such_method"] {
             let error = ask(Role::Observer, method, Value::Null).await.expect_err("refused");
             assert_eq!(error.code, conduit_code::OBSERVER_CANNOT_COMMAND, "{method}");
         }
@@ -1856,7 +1864,7 @@ mod tests {
     async fn unknown_methods_bad_params_and_an_absent_watchkeeper_are_typed_errors() {
         assert_eq!(ask(Role::Operator, "reboot", Value::Null).await.expect_err("unknown").code, conduit_code::UNKNOWN_METHOD);
         assert_eq!(ask(Role::Operator, "stop", json!({"now": true})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
-        assert_eq!(ask(Role::Operator, "force_stop", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
+        assert_eq!(ask(Role::Operator, "scuttle", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "stop", Value::Null).await.expect_err("unheard").code, code::WATCHKEEPER_UNAVAILABLE);
         assert_eq!(ask(Role::Operator, "snapshot", json!({"x": 1})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);
         assert_eq!(ask(Role::Operator, "adopt", json!({"pid": 7})).await.expect_err("params").code, conduit_code::INVALID_PARAMS);

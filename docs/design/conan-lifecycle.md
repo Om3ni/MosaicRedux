@@ -624,3 +624,39 @@ same date.
    control behind a confirm that names the process and says what a scuttle doesn't undo, the
    restore panel, the restore confirm); then 🖐 a scuttle of a Running server on the test install
    and a restore, approved at the time.
+
+## Amendment — user decisions, 2026-11-21: one Scuttle, on the rail, and the stall question
+
+Raised by the user ("we might be adding sophistication with those that isn't entirely
+necessary"), recommended by the engineer, decided by the user in chat on 2026-11-21. It
+supersedes item 1 of the Scuttle amendment of 2026-11-18 where it keeps Force, and item 4 of the
+2026-10-26 amendment where it limits the kill to Stalled or windowless runs.
+
+1. **Force is withdrawn; Scuttle is the one kill.** Once Scuttle existed (any live managed run,
+   behind a confirm naming the process), Force's narrower rule guarded nothing: the same kill was
+   one button away. The `force_stop` method, the CLI's `force-stop` and the window's Force button
+   go. The mechanism is unchanged (the exact process by PID and creation time, `force_pending`
+   before `TerminateProcess`, `forced` only once Windows accepts, amendment of 2026-11-01), as are
+   Scuttle's rules, its exit reason `scuttled` and its restore offer, now after every kill. A
+   hung or windowless server is scuttled like any other.
+2. **Records already written still read as written.** A ledger whose stop record is a force (not
+   a scuttle) keeps ending as `forced`; the ledger's shape doesn't change, so its format doesn't
+   either. Nothing new writes a force that isn't a scuttle. The state the run was in before the
+   kill is in the journal (`state` lines), which is how a hang is told apart from a pulled plug.
+3. **Scuttle leaves the header.** It sits locked to the bottom of the left rail, below the
+   screens, with a hazard sign, drawn unlike a screen entry, and greyed by `can.scuttle` like
+   any control (`CLAUDE.md` §6.4). It opens the confirm; it never opens a screen.
+4. **The stall question.** When the managed run has been Stalled (no CPU time and no I/O moved,
+   `pulse.rs`; never log silence, `conan-automation.md` §3) without a break for the install's
+   `stall_ask_minutes` (`settings.json`, default 15, at least 1), the Overwatch says so in the
+   snapshot (`stall.ask`), and the window asks "Scuttle it?". The clock decides only when to
+   *ask* (`CLAUDE.md` §2: "the policy clocks a user sets"); the answer is always the user's, and
+   nothing happens with every window closed. "Not now" is the window's own, for that stall; a
+   new stall asks again. A settings file that can't be read never becomes the default: the
+   question is asked at once and says why. The setting is edited in `settings.json` until step
+   A7's Settings screen.
+5. **Never on closing the window.** The user proposed asking at the window's X; withdrawn on the
+   engineer's objection: closing never touches the server (`CLAUDE.md` §3), a reflex "yes" at 2 am
+   would kill a healthy server mid-save, and the hacker on a Running server is never Stalled.
+6. **The opt-in automatic policy** ("stalled + not answering the query port", Phase 10) is
+   unchanged, and when it comes it scuttles.

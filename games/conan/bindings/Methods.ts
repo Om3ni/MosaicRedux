@@ -9,7 +9,6 @@ import type { CaptureParams } from "./CaptureParams";
 import type { Captured } from "./Captured";
 import type { DeleteSlotParams } from "./DeleteSlotParams";
 import type { Discarded } from "./Discarded";
-import type { ForceStopParams } from "./ForceStopParams";
 import type { LedgerAdopted } from "./LedgerAdopted";
 import type { ModListEditDiscarded } from "./ModListEditDiscarded";
 import type { ModListResolved } from "./ModListResolved";
@@ -26,6 +25,7 @@ import type { PublicAddress } from "./PublicAddress";
 import type { ResolveModListParams } from "./ResolveModListParams";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
+import type { ScuttleParams } from "./ScuttleParams";
 import type { SearchWorkshopParams } from "./SearchWorkshopParams";
 import type { SetModListParams } from "./SetModListParams";
 import type { SetSteamKeyParams } from "./SetSteamKeyParams";
@@ -78,18 +78,13 @@ start: Method<NoParams, StartRequested>,
  */
 stop: Method<NoParams, StopRequested>, 
 /**
- * Terminate the managed server named by its PID and creation time: only when it's
- * Stalled, or has no control window to stop it through. Always ends unverified
- * (lifecycle amendment of 2026-10-26, item 4).
- */
-force_stop: Method<ForceStopParams, StopRequested>, 
-/**
  * Scuttle: end the managed server named by its PID and creation time at once, so it saves
- * nothing more, whatever it's doing, a stop under way included. The user's emergency kill
- * (`conan-lifecycle.md`, amendments of 2026-11-18). Ends Stopped (unverified), reason
- * `scuttled`, with a restore offered. What the server wrote before it stays.
+ * nothing more, whatever it's doing: running, hung, windowless, a stop under way included.
+ * The one kill (`conan-lifecycle.md`, amendments of 2026-11-18 and 2026-11-21). Ends Stopped
+ * (unverified), reason `scuttled`, with a restore offered. What the server wrote before it
+ * stays.
  */
-scuttle: Method<ForceStopParams, StopRequested>, 
+scuttle: Method<ScuttleParams, StopRequested>, 
 /**
  * Close the restore offer a scuttle left open, without restoring.
  */

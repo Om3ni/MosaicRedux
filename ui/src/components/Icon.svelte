@@ -2,7 +2,7 @@
      amendment of 2026-11-19, item 6). Inline SVG, so no icon library is needed. Its colour is the
      text's around it. -->
 <script lang="ts" module>
-  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add" | "update";
+  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add" | "update" | "hazard";
 </script>
 
 <script lang="ts">
@@ -40,6 +40,8 @@
     <path d="M6 6l12 12" /><path d="M18 6 6 18" />
   {:else if name === "grip"}
     <circle cx="9" cy="6" r="1" /><circle cx="15" cy="6" r="1" /><circle cx="9" cy="12" r="1" /><circle cx="15" cy="12" r="1" /><circle cx="9" cy="18" r="1" /><circle cx="15" cy="18" r="1" />
+  {:else if name === "hazard"}
+    <path d="M12 3.5 2.5 20h19z" /><path d="M12 10v4.5" /><path d="M12 17.5v.01" />
   {:else if name === "update"}
     <path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M5 20h14" />
   {:else if name === "add"}

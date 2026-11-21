@@ -2,7 +2,7 @@
 //! the ledger and the world (`conan-recovery.md` §3); from then on it keeps the state true. It
 //! watches the run it knows (its process handle, control window, ports and log) and re-takes
 //! the census while it knows of none. It carries out the commands that change the record or
-//! the server (Adopt, Discard, Adopt-ledger, Start, Stop, Force, Restart) and answers the start
+//! the server (Adopt, Discard, Adopt-ledger, Start, Stop, Scuttle, Restart) and answers the start
 //! preflight and `op_status`. It publishes every change as a snapshot, and journals every
 //! decision with its reason.
 //!
@@ -45,8 +45,8 @@ use crate::os::terminate::{self, Termination};
 use crate::os::window::{self, Closing};
 use crate::protocol::{
     Activity, AdoptLedgerParams, AdoptParams, Adopted, AssayFacts, AssayResult, Can, Discarded, Event, ExitFacts,
-    ForceStopParams, LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpOutcome, OpProgress, OpResult, OpStatus,
-    OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ServerFacts, StartFacts,
+    LedgerAdopted, LedgerFacts, LedgerStatus, OpDone, OpKind, OpOutcome, OpProgress, OpResult, OpStatus,
+    OpStatusParams, OrphanFacts, Permission, Preflight, RestartFacts, RestartRequested, ScuttleParams, ServerFacts, StartFacts,
     StartRequested, Started, State, StopFacts, StopRequested, StowageFacts, code,
 };
 use crate::protocol::{AddWorkshopModParams, ModListEditDiscarded, ModListResolved, ModListSet, ResolveModListParams, SetModListParams, UpdateCheckRequested, WorkshopModAdded};
@@ -71,9 +71,9 @@ mod stowing;
 pub const TICK: Duration = Duration::from_secs(1);
 /// Orders waiting for the watchkeeper; one more is refused, never queued without bound.
 const ORDER_QUEUE: usize = 16;
-/// The exit code a forced server is ended with. Nothing reads it as a fact: a forced run's
-/// class comes from the ledger's record of the force, never from this code.
-const FORCED_EXIT_CODE: u32 = 1;
+/// The exit code a scuttled server is ended with. Nothing reads it as a fact: a scuttled run's
+/// class comes from the ledger's record of the scuttle, never from this code.
+const SCUTTLED_EXIT_CODE: u32 = 1;
 
 /// A command for the watchkeeper, with where its answer goes.
 enum Order {
@@ -82,8 +82,7 @@ enum Order {
     AdoptLedger(AdoptLedgerParams, Reply<LedgerAdopted>),
     Start(Reply<StartRequested>),
     Stop(Reply<StopRequested>),
-    ForceStop(ForceStopParams, Reply<StopRequested>),
-    Scuttle(ForceStopParams, Reply<StopRequested>),
+    Scuttle(ScuttleParams, Reply<StopRequested>),
     Passwords(Reply<Passwords>),
     DismissRestore(Reply<RestoreDismissed>),
     Preflight(Reply<Preflight>),
@@ -143,11 +142,7 @@ impl Orders {
         self.ask(Order::Stop).await
     }
 
-    pub async fn force_stop(&self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
-        self.ask(|reply| Order::ForceStop(params, reply)).await
-    }
-
-    pub async fn scuttle(&self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
+    pub async fn scuttle(&self, params: ScuttleParams) -> std::result::Result<StopRequested, WireError> {
         self.ask(|reply| Order::Scuttle(params, reply)).await
     }
 
@@ -1255,6 +1250,7 @@ impl Watchkeeper {
         let mod_list = self.mod_list_facts();
         let reach = self.reach_facts(&mod_list);
         let build = self.build_facts();
+        let stall = self.stall_facts();
         self.bulletin.revise(|snapshot| {
             snapshot.state = state;
             snapshot.reason = reason.map(str::to_string);
@@ -1278,6 +1274,7 @@ impl Watchkeeper {
             snapshot.reach = reach;
             snapshot.mod_list = mod_list;
             snapshot.build = build;
+            snapshot.stall = stall;
         });
     }
 
@@ -1374,7 +1371,6 @@ impl Watchkeeper {
             adopt_ledger: permission(self.may_adopt_ledger()),
             start: permission(self.may_start()),
             stop: permission(self.may_ask_stop()),
-            force_stop: permission(self.may_force().map(|_| ())),
             scuttle: permission(self.may_scuttle().map(|_| ())),
             dismiss_restore: permission(self.may_dismiss_restore()),
             restart: permission(self.may_restart().map(|_| ())),
@@ -1441,29 +1437,10 @@ impl Watchkeeper {
         Ok(watched.run.pid)
     }
 
-    /// The managed run a force would end: Stalled, or alive with no control window and no
-    /// stop delivered (lifecycle amendment of 2026-10-26, item 4). A run stopping outside
-    /// Mosaic has lost its window as any stopping run does, so it's forced only once Stalled.
-    /// Never a Foreign server.
-    fn may_force(&self) -> std::result::Result<&Watched, &'static str> {
-        if ledger_fine(&self.ledger)?.stop.as_ref().is_some_and(|stop| stop.force_pending) {
-            return Err(code::FORCE_OUTCOME_UNCONFIRMED);
-        }
-        match &self.verdict {
-            Verdict::Stalled(_) | Verdict::Unknown(Unknown::AliveNoControlWindow) => {}
-            // A start's server with no control window: only a force can end it (lifecycle §4.1).
-            Verdict::Starting if self.watched.as_ref().is_some_and(|watched| !watched.sighting.control_window) => {}
-            Verdict::Stopped => return Err(code::NOT_RUNNING),
-            Verdict::Foreign(_) => return Err(code::NOT_MANAGED),
-            Verdict::Unknown(why) if self.watched.is_none() => return Err(why.code()),
-            _ => return Err(code::NOT_STALLED),
-        }
-        self.watched.as_ref().ok_or(code::NOT_RUNNING)
-    }
-
-    /// The managed run a scuttle would end: any live run Mosaic manages, a stop already under way
-    /// included (`conan-lifecycle.md`, amendment of 2026-11-18, Scuttle, item 2). Never a Foreign
-    /// server, and never while a force's or scuttle's own outcome is unconfirmed or accepted.
+    /// The managed run a scuttle would end: any live run Mosaic manages, a stop already under way,
+    /// a hung or windowless run included (`conan-lifecycle.md`, amendments of 2026-11-18, Scuttle,
+    /// item 2, and of 2026-11-21, item 1). Never a Foreign server, and never while a scuttle's own
+    /// outcome is unconfirmed or accepted.
     fn may_scuttle(&self) -> std::result::Result<&Watched, &'static str> {
         if let Some(stop) = &ledger_fine(&self.ledger)?.stop {
             if stop.force_pending {
@@ -1571,9 +1548,6 @@ impl Watchkeeper {
             }
             Order::Stop(reply) => {
                 let _ = reply.send(self.stop());
-            }
-            Order::ForceStop(params, reply) => {
-                let _ = reply.send(self.force_stop(params));
             }
             Order::Scuttle(params, reply) => {
                 let _ = reply.send(self.scuttle(params));
@@ -1910,30 +1884,14 @@ impl Watchkeeper {
         Err(refused)
     }
 
-    /// Lifecycle §4, force (amendment of 2026-10-26, item 4): only on request, naming the
-    /// exact process, and only when the run is Stalled or has no control window. The force is
-    /// recorded as pending before the OS call and confirmed only after Windows accepts
-    /// it. A force that ends nothing restores the preceding record when the disk allows.
-    fn force_stop(&mut self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
-        let watched = self.may_force().map_err(refusal)?;
-        let target = (watched.run.pid, watched.run.created, PathBuf::from(&watched.run.image));
-        self.terminate_run(&params, target, false)
-    }
-
-    /// Scuttle (`conan-lifecycle.md`, amendments of 2026-11-18): the user's emergency kill of a
-    /// running server, so it saves nothing more. The force's own mechanism, on any managed live
-    /// run, recorded as a scuttle so its exit says `scuttled` and offers a restore.
-    fn scuttle(&mut self, params: ForceStopParams) -> std::result::Result<StopRequested, WireError> {
+    /// Scuttle (`conan-lifecycle.md`, amendments of 2026-11-18 and 2026-11-21): the user's kill of
+    /// a managed live run, so it saves nothing more, by TerminateProcess on the exact process. The
+    /// intent is written before the OS call and confirmed only after Windows accepts it
+    /// (amendment of 2026-11-01); a scuttle that ends nothing restores the preceding record when
+    /// the disk allows. Its exit says `scuttled` and offers a restore.
+    fn scuttle(&mut self, params: ScuttleParams) -> std::result::Result<StopRequested, WireError> {
         let watched = self.may_scuttle().map_err(refusal)?;
-        let target = (watched.run.pid, watched.run.created, PathBuf::from(&watched.run.image));
-        self.terminate_run(&params, target, true)
-    }
-
-    /// Ends the named run by TerminateProcess, with intent written first and proof after
-    /// (amendment of 2026-11-01): the force, or with `scuttle`, the scuttle.
-    fn terminate_run(&mut self, params: &ForceStopParams, target: (u32, u64, PathBuf), scuttle: bool) -> std::result::Result<StopRequested, WireError> {
-        let (pid, created, image) = target;
-        let (kind, requested) = if scuttle { ("scuttle", "scuttle_requested") } else { ("force", "force_requested") };
+        let (pid, created, image) = (watched.run.pid, watched.run.created, PathBuf::from(&watched.run.image));
         if pid != params.pid || Ticks(created).to_string() != params.created {
             return Err(WireError::new(code::FORCE_TARGET_CHANGED, "That isn't the managed server running now; look again")
                 .with("pid", pid)
@@ -1942,11 +1900,11 @@ impl Watchkeeper {
         let current = ledger_fine(&self.ledger).map_err(refusal)?.clone();
         let requested_at = Ticks::now().to_string();
         let (record, joined) = match &current.stop {
-            Some(stop) => (StopRecord { force_pending: true, scuttle, ..(**stop).clone() }, true),
-            None => (StopRecord { force_pending: true, scuttle, ..StopRecord::new(new_op_id("stop"), requested_at) }, false),
+            Some(stop) => (StopRecord { force_pending: true, scuttle: true, ..(**stop).clone() }, true),
+            None => (StopRecord { force_pending: true, scuttle: true, ..StopRecord::new(new_op_id("stop"), requested_at) }, false),
         };
         let op_id = record.op_id.clone();
-        // A force takes the place of a start still under way, as a stop does, and of a restart.
+        // A scuttle takes the place of a start still under way, as a stop does, and of a restart.
         let abandoned = current.operation.as_deref().cloned();
         let replaced = current.restart.as_deref().cloned();
         if let Err(error) = self.keep(Ledger { stop: Some(Box::new(record)), operation: None, restart: None, ..current.clone() }) {
@@ -1963,15 +1921,15 @@ impl Watchkeeper {
             return Err(error.wire().clone());
         }
         let identity = ProcessIdentity { pid, image, created: CreationTime::from_filetime(created) };
-        let refused = match terminate::terminate(&identity, FORCED_EXIT_CODE) {
+        let refused = match terminate::terminate(&identity, SCUTTLED_EXIT_CODE) {
             Ok(Termination::Ended) => {
                 self.force_accepted = Some((op_id.clone(), Ticks::now().to_string()));
-                self.memoir.note(format!("watchkeeper: stop {op_id}: run {pid} ended by {kind}"));
-                self.record(requested, json!({"op_id": op_id, "pid": pid, "joined": joined, "fact": "TerminateProcess"}));
+                self.memoir.note(format!("watchkeeper: stop {op_id}: run {pid} ended by scuttle"));
+                self.record("scuttle_requested", json!({"op_id": op_id, "pid": pid, "joined": joined, "fact": "TerminateProcess"}));
                 if let Err(error) = self.confirm_force() {
                     // Windows already accepted the request. Preserve that fact in memory
                     // and retry the proof write before the next exit observation.
-                    self.memoir.note(format!("watchkeeper: force {op_id} accepted but not yet confirmed in the ledger: {error}"));
+                    self.memoir.note(format!("watchkeeper: scuttle {op_id} accepted but not yet confirmed in the ledger: {error}"));
                     self.ledger_failure = Some(error.to_string());
                 }
                 if let Some(start) = abandoned {
@@ -1992,7 +1950,7 @@ impl Watchkeeper {
         let refused = match self.keep(current.clone()) {
             Ok(()) => refused,
             Err(error) => {
-                self.memoir.note(format!("watchkeeper: {kind} {op_id} ended nothing; rollback was reported failed: {error}"));
+                self.memoir.note(format!("watchkeeper: scuttle {op_id} ended nothing; rollback was reported failed: {error}"));
                 if self.ledger == LedgerRead::Fine(current) {
                     refused
                 } else {
@@ -2000,7 +1958,7 @@ impl Watchkeeper {
                 }
             }
         };
-        self.record(&format!("{kind}_not_delivered"), json!({"op_id": op_id, "pid": pid, "code": refused.code}));
+        self.record("scuttle_not_delivered", json!({"op_id": op_id, "pid": pid, "code": refused.code}));
         Err(refused)
     }
 
@@ -2363,9 +2321,8 @@ fn refusal(reason: &'static str) -> WireError {
         code::NOT_RUNNING => "No server is running from this install",
         code::NOT_MANAGED => "The server running isn't managed by Mosaic; adopt it first",
         code::STOPPING => "A stop is already under way",
-        code::NO_CONTROL_WINDOW => "The server has no control window to stop it through; only a force can end it",
-        code::NOT_STALLED => "Force is only for a server that's Stalled or has no control window",
-        code::FORCE_OUTCOME_UNCONFIRMED => "The previous force request's outcome is uncertain; inspect the run before another stop",
+        code::NO_CONTROL_WINDOW => "The server has no control window to stop it through; only a scuttle can end it",
+        code::FORCE_OUTCOME_UNCONFIRMED => "The previous scuttle's outcome is uncertain; inspect the run before another stop",
         code::ALREADY_RUNNING => "A server Mosaic manages is already running from this install",
         code::STARTING => "A start is under way, and its server isn't identified yet",
         code::INSTALL_IN_USE => "A server Mosaic doesn't manage is running from this install",

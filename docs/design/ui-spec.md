@@ -458,3 +458,11 @@ replaces the table in item 3 of the amendment above.
 4. **Map and max players are chosen in this window** (Essentials, A7). The map is the first
    argument on the server's command line; how it's passed is in
    `docs/evidence/conan-server-stats-2026-11-19.md` §5.
+
+## Amendment — user decisions, 2026-11-21: Scuttle on the rail
+
+Decided by the user in chat, 2026-11-21 (`conan-lifecycle.md`, amendment of the same date). Force
+is withdrawn everywhere this spec names it. Scuttle leaves the header's controls and is locked to
+the bottom of the rail, below the screens, with a hazard sign, in `danger`, unlike a screen entry;
+it opens the same confirm. While the Overwatch's `stall.ask` is set, a `danger` banner on every
+screen asks "Scuttle it?", with Scuttle… (the confirm) and Not now (for that stall only).

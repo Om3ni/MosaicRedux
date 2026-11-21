@@ -8,7 +8,7 @@
   import { type Connection, OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
   import Picker, { type PickerItem } from "@mosaic/ui/components/Picker.svelte";
-  import Rail, { type RailEntry } from "@mosaic/ui/components/Rail.svelte";
+  import Rail, { type RailAction, type RailEntry } from "@mosaic/ui/components/Rail.svelte";
   import StatusPill from "@mosaic/ui/components/StatusPill.svelte";
   import Toasts from "@mosaic/ui/components/Toasts.svelte";
   import { codeWords, elapsed } from "@mosaic/ui/format.ts";
@@ -43,6 +43,8 @@
   import Mods from "./Mods.svelte";
   import { capabilityLook, exitPhrase, stateLook } from "./presentation.ts";
   import Restore from "./Restore.svelte";
+  import Scuttle, { type ScuttleTarget } from "./Scuttle.svelte";
+  import StallQuestion from "./StallQuestion.svelte";
   import { tidings } from "./tidings.ts";
   import { choose, installs, watch } from "./transport.ts";
 
@@ -83,6 +85,24 @@
     { id: "rcon", label: "RCON", icon: "rcon", unavailable: NOT_BUILT },
     { id: "settings", label: "Settings", icon: "settings", unavailable: NOT_BUILT },
     { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
+  ]);
+  /** The process the scuttle confirm names, fixed when it opens. */
+  let scuttling = $state<ScuttleTarget | undefined>();
+  function askToScuttle() {
+    const server = snapshot?.server;
+    scuttling = server ? { pid: server.pid, created: server.created } : undefined;
+  }
+  // Scuttle at the rail's foot (`conan-lifecycle.md`, amendment of 2026-11-21, item 3): greyed only
+  // by the Overwatch's flag.
+  const railActions: RailAction[] = $derived([
+    {
+      id: "scuttle",
+      label: "Scuttle",
+      icon: "hazard",
+      unavailable: snapshot ? (snapshot.can.scuttle.allowed ? undefined : codeWords(snapshot.can.scuttle.reason ?? "denied")) : "Overwatch not reachable",
+      title: "End the server at once, so it saves nothing more: asks first",
+      onclick: askToScuttle,
+    },
   ]);
   const look = $derived(snapshot ? stateLook(snapshot.state) : stateLook("unknown"));
   const meta = $derived.by(() => {
@@ -158,8 +178,9 @@
   </header>
 
   <div class={shell}>
-  <Rail entries={screens} current={screen} onselect={(id) => (screen = id)} />
+  <Rail entries={screens} current={screen} onselect={(id) => (screen = id)} actions={railActions} />
   <div class={content}>
+  {#if snapshot}<StallQuestion stall={snapshot.stall} onscuttle={askToScuttle} />{/if}
   {#if snapshot}
     <main class={columns}>
       {#if client && screen === "home" && snapshot.state === "stopped" && snapshot.last_exit?.restore_offer === "open"}
@@ -208,3 +229,6 @@
 </div>
 
 <Toasts />
+{#if client}
+  <Scuttle {client} target={scuttling} asked={(opId) => asked.add(opId)} onclose={() => (scuttling = undefined)} />
+{/if}

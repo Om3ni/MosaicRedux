@@ -240,7 +240,7 @@ async fn an_exit_requested_outside_mosaic_is_stopping_and_a_stop_is_refused_unti
     assert_eq!(stopping["stop"], Value::Null, "no stop of Mosaic's");
     assert_eq!(stopping["can"]["stop"]["reason"], json!("stopping_outside_mosaic"));
     assert_eq!(stopping["can"]["start"]["reason"], json!("stopping_outside_mosaic"));
-    assert_eq!(stopping["can"]["force_stop"]["reason"], json!("not_stalled"), "a shutdown under way is never forced while it moves");
+    assert_eq!(stopping["stall"], Value::Null, "a shutdown under way that moves is never a stall");
     assert_eq!(client.call("stop", Value::Null).await.expect_err("nothing to add").code, "stopping_outside_mosaic");
     assert_eq!(ledger(&stage.root)["stop"], Value::Null, "nothing recorded");
     assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_requested"), "nothing posted");
@@ -268,7 +268,7 @@ async fn a_server_tearing_down_without_its_window_after_an_outside_request_is_st
     let windowless = |seen: &Value| seen["reason"] == json!("stopping_outside_mosaic") && seen["server"]["control_window"] == json!(false);
     let stopping = settle(&mut client, snapshot, windowless).await;
     assert_eq!(stopping["state"], json!("stopping"));
-    assert_eq!(stopping["can"]["force_stop"]["reason"], json!("not_stalled"), "a window gone in a shutdown isn't a reason to force");
+    assert_eq!(stopping["stall"], Value::Null, "a window gone in a shutdown isn't a stall");
     let stopped = settle(&mut client, stopping, state_is("stopped")).await;
     assert_eq!(stopped["last_exit"]["class"], json!("stopped_outside_mosaic"));
     let reasons = state_reasons(&stage.root);

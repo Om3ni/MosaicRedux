@@ -452,6 +452,32 @@ export const railItemCurrent = style({
     },
   },
 });
+/** A question across the top of the content, on every screen, about something that ends a
+ * process: in `danger` (`ui-spec.md`, amendment of 2026-11-21). */
+export const banner = style({
+  display: "flex",
+  alignItems: "center",
+  gap: "12px",
+  margin: "12px 16px 0",
+  padding: "10px 14px",
+  borderRadius: vars.shape.radiusSm,
+  background: vars.danger.glow,
+  border: `1px solid ${vars.danger.edge}`,
+  color: vars.danger.onGlow,
+  fontSize: "13px",
+});
+export const bannerIcon = style({ width: "20px", height: "20px", flex: "0 0 auto" });
+export const bannerText = style({ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" });
+/** An action at the rail's foot that ends something: in `danger`, with an edge, so it never reads
+ * as a screen. */
+export const railAction = style({
+  color: vars.danger.base,
+  border: `1px solid ${vars.danger.edge}`,
+  selectors: {
+    "&:hover:not(:disabled)": { background: vars.danger.glow, color: vars.danger.onGlow },
+    "&:focus-visible": { outline: "none", background: vars.danger.glow, color: vars.danger.onGlow, boxShadow: `0 0 0 2px ${vars.danger.edge} inset` },
+  },
+});
 export const railIcon = style({ width: "21px", height: "21px" });
 export const railLabel = style({ fontSize: "11px", fontWeight: 560, textAlign: "center", lineHeight: 1.15 });
 /** A count on a rail entry, at its top right (PZ's `.nbadge`): pending changes, in `info`. */

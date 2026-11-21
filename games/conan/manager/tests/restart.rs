@@ -259,19 +259,19 @@ async fn a_stop_during_a_restart_joins_its_stop_and_no_start_follows() {
 
 #[tokio::test]
 #[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
-async fn a_force_during_a_restart_takes_its_place() {
+async fn a_scuttle_during_a_hung_restart_takes_its_place() {
     let stage = EmptyStage::new();
     let (overwatch, mut client, _) = running(&stage, &[("STANDIN_HANG_ON_CLOSE", "1")]).await;
     let requested = client.call("restart", Value::Null).await.expect("restart");
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
-    let stalled = settle(&mut client, snapshot, |seen| seen["can"]["force_stop"]["allowed"] == json!(true)).await;
+    let stalled = settle(&mut client, snapshot, state_is("stalled")).await;
     assert_eq!(stalled["restart"]["stage"], json!("stopping"));
-    let forced = on_server(&mut client, "force_stop", &stalled).await.expect("force");
+    let forced = on_server(&mut client, "scuttle", &stalled).await.expect("scuttle");
     let (restart_outcome, _) = outcome_of(&mut client, &requested["op_id"]).await;
     assert_eq!((restart_outcome["err"]["code"].clone(), restart_outcome["err"]["params"]["by"].clone()), (json!("restart_abandoned"), forced["op_id"].clone()));
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let stopped = settle(&mut client, snapshot, state_is("stopped")).await;
-    assert_eq!((stopped["last_exit"]["reason"].clone(), stopped["restart"].clone()), (json!("forced"), Value::Null));
+    assert_eq!((stopped["last_exit"]["reason"].clone(), stopped["restart"].clone()), (json!("scuttled"), Value::Null));
     nothing_starts(&stage.root).await;
     drop(overwatch);
 }

@@ -1,6 +1,6 @@
 #![cfg(test)]
 //! Slices 3.1 and 3.2 through the real binary: Stop, requested → acknowledged → exited →
-//! verified (`docs/design/conan-lifecycle.md` §4), and the explicit force
+//! verified (`docs/design/conan-lifecycle.md` §4), and the explicit scuttle
 //! (`conan-lifecycle.md`, amendment of 2026-10-26, items 1–4; `conan-recovery.md` §4.2 and
 //! its amendment of the same date). The stand-in plays the server, with the variations that
 //! make each path happen; every Overwatch keeps its records in a scratch `LOCALAPPDATA`.
@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::Overwatch;
-use helm::{PATIENCE, adopted, connect, plant_sound_world, journal, journal_events, ledger, on_server, quarters, settle, state_is};
+use helm::{PATIENCE, adopted, connect, plant_sound_world, journal, journal_events, last_journaled, ledger, on_server, quarters, settle, state_is};
 use mosaic_core::conduit::client::Client;
 use serde_json::{Value, json};
 use stage::{Stage, lay_out};
@@ -63,7 +63,6 @@ async fn a_stop_is_verified_by_the_clean_exit_and_the_assay() {
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let running = settle(&mut client, snapshot, state_is("running")).await;
     assert_eq!(running["can"]["stop"], json!({"allowed": true, "reason": null}));
-    assert_eq!(running["can"]["force_stop"]["reason"], json!("not_stalled"), "a running server is never forced");
 
     let requested = client.call("stop", Value::Null).await.expect("stop");
     let op_id = requested["op_id"].clone();
@@ -111,7 +110,6 @@ async fn a_long_silent_teardown_is_seen_through_without_a_clock() {
     assert_eq!(stopping["state"], json!("stopping"));
     assert!(journal_events(&stage.root).iter().any(|event| event == "stop_acknowledged"));
     assert_eq!(stopping["can"]["stop"]["reason"], json!("stopping"));
-    assert_eq!(stopping["can"]["force_stop"]["reason"], json!("not_stalled"));
 
     // Asking again joins the stop under way; nothing is sent twice.
     let again = client.call("stop", Value::Null).await.expect("join");
@@ -220,7 +218,7 @@ async fn a_world_that_fails_its_integrity_check_leaves_the_stop_unverified() {
 }
 
 #[tokio::test]
-async fn a_server_that_hangs_after_close_is_stalled_and_only_a_named_force_ends_it() {
+async fn a_server_that_hangs_after_close_is_stalled_asks_about_a_scuttle_and_only_a_named_one_ends_it() {
     let stage = stage_with_world(&[("STANDIN_HANG_ON_CLOSE", "1")]);
     let (overwatch, mut client, requested) = adopt_and_stop(&stage, state_is("running")).await;
     let op_id = requested["op_id"].clone();
@@ -228,45 +226,57 @@ async fn a_server_that_hangs_after_close_is_stalled_and_only_a_named_force_ends_
     let stalled = settle(&mut client, snapshot, state_is("stalled")).await;
     assert_eq!(stalled["reason"], json!("stopping"));
     assert_eq!(stalled["activity"], json!({"cpu": false, "io": false}));
-    assert_eq!(stalled["can"]["force_stop"], json!({"allowed": true, "reason": null}));
+    assert_eq!(stalled["can"]["scuttle"], json!({"allowed": true, "reason": null}));
     assert_eq!(stalled["can"]["stop"]["reason"], json!("stopping"));
+    // The stall is reported at once; the question waits for the install's 15 minutes.
+    assert_eq!((stalled["stall"]["ask"].clone(), stalled["stall"]["ask_after_minutes"].clone()), (json!(false), json!(15)), "{}", stalled["stall"]);
+    assert!(!journal_events(&stage.root).contains(&"stall_question".to_string()));
+    // A settings file that can't be read never becomes the default: the question comes at once.
+    fs::write(quarters(&stage.root).join("settings.json"), "{").expect("plant");
+    let asked = settle(&mut client, stalled.clone(), |seen| seen["stall"]["ask"] == json!(true)).await;
+    assert_eq!(asked["stall"]["ask_after_minutes"], Value::Null);
+    assert!(asked["stall"]["problem"].as_str().expect("problem").contains("settings.json"), "{}", asked["stall"]);
+    assert_eq!(asked["stall"]["since"], stalled["stall"]["since"], "the same stall");
+    assert_eq!(last_journaled(&stage.root, "stall_question")["after_minutes"], Value::Null);
 
-    // A force must name the process running now.
-    let wrong = client.call("force_stop", json!({"pid": stage.server_pid, "created": "1999-01-01T00:00:00.0000000Z"})).await;
+    // A scuttle must name the process running now.
+    let wrong = client.call("scuttle", json!({"pid": stage.server_pid, "created": "1999-01-01T00:00:00.0000000Z"})).await;
     assert_eq!(wrong.expect_err("refused").code, "force_target_changed");
-    assert_eq!(ledger(&stage.root)["stop"]["forced"], Value::Null, "nothing recorded for a refused force");
+    assert_eq!(ledger(&stage.root)["stop"]["forced"], Value::Null, "nothing recorded for a refused scuttle");
 
-    let forced = on_server(&mut client, "force_stop", &stalled).await.expect("force");
-    assert_eq!((forced["op_id"].clone(), forced["joined"].clone()), (op_id.clone(), json!(true)), "the stop under way is the one forced");
+    let forced = on_server(&mut client, "scuttle", &stalled).await.expect("scuttle");
+    assert_eq!((forced["op_id"].clone(), forced["joined"].clone()), (op_id.clone(), json!(true)), "the stop under way is the one scuttled");
     let outcome = op_done(&mut client, &op_id).await;
-    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_unverified"), json!("forced")));
+    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_unverified"), json!("scuttled")));
     assert_eq!((outcome["crash_record"].clone(), outcome["recoverable"].clone()), (Value::Null, json!(false)));
-    assert!(journal_events(&stage.root).iter().any(|event| event == "force_requested"));
+    assert!(journal_events(&stage.root).iter().any(|event| event == "scuttle_requested"));
+    let stopped = client.call("snapshot", Value::Null).await.expect("snapshot");
+    assert_eq!(settle(&mut client, stopped, state_is("stopped")).await["stall"], Value::Null, "no stall once it has ended");
     drop(overwatch);
 }
 
 #[tokio::test]
-async fn a_server_with_no_control_window_is_refused_a_stop_and_may_be_forced() {
+async fn a_server_with_no_control_window_is_refused_a_stop_and_may_be_scuttled() {
     let stage = stage_with_world(&[("STANDIN_NO_WINDOW", "1")]);
     let (overwatch, mut client) = adopted(&stage).await;
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     let windowless = settle(&mut client, snapshot, |seen| {
-        seen["reason"] == json!("alive_no_control_window") && seen["can"]["force_stop"]["allowed"] == json!(true)
+        seen["reason"] == json!("alive_no_control_window") && seen["can"]["scuttle"]["allowed"] == json!(true)
     })
     .await;
     assert_eq!(windowless["can"]["stop"]["reason"], json!("no_control_window"));
     assert_eq!(client.call("stop", Value::Null).await.expect_err("refused").code, "no_control_window");
     assert_eq!(ledger(&stage.root)["stop"], Value::Null, "a refused stop records nothing");
 
-    let forced = on_server(&mut client, "force_stop", &windowless).await.expect("force");
+    let forced = on_server(&mut client, "scuttle", &windowless).await.expect("scuttle");
     assert_eq!(forced["joined"], json!(false));
     let outcome = op_done(&mut client, &forced["op_id"]).await;
-    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_unverified"), json!("forced")));
+    assert_eq!((outcome["class"].clone(), outcome["reason"].clone()), (json!("stopped_unverified"), json!("scuttled")));
     drop(overwatch);
 }
 
 #[tokio::test]
-async fn a_window_that_ignores_close_is_a_stop_under_way_and_is_not_forced_while_busy() {
+async fn a_window_that_ignores_close_is_a_stop_under_way_and_never_stalled_while_busy() {
     let stage = stage_with_world(&[("STANDIN_IGNORE_CLOSE", "1")]);
     let (overwatch, mut client, _) = adopt_and_stop(&stage, state_is("running")).await;
     // More looks than Stalled needs: the server keeps working, so it isn't Stalled, and the
@@ -275,7 +285,7 @@ async fn a_window_that_ignores_close_is_a_stop_under_way_and_is_not_forced_while
     let snapshot = client.call("snapshot", Value::Null).await.expect("snapshot");
     assert_eq!(snapshot["state"], json!("stopping"));
     assert_eq!(snapshot["stop"]["acknowledged"], json!(false));
-    assert_eq!(snapshot["can"]["force_stop"]["reason"], json!("not_stalled"));
+    assert_eq!(snapshot["stall"], Value::Null, "a busy server brings no stall question");
     assert!(!journal_events(&stage.root).iter().any(|event| event == "stop_reposted"), "a stop this Overwatch posted isn't re-posted");
     drop(overwatch);
 }
@@ -445,15 +455,15 @@ async fn a_server_running_from_the_install_at_the_exit_leaves_the_stop_unverifie
 }
 
 #[tokio::test]
-async fn stop_and_force_refuse_a_foreign_server_and_touch_nothing() {
+async fn stop_and_scuttle_refuse_a_foreign_server_and_touch_nothing() {
     let stage = stage_with_world(&[]);
     let overwatch = Overwatch::start_at(stage.root.clone());
     let (mut client, snapshot) = connect(&overwatch).await;
     let foreign = settle(&mut client, snapshot, state_is("foreign")).await;
     assert_eq!(foreign["can"]["stop"]["reason"], json!("not_managed"));
-    assert_eq!(foreign["can"]["force_stop"]["reason"], json!("not_managed"));
+    assert_eq!(foreign["can"]["scuttle"]["reason"], json!("not_managed"));
     assert_eq!(client.call("stop", Value::Null).await.expect_err("refused").code, "not_managed");
-    assert_eq!(on_server(&mut client, "force_stop", &foreign).await.expect_err("refused").code, "not_managed");
+    assert_eq!(on_server(&mut client, "scuttle", &foreign).await.expect_err("refused").code, "not_managed");
     let still = client.call("snapshot", Value::Null).await.expect("snapshot");
     assert_eq!((still["state"].clone(), still["server"]["pid"].clone()), (json!("foreign"), json!(stage.server_pid)));
     assert_eq!(ledger(&stage.root)["stop"], Value::Null);

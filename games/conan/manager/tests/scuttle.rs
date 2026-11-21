@@ -40,7 +40,6 @@ async fn a_running_server_is_scuttled_at_once_unverified_with_a_restore_offered(
     let now = snapshot(&mut client).await;
     let running = settle(&mut client, now, state_is("running")).await;
     assert_eq!(running["can"]["scuttle"], json!({"allowed": true, "reason": null}));
-    assert_eq!(running["can"]["force_stop"]["reason"], json!("not_stalled"), "Force keeps its narrower rule");
     let wrong = json!({"pid": running["server"]["pid"], "created": "2020-01-01T00:00:00.0000000Z"});
     assert_eq!(client.call("scuttle", wrong).await.expect_err("changed").code, "force_target_changed");
 

@@ -18,7 +18,6 @@ Usage: DLO status --install <folder>
        DLO adopt --install <folder> --pid <number> --created <time>
        DLO start --install <folder>
        DLO stop --install <folder>
-       DLO force-stop --install <folder> --pid <number> --created <time>
        DLO scuttle --install <folder> --pid <number> --created <time>
        DLO dismiss-restore --install <folder>
        DLO preflight --install <folder>
@@ -57,12 +56,9 @@ Usage: DLO status --install <folder>
               launcher does, and wait for the outcome, however long the server
               takes to save and exit. Prints how the run ended as JSON. Ctrl+C stops
               the waiting only; the stop carries on in the Overwatch. Requires serve.
-  force-stop  Ask the Overwatch to end the server it manages without letting it
-              finish, identified by the PID and creation time printed in status.
-              Only for a server that's Stalled or has no control window; the world
-              is never verified after it. Waits and prints as stop does.
-  scuttle     The emergency kill: end the server the Overwatch manages at once, so it
-              saves nothing more, whatever it's doing, a stop under way included.
+  scuttle     The kill: end the server the Overwatch manages at once, so it saves
+              nothing more, whatever it's doing: running, hung, without a control
+              window, a stop under way included.
               Identified by the PID and creation time printed in status. What the
               server wrote before stays; restoring an earlier world (mount) is the
               undo, and a restore is offered until one is made, the server is
@@ -138,7 +134,6 @@ pub enum Command {
     Adopt { install: PathBuf, pid: u32, created: String },
     Start { install: PathBuf },
     Stop { install: PathBuf },
-    ForceStop { install: PathBuf, pid: u32, created: String },
     Scuttle { install: PathBuf, pid: u32, created: String },
     DismissRestore { install: PathBuf },
     Preflight { install: PathBuf },
@@ -170,10 +165,6 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         }
         Some(word) if word == "start" => Ok(Command::Start { install: install_argument("start", args)? }),
         Some(word) if word == "stop" => Ok(Command::Stop { install: install_argument("stop", args)? }),
-        Some(word) if word == "force-stop" => {
-            let (install, pid, created) = process_arguments("force-stop", args)?;
-            Ok(Command::ForceStop { install, pid, created })
-        }
         Some(word) if word == "scuttle" => {
             let (install, pid, created) = process_arguments("scuttle", args)?;
             Ok(Command::Scuttle { install, pid, created })
@@ -393,11 +384,6 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             print_json(&outcome)?;
             let verified = outcome["class"] == json!("stopped_by_mosaic");
             Ok(if verified { ExitCode::SUCCESS } else { ExitCode::from(UNVERIFIED) })
-        }
-        Command::ForceStop { install, pid, created } => {
-            let outcome = see_through(&install, "force_stop", json!({"pid": pid, "created": created}))?;
-            print_json(&outcome)?;
-            Ok(ExitCode::SUCCESS)
         }
         Command::Scuttle { install, pid, created } => {
             let outcome = see_through(&install, "scuttle", json!({"pid": pid, "created": created}))?;
@@ -677,10 +663,6 @@ mod tests {
             parse(args(&["op-status", "--op-id", "restart-1", "--install", r"C:\Conan"])).expect("parse"),
             Command::OpStatus { install: PathBuf::from(r"C:\Conan"), op_id: "restart-1".into() }
         );
-        assert_eq!(
-            parse(args(&["force-stop", "--install", r"C:\Conan", "--created", "2026-10-25T00:00:00.0000000Z", "--pid", "100"])).expect("parse"),
-            Command::ForceStop { install: PathBuf::from(r"C:\Conan"), pid: 100, created: "2026-10-25T00:00:00.0000000Z".into() }
-        );
     }
 
     #[test]
@@ -762,12 +744,11 @@ mod tests {
             &["serve", "--install"][..],
             &["stop"][..],
             &["stop", "--install", "a", "--now"][..],
-            &["force-stop", "--install", "a"][..],
+            &["force-stop", "--install", "a", "--pid", "1", "--created", "x"][..],
             &["preflight"][..],
             &["start"][..],
             &["start", "--install", "a", "--now"][..],
             &["preflight", "--install", "a", "--clear"][..],
-            &["force-stop", "--install", "a", "--pid", "1"][..],
             &["restart"][..],
             &["restart", "--install", "a", "--now"][..],
             &["op-status", "--install", "a"][..],

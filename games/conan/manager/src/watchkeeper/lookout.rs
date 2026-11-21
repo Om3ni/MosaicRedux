@@ -1,17 +1,19 @@
-//! The lookout: what the watch sees of a running server for the Server and Metrics panels
+//! The lookout: what the watch sees of a running server for the Server and Metrics panels, and
+//! how long it has been Stalled
 //! (`conan-dev-workflow.md`, A5 decisions of 2026-11-19; evidence
 //! `docs/evidence/conan-server-stats-2026-11-19.md`). The server's own reports come from its log;
 //! memory and CPU from the Overwatch's own look at the process; who is on from the server query.
 //! How often each is looked at is a looking clock only (`CLAUDE.md` §2): nothing here triggers a
 //! transition. Player names are shown, never journaled or logged (`CLAUDE.md` §8).
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use mosaic_core::conduit::Error as WireError;
+use serde_json::json;
 
 use super::Watchkeeper;
 use crate::calendar::Ticks;
-use crate::protocol::{BuildFacts, MetricsFacts, ModListFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StatusFacts};
+use crate::protocol::{BuildFacts, MetricsFacts, ModListFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StallFacts, StatusFacts};
 use crate::reckoning::Verdict;
 
 /// How often the server is asked who is on, and the machine's addresses and the mod list re-read.
@@ -28,9 +30,43 @@ pub(super) struct Lookout {
     roll: Option<(u32, Ticks, std::result::Result<Vec<PlayerFacts>, String>)>,
     /// The machine's addresses and the mod list, and when they were read.
     reach: Option<(Ticks, ReachFacts)>,
+    /// The stall under way: when it began, on the monotonic clock and for display, and whether
+    /// its question has been journaled.
+    stall: Option<Stall>,
+}
+
+struct Stall {
+    began: Instant,
+    since: Ticks,
+    asked: bool,
 }
 
 impl Watchkeeper {
+    /// The stall question (`conan-lifecycle.md`, amendment of 2026-11-21, item 4): the managed run
+    /// Stalled without a break for the install's `stall_ask_minutes` makes the window ask whether
+    /// to scuttle. A settings file that can't be read asks at once, and says why: never the
+    /// default. Asking is journaled once per stall; nothing here acts.
+    pub(super) fn stall_facts(&mut self) -> Option<StallFacts> {
+        if !matches!(self.verdict, Verdict::Stalled(_)) || self.watched.is_none() {
+            self.lookout.stall = None;
+            return None;
+        }
+        let stall = self.lookout.stall.get_or_insert_with(|| Stall { began: Instant::now(), since: Ticks::now(), asked: false });
+        let (ask_after_minutes, problem) = match crate::standing_orders::read(&self.quarters) {
+            Ok(orders) => (Some(orders.stall_ask_minutes), None),
+            Err(error) => (None, Some(error.message().to_string())),
+        };
+        let ask = asks(stall.began.elapsed(), ask_after_minutes);
+        let facts = StallFacts { since: stall.since.to_string(), ask_after_minutes, problem, ask };
+        let first_ask = ask && !stall.asked;
+        stall.asked |= ask;
+        if first_ask {
+            let pid = self.watched.as_ref().map(|watched| watched.run.pid);
+            self.record("stall_question", json!({"pid": pid, "since": facts.since, "after_minutes": ask_after_minutes, "problem": facts.problem}));
+        }
+        Some(facts)
+    }
+
     /// The managed run's report, as its log has it.
     pub(super) fn report_facts(&self) -> Option<ReportFacts> {
         let tail = self.tail.as_ref()?;
@@ -169,3 +205,24 @@ impl Watchkeeper {
 
 }
 
+
+/// Whether a stall held this long brings the question: at the install's minutes, or at once when
+/// they can't be read (`None`).
+fn asks(stalled_for: Duration, after_minutes: Option<u32>) -> bool {
+    after_minutes.is_none_or(|minutes| stalled_for >= Duration::from_secs(u64::from(minutes) * 60))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stall_asks_at_its_minutes_and_at_once_when_they_cant_be_read() {
+        let minute = Duration::from_secs(60);
+        assert!(!asks(Duration::ZERO, Some(15)));
+        assert!(!asks(minute * 15 - Duration::from_secs(1), Some(15)), "never before its minutes");
+        assert!(asks(minute * 15, Some(15)));
+        assert!(asks(minute, Some(1)));
+        assert!(asks(Duration::ZERO, None), "unreadable settings ask at once");
+    }
+}

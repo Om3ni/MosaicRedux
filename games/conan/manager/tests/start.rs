@@ -267,7 +267,7 @@ async fn a_stop_during_boot_takes_the_start_s_place_and_is_verified() {
 
 #[tokio::test]
 #[ignore = "the Overwatch spawns: run outside cargo's job by tools/Gates/cargo-test.bat"]
-async fn a_start_s_server_without_a_control_window_may_only_be_forced() {
+async fn a_start_s_server_without_a_control_window_may_only_be_scuttled() {
     let stage = EmptyStage::new();
     let (overwatch, mut client, _) = ready(&stage, &[("STANDIN_NO_WINDOW", "1")]).await;
     let requested = client.call("start", Value::Null).await.expect("start");
@@ -281,13 +281,13 @@ async fn a_start_s_server_without_a_control_window_may_only_be_forced() {
     let state = (windowless["state"].clone(), windowless["reason"].clone());
     assert!(state == (json!("starting"), Value::Null) || state == (json!("stalled"), json!("starting")), "{state:?}");
     assert_eq!(windowless["can"]["stop"]["reason"], json!("no_control_window"));
-    assert_eq!(windowless["can"]["force_stop"], json!({"allowed": true, "reason": null}));
+    assert_eq!(windowless["can"]["scuttle"], json!({"allowed": true, "reason": null}));
     let server = &windowless["server"];
-    let forced = client.call("force_stop", json!({"pid": server["pid"], "created": server["created"]})).await.expect("force");
+    let forced = client.call("scuttle", json!({"pid": server["pid"], "created": server["created"]})).await.expect("scuttle");
     let (start_outcome, _) = outcome_of(&mut client, &requested["op_id"]).await;
     assert_eq!((start_outcome["err"]["code"].clone(), start_outcome["err"]["params"]["by"].clone()), (json!("start_abandoned"), forced["op_id"].clone()));
     let (force_outcome, _) = outcome_of(&mut client, &forced["op_id"]).await;
-    assert_eq!((force_outcome["ok"]["class"].clone(), force_outcome["ok"]["reason"].clone()), (json!("stopped_unverified"), json!("forced")));
+    assert_eq!((force_outcome["ok"]["class"].clone(), force_outcome["ok"]["reason"].clone()), (json!("stopped_unverified"), json!("scuttled")));
     drop(overwatch);
 }
 

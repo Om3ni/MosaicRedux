@@ -14,6 +14,7 @@ import type { ReachFacts } from "./ReachFacts";
 import type { ReportFacts } from "./ReportFacts";
 import type { RestartFacts } from "./RestartFacts";
 import type { ServerFacts } from "./ServerFacts";
+import type { StallFacts } from "./StallFacts";
 import type { StartFacts } from "./StartFacts";
 import type { State } from "./State";
 import type { StopFacts } from "./StopFacts";
@@ -119,4 +120,9 @@ mod_list: ModListFacts,
 /**
  * The server build installed, and the branch the install is kept on.
  */
-build: BuildFacts, can: Can, };
+build: BuildFacts, 
+/**
+ * The managed run held Stalled, and whether the window should ask about a scuttle; null
+ * while it isn't Stalled.
+ */
+stall: StallFacts | null, can: Can, };
