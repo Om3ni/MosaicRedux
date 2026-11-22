@@ -28,6 +28,9 @@ const QUERY_PORT: u16 = 27015;
 const ARCHIVE_KEEP: u32 = 50;
 /// Minutes Stalled without a break before the window asks whether to scuttle (the user, 2026-11-21).
 const STALL_ASK_MINUTES: u32 = 15;
+/// Max players as the original app's field takes it; no range is observed in the game
+/// (`conan-config.md`, A7 opening of 2026-11-22, item 4).
+pub const MAX_PLAYERS: std::ops::RangeInclusive<u32> = 1..=200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StandingOrders {
@@ -38,6 +41,8 @@ pub struct StandingOrders {
     /// Minutes Stalled without a break before the window asks whether to scuttle; at least 1.
     /// It only decides when to ask (`CLAUDE.md` §2).
     pub stall_ask_minutes: u32,
+    /// Passed as `-MaxPlayers=` when set; None: the server's own default, and nothing passed.
+    pub max_players: Option<u32>,
 }
 
 /// The server app's Steam branch (`docs/evidence/conan-branches-2026-11-19.md` §1): Enhanced is
@@ -70,7 +75,7 @@ pub struct Ports {
     pub query: u16,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct File {
     format: u32,
@@ -81,6 +86,8 @@ struct File {
     branch: Branch,
     #[serde(default = "stall_ask_minutes")]
     stall_ask_minutes: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_players: Option<u32>,
 }
 
 fn archive_keep() -> u32 {
@@ -93,7 +100,7 @@ fn stall_ask_minutes() -> u32 {
 
 impl Default for StandingOrders {
     fn default() -> StandingOrders {
-        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP, branch: Branch::Enhanced, stall_ask_minutes: STALL_ASK_MINUTES }
+        StandingOrders { ports: Ports { game: GAME_PORT, query: QUERY_PORT }, archive_keep: ARCHIVE_KEEP, branch: Branch::Enhanced, stall_ask_minutes: STALL_ASK_MINUTES, max_players: None }
     }
 }
 
@@ -120,7 +127,30 @@ pub fn read(quarters: &Quarters) -> Result<StandingOrders> {
     if file.stall_ask_minutes == 0 {
         return Err(invalid("asks after a stall of 0 minutes; at least 1".into()));
     }
-    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep, branch: file.branch, stall_ask_minutes: file.stall_ask_minutes })
+    if let Some(players) = file.max_players
+        && !MAX_PLAYERS.contains(&players)
+    {
+        return Err(invalid(format!("names {players} max players; 1 to 200")));
+    }
+    Ok(StandingOrders { ports: file.ports, archive_keep: file.archive_keep, branch: file.branch, stall_ask_minutes: file.stall_ask_minutes, max_players: file.max_players })
+}
+
+/// Writes the standing orders whole. Only Mosaic's own file: the game's are never written here
+/// (`CLAUDE.md` §12). Checked first by the rules `read` checks, so what's written always reads.
+pub fn write(quarters: &Quarters, orders: &StandingOrders) -> Result<()> {
+    let bad = |why: &str| Err(Error::new(Code::SettingsUnreadable, why.to_string()));
+    if orders.ports.game == 0 || orders.ports.query == 0 {
+        return bad("a port is 1 to 65535");
+    }
+    if orders.ports.game == orders.ports.query {
+        return bad("the game and query ports must differ");
+    }
+    if orders.max_players.is_some_and(|players| !MAX_PLAYERS.contains(&players)) {
+        return bad("max players is 1 to 200");
+    }
+    let file = File { format: FORMAT, ports: orders.ports, archive_keep: orders.archive_keep, branch: orders.branch, stall_ask_minutes: orders.stall_ask_minutes, max_players: orders.max_players };
+    let bytes = serde_json::to_vec_pretty(&file).map_err(|error| Error::new(Code::SettingsUnreadable, format!("The settings can't be encoded: {error}")))?;
+    crate::os::file::replace(&quarters.path(FILE), &bytes)
 }
 
 #[cfg(test)]
@@ -130,7 +160,7 @@ mod tests {
     #[test]
     fn no_file_means_the_ports_a_server_binds_unasked() {
         let (root, quarters) = Quarters::scratch("orders-none");
-        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50, branch: Branch::Enhanced, stall_ask_minutes: 15 });
+        assert_eq!(read(&quarters).expect("read"), StandingOrders { ports: Ports { game: 7777, query: 27015 }, archive_keep: 50, branch: Branch::Enhanced, stall_ask_minutes: 15, max_players: None });
         fs::remove_dir_all(root).expect("clean up");
     }
 
@@ -171,6 +201,8 @@ mod tests {
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "beta"}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "branch": "Enhanced"}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "stall_ask_minutes": 0}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "max_players": 0}"#,
+            r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "max_players": 201}"#,
             r#"{"format": 1, "ports": {"game": 7787, "query": 27025}, "stall_ask_minutes": "15"}"#,
         ] {
             fs::write(quarters.path(FILE), planted).expect("plant");
@@ -179,6 +211,24 @@ mod tests {
         fs::remove_file(quarters.path(FILE)).expect("clear");
         fs::create_dir(quarters.path(FILE)).expect("a folder where the file should be");
         assert_eq!(read(&quarters).expect_err("a folder").code(), Code::SettingsUnreadable);
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn what_is_written_reads_back_and_what_read_refuses_is_never_written() {
+        let (root, quarters) = Quarters::scratch("orders-write");
+        let orders = StandingOrders { ports: Ports { game: 7787, query: 27025 }, max_players: Some(40), ..StandingOrders::default() };
+        write(&quarters, &orders).expect("write");
+        assert_eq!(read(&quarters).expect("read"), orders);
+        for wrong in [
+            StandingOrders { ports: Ports { game: 7787, query: 7787 }, ..orders },
+            StandingOrders { ports: Ports { game: 0, query: 1 }, ..orders },
+            StandingOrders { max_players: Some(0), ..orders },
+            StandingOrders { max_players: Some(201), ..orders },
+        ] {
+            assert!(write(&quarters, &wrong).is_err(), "{wrong:?}");
+        }
+        assert_eq!(read(&quarters).expect("read"), orders, "a refused write leaves the file as it was");
         fs::remove_dir_all(root).expect("clean up");
     }
 }

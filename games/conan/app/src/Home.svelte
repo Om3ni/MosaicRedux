@@ -12,7 +12,7 @@
   import type { Methods } from "../../bindings/Methods";
   import type { Snapshot } from "../../bindings/Snapshot";
   import MetricsPanel from "./MetricsPanel.svelte";
-  import NetworkPanel from "./NetworkPanel.svelte";
+  import SettingsForm from "./SettingsForm.svelte";
   import QuickActions from "./QuickActions.svelte";
   import { underWayWords } from "./presentation.ts";
   import ServerPanel from "./ServerPanel.svelte";
@@ -39,10 +39,10 @@
     </Panel>
   </div>
 {/if}
-<!-- The original's shape: settings on the left (Essentials comes with A7, above Network & RCON),
-     the server on the right. -->
+<!-- The original's shape: settings on the left (Essentials, then Network & RCON), the server on the
+     right. -->
 <div class={stack}>
-  <NetworkPanel {client} {snapshot} />
+  <SettingsForm {client} {snapshot} />
 </div>
 <div class={stack}>
   <ServerPanel {client} {snapshot} {now} />

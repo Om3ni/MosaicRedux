@@ -638,6 +638,47 @@ export const consoleReply = style({
   overflowWrap: "anywhere",
   color: vars.text.textDim,
 });
+// ---- a settings form (the original app's Home form, `ui-spec.md` amendment of 2026-11-22) ----
+
+/** One titled section of a form: Essentials, Network & RCON. */
+export const formSection = style({ display: "flex", flexDirection: "column", gap: "12px" });
+export const formSectionTitle = style({ margin: 0, fontSize: "12px", fontWeight: 650, letterSpacing: "0.04em", textTransform: "uppercase", color: vars.text.textDim });
+/** Two fields side by side, one column on a narrow window. */
+export const formGrid = style({ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "12px" });
+/** A field: its label above, its control, a description or a note under it. */
+export const formField = style({ display: "flex", flexDirection: "column", gap: "5px", minWidth: 0 });
+export const formLabel = style({ fontSize: "11.5px", fontWeight: 600, color: vars.text.textDim });
+export const formNote = style({ fontSize: "11px", color: vars.text.textFaint });
+/** A note under a field that warns: queued, in conflict. */
+export const formNoteWarn = style({ fontSize: "11px", color: vars.warn.base });
+export const formSelect = style({
+  height: "30px",
+  padding: "0 8px",
+  borderRadius: "6px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg,
+  color: vars.text.text,
+  fontSize: "12.5px",
+  selectors: {
+    "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
+    "&:disabled": { opacity: 0.5 },
+  },
+});
+/** The form's foot: its Save, whether anything is unsaved, a pointer elsewhere. */
+export const formBar = style({ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px" });
+/** After a save that waits for the next stop: what it means, then Later and Restart now. */
+export const formPrompt = style({
+  display: "flex",
+  alignItems: "center",
+  flexWrap: "wrap",
+  gap: "10px",
+  padding: "8px 12px",
+  borderRadius: "6px",
+  background: vars.surface.bg3,
+  border: `1px solid ${vars.surface.border}`,
+  fontSize: "12px",
+  color: vars.text.text,
+});
 /** A line of text typed in place: a Workshop link or id. */
 export const textInput = style({
   flex: "1 1 auto",

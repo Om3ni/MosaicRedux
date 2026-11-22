@@ -34,6 +34,7 @@ pub mod muster;
 pub mod os;
 pub mod papers;
 pub mod watchkeeper;
+pub mod waybill;
 pub mod workshop;
 pub mod protocol;
 pub mod pulse;

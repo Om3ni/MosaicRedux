@@ -4,6 +4,7 @@ import type { AssayFacts } from "./AssayFacts";
 import type { BuildFacts } from "./BuildFacts";
 import type { Can } from "./Can";
 import type { CapabilityFacts } from "./CapabilityFacts";
+import type { EssentialsFacts } from "./EssentialsFacts";
 import type { ExitFacts } from "./ExitFacts";
 import type { LedgerFacts } from "./LedgerFacts";
 import type { MetricsFacts } from "./MetricsFacts";
@@ -126,4 +127,4 @@ build: BuildFacts,
  * The managed run held Stalled, and whether the window should ask about a scuttle; null
  * while it isn't Stalled.
  */
-stall: StallFacts | null, rcon: RconFacts, can: Can, };
+stall: StallFacts | null, rcon: RconFacts, essentials: EssentialsFacts, can: Can, };

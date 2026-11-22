@@ -38,6 +38,9 @@ Usage: DLO status --install <folder>
        DLO broadcast --install <folder> --message <text>
        DLO rcon-history --install <folder>
        DLO set-rcon --install <folder> --enabled (true | false) [--password-file <file>]
+       DLO set-setting --install <folder> --setting <name> (--value <text> | --value-file <file>)
+       DLO resolve-setting --install <folder> --setting <name> --keep (yours | file)
+       DLO set-launch --install <folder> --game-port <n> --query-port <n> [--max-players <n>]
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
@@ -124,6 +127,15 @@ Usage: DLO status --install <folder>
   broadcast   Say a message to everyone on the server through RCON. Requires serve.
   rcon-history
               The last RCON lines sent and what answered them. Requires serve.
+  set-setting One of Home's Essentials (server_name, join_password, admin_password,
+              region, pvp, rcon_enabled, rcon_port, rcon_password): written now while
+              the server is stopped, queued for its next stop while it runs. A secret
+              is read from --value-file, never the command line. Requires serve.
+  resolve-setting
+              End a queued setting: keep yours (only while stopped) or the file's,
+              the answer to a conflict. Requires serve.
+  set-launch  The ports and max players, Mosaic's own settings: used from the next
+              start. Without --max-players, the server's default. Requires serve.
   set-rcon    Turn RCON on or off in Game.ini, while the server is stopped. A new
               password is read from the first line of --password-file, never from
               the command line, which other programs can see. Requires serve.
@@ -167,6 +179,9 @@ pub enum Command {
     Broadcast { install: PathBuf, message: String },
     RconHistory { install: PathBuf },
     SetRcon { install: PathBuf, enabled: bool, password_file: Option<PathBuf> },
+    SetSetting { install: PathBuf, setting: String, value: Option<String>, value_file: Option<PathBuf> },
+    ResolveSetting { install: PathBuf, setting: String, keep: String },
+    SetLaunch { install: PathBuf, game_port: u16, query_port: u16, max_players: Option<u32> },
     SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
 }
@@ -253,6 +268,33 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         Some(word) if word == "rcon-history" => {
             let given = HoldArguments::parse("rcon-history", args, &[], &[])?;
             Ok(Command::RconHistory { install: given.install })
+        }
+        Some(word) if word == "set-setting" => {
+            let given = HoldArguments::parse("set-setting", args, &["--setting", "--value", "--value-file"], &[])?;
+            let setting = given.values.get("--setting").cloned().ok_or_else(|| usage("set-setting needs --setting <name>"))?;
+            let (value, value_file) = (given.values.get("--value").cloned(), given.values.get("--value-file").map(PathBuf::from));
+            if value.is_some() == value_file.is_some() {
+                return Err(usage("set-setting needs one of --value <text> or --value-file <file>"));
+            }
+            Ok(Command::SetSetting { install: given.install, setting, value, value_file })
+        }
+        Some(word) if word == "resolve-setting" => {
+            let given = HoldArguments::parse("resolve-setting", args, &["--setting", "--keep"], &[])?;
+            let setting = given.values.get("--setting").cloned().ok_or_else(|| usage("resolve-setting needs --setting <name>"))?;
+            let keep = given.values.get("--keep").cloned().filter(|keep| keep == "yours" || keep == "file").ok_or_else(|| usage("resolve-setting needs --keep yours or --keep file"))?;
+            Ok(Command::ResolveSetting { install: given.install, setting, keep })
+        }
+        Some(word) if word == "set-launch" => {
+            let given = HoldArguments::parse("set-launch", args, &["--game-port", "--query-port", "--max-players"], &[])?;
+            let number = |name: &str| -> Result<Option<u64>> {
+                given.values.get(name).map(|text| text.parse::<u64>().map_err(|_| usage(format!("{name} is a whole number")))).transpose()
+            };
+            let port = |name: &str| -> Result<u16> {
+                let value = number(name)?.ok_or_else(|| usage(format!("set-launch needs {name} <n>")))?;
+                u16::try_from(value).map_err(|_| usage(format!("{name} is 1 to 65535")))
+            };
+            let max_players = number("--max-players")?.map(|players| u32::try_from(players).map_err(|_| usage("--max-players is 1 to 200"))).transpose()?;
+            Ok(Command::SetLaunch { install: given.install.clone(), game_port: port("--game-port")?, query_port: port("--query-port")?, max_players })
         }
         Some(word) if word == "set-rcon" => {
             let given = HoldArguments::parse("set-rcon", args, &["--enabled", "--password-file"], &[])?;
@@ -505,6 +547,24 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Command::RconHistory { install } => {
             print_json(&ask(&install, "rcon_history", Value::Null)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SetSetting { install, setting, value, value_file } => {
+            // A secret is read from its file here and goes only to the Overwatch; it's never printed.
+            let value = match (value, value_file) {
+                (Some(value), _) => value,
+                (None, Some(file)) => std::fs::read_to_string(&file).map_err(|error| CliError::Local(Error::file(Code::Usage, "read", &file, &error)))?.lines().next().unwrap_or_default().to_string(),
+                (None, None) => return Err(CliError::Local(usage("set-setting needs --value or --value-file"))),
+            };
+            print_json(&ask(&install, "set_settings", json!({"changes": [{"setting": setting, "value": value}]}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::ResolveSetting { install, setting, keep } => {
+            print_json(&ask(&install, "resolve_setting", json!({"setting": setting, "keep": keep}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SetLaunch { install, game_port, query_port, max_players } => {
+            print_json(&ask(&install, "set_launch", json!({"game_port": game_port, "query_port": query_port, "max_players": max_players}))?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::SetRcon { install, enabled, password_file } => {
@@ -793,6 +853,16 @@ mod tests {
             Command::SetRcon { install: "a".into(), enabled: true, password_file: Some("pw.txt".into()) }
         );
         assert_eq!(parse(args(&["set-rcon", "--install", "a", "--enabled", "yes"])).expect_err("usage").code(), Code::Usage);
+        assert_eq!(
+            parse(args(&["set-setting", "--install", "a", "--setting", "region", "--value", "0"])).expect("parse"),
+            Command::SetSetting { install: "a".into(), setting: "region".into(), value: Some("0".into()), value_file: None }
+        );
+        assert_eq!(parse(args(&["set-setting", "--install", "a", "--setting", "region"])).expect_err("no value").code(), Code::Usage);
+        assert_eq!(
+            parse(args(&["set-launch", "--install", "a", "--game-port", "7787", "--query-port", "27025", "--max-players", "40"])).expect("parse"),
+            Command::SetLaunch { install: "a".into(), game_port: 7787, query_port: 27025, max_players: Some(40) }
+        );
+        assert_eq!(parse(args(&["set-launch", "--install", "a", "--game-port", "70000", "--query-port", "1"])).expect_err("port").code(), Code::Usage);
         assert_eq!(
             parse(args(&["broadcast", "--install", "a", "--message", "Restart in 5"])).expect("parse"),
             Command::Broadcast { install: "a".into(), message: "Restart in 5".into() }

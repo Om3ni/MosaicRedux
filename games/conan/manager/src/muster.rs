@@ -69,6 +69,8 @@ pub struct Facts {
     pub mods: Result<Option<Vec<ModLine>>>,
     /// The mod-list edit queued for the next stop (`docket`).
     pub docket: Result<Option<Docket>>,
+    /// The setting edits queued for the next stop (`waybill`).
+    pub waybill: Result<crate::waybill::Waybill>,
     pub available: Result<Available>,
     /// What the last run watched to its exit needed. Err: the ledger that says so can't be
     /// read, which refuses a start as it does every mutation (`conan-recovery.md` §1.4), and
@@ -103,7 +105,8 @@ pub fn gather(
     };
     let mods = mod_lines(install);
     let docket = docket::read(quarters);
-    Ok(Facts { ports, holders, rcon, residents, suspects, unclean_world, mods, docket, available: memory::available(), footprint })
+    let waybill = crate::waybill::read(quarters);
+    Ok(Facts { ports, holders, rcon, residents, suspects, unclean_world, mods, docket, waybill, available: memory::available(), footprint })
 }
 
 /// What a restart checks before its stop is sent: the refusals its start would meet that no
@@ -116,6 +119,7 @@ pub fn before_stop(install: &Install, quarters: &Quarters) -> Vec<WireError> {
     judge_settings(&standing_orders::read(quarters).map(|orders| orders.ports), &mut refusals);
     judge_mods(mod_lines(install), &mut refusals);
     judge_docket(&docket::read(quarters), &mut refusals);
+    judge_waybill(&crate::waybill::read(quarters), &mut refusals);
     refusals
 }
 
@@ -129,6 +133,22 @@ fn judge_docket(docket: &Result<Option<Docket>>, refusals: &mut Vec<WireError>) 
             "The mod list queued for this stop and modlist.txt disagree; keep yours or the file's before starting",
         )),
         Ok(_) => {}
+        Err(error) => refusals.push(error.wire().clone()),
+    }
+}
+
+/// A queued setting in conflict with its file refuses a start until the user chooses
+/// (`conan-config.md` §3, conflicts always ask); queued edits that can't be read refuse it too.
+fn judge_waybill(waybill: &Result<crate::waybill::Waybill>, refusals: &mut Vec<WireError>) {
+    match waybill {
+        Ok(bill) => {
+            for edit in bill.edits.iter().filter(|edit| edit.conflict.is_some()) {
+                refusals.push(
+                    WireError::new(code::SETTINGS_CONFLICT, format!("{:?} was changed in the file since yours was queued; keep yours or the file's before starting", edit.setting))
+                        .with("setting", format!("{:?}", edit.setting)),
+                );
+            }
+        }
         Err(error) => refusals.push(error.wire().clone()),
     }
 }
@@ -245,6 +265,7 @@ pub fn judge(facts: Facts) -> Preflight {
 
     let mods = judge_mods(facts.mods, &mut refusals);
     judge_docket(&facts.docket, &mut refusals);
+    judge_waybill(&facts.waybill, &mut refusals);
 
     if let Some(world) = &facts.unclean_world {
         warnings.push(unclean(world));
@@ -352,6 +373,7 @@ mod tests {
             unclean_world: None,
             mods: Ok(None),
             docket: Ok(None),
+            waybill: Ok(crate::waybill::Waybill::default()),
             available: Ok(Available { physical: 20 * GIB, commit: 40 * GIB }),
             footprint: Ok(Some(Footprint { pid: 21708, created: 134_000_000_000_000_000, peak_working_set: 9 * GIB, peak_commit: 11 * GIB, observed: 134_000_000_100_000_000 })),
         }

@@ -5,13 +5,18 @@
 use crate::run_log::Said;
 use crate::standing_orders::Ports;
 
-/// The stub's arguments: the instance's ports, and nothing else (the user's decision of
-/// 2026-11-08, the form the old Mosaic booted with: `docs/evidence/conan-ports-2026-11-01.md`
-/// §2). No `-log`: the vendor never passes it, and both programs are GUI programs
-/// (`CLAUDE.md` §9). No map and no `-MaxPlayers`: the server's own settings apply, as they did
-/// under the old Mosaic.
-pub fn arguments(ports: Ports) -> Vec<String> {
-    vec![format!("-Port={}", ports.game), format!("-QueryPort={}", ports.query)]
+/// The stub's arguments: the instance's ports (the user's decision of 2026-11-08, the form the old
+/// Mosaic booted with: `docs/evidence/conan-ports-2026-11-01.md` §2), then `-MaxPlayers=` when the
+/// install's settings name it (`conan-config.md`, A7 openings of 2026-11-19 and 2026-11-22: as
+/// Funcom's launcher passes it, `conan-essentials-2026-11-19.md` row 6). No `-log`: the vendor
+/// never passes it, and both programs are GUI programs (`CLAUDE.md` §9). No map yet: the server's
+/// own default applies (the Map dropdown is deferred).
+pub fn arguments(ports: Ports, max_players: Option<u32>) -> Vec<String> {
+    let mut arguments = vec![format!("-Port={}", ports.game), format!("-QueryPort={}", ports.query)];
+    if let Some(players) = max_players {
+        arguments.push(format!("-MaxPlayers={players}"));
+    }
+    arguments
 }
 
 /// Whether the ports the run's log announced are the ones it was asked to bind. *Verify*
@@ -32,8 +37,9 @@ mod tests {
     }
 
     #[test]
-    fn the_stub_is_told_its_ports_and_nothing_else() {
-        assert_eq!(arguments(ASKED), ["-Port=7787", "-QueryPort=27025"]);
+    fn the_stub_is_told_its_ports_and_max_players_only_when_set() {
+        assert_eq!(arguments(ASKED, None), ["-Port=7787", "-QueryPort=27025"]);
+        assert_eq!(arguments(ASKED, Some(40)), ["-Port=7787", "-QueryPort=27025", "-MaxPlayers=40"]);
     }
 
     #[test]

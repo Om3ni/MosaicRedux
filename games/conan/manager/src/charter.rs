@@ -28,6 +28,13 @@ pub struct Key {
 pub const JOIN_PASSWORD: Key = Key { file: "Engine.ini", section: "[OnlineSubsystem]", name: "ServerPassword" };
 /// The admin password: `ServerSettings.ini`, `[ServerSettings]`.
 pub const ADMIN_PASSWORD: Key = Key { file: "ServerSettings.ini", section: "[ServerSettings]", name: "AdminPassword" };
+/// Home's Essentials (`conan-config.md`, A7 opening of 2026-11-19; `docs/evidence/conan-essentials-2026-11-19.md`).
+pub const SERVER_NAME: Key = Key { file: "Engine.ini", section: "[OnlineSubsystem]", name: "ServerName" };
+pub const REGION: Key = Key { file: "ServerSettings.ini", section: "[ServerSettings]", name: "serverRegion" };
+pub const PVP: Key = Key { file: "ServerSettings.ini", section: "[ServerSettings]", name: "PVPEnabled" };
+/// `ServerSettings.ini`'s own `ServerPassword`, never written: only read, to warn when it holds a
+/// second join password (A7 opening of 2026-11-22, item 6).
+pub const SECOND_JOIN_PASSWORD: Key = Key { file: "ServerSettings.ini", section: "[ServerSettings]", name: "ServerPassword" };
 /// RCON's switch, port and password: `Game.ini`, `[RconPlugin]` (`docs/evidence/conan-essentials-2026-11-19.md`
 /// row 10; `docs/evidence/conan-rcon-2026-11-22.md`).
 pub const RCON_ENABLED: Key = Key { file: "Game.ini", section: "[RconPlugin]", name: "RconEnabled" };

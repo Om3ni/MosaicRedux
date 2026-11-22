@@ -40,6 +40,11 @@ update: Permission,
  */
 rcon_command: Permission, broadcast: Permission, 
 /**
- * Changing the switch or the password: only while the server's files may be written.
+ * Changing the switch or the password: written while the server's files may be, queued
+ * otherwise.
  */
-set_rcon: Permission, };
+set_rcon: Permission, 
+/**
+ * Saving Home's Essentials (written or queued) and the launch settings.
+ */
+set_settings: Permission, };

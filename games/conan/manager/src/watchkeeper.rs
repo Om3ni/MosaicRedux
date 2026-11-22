@@ -62,6 +62,7 @@ use crate::vitals;
 
 mod lookout;
 mod outfitting;
+mod purser;
 mod provisioning;
 mod quartermaster;
 mod refitting;
@@ -108,6 +109,9 @@ enum Order {
     Broadcast(crate::protocol::BroadcastParams, Reply<crate::protocol::RconReply>),
     RconHistory(Reply<crate::protocol::RconHistory>),
     SetRcon(crate::protocol::SetRconParams, Reply<crate::protocol::RconSet>),
+    SetSettings(crate::protocol::SetSettingsParams, Reply<crate::protocol::SettingsSet>),
+    ResolveSetting(crate::protocol::ResolveSettingParams, Reply<crate::protocol::SettingResolved>),
+    SetLaunch(crate::protocol::SetLaunchParams, Reply<crate::protocol::LaunchSet>),
     /// Wakes it to see the stop flag, or to hear what the signalman has said.
     Wake,
 }
@@ -241,6 +245,18 @@ impl Orders {
 
     pub async fn set_rcon(&self, params: crate::protocol::SetRconParams) -> std::result::Result<crate::protocol::RconSet, WireError> {
         self.ask(|reply| Order::SetRcon(params, reply)).await
+    }
+
+    pub async fn set_settings(&self, params: crate::protocol::SetSettingsParams) -> std::result::Result<crate::protocol::SettingsSet, WireError> {
+        self.ask(|reply| Order::SetSettings(params, reply)).await
+    }
+
+    pub async fn resolve_setting(&self, params: crate::protocol::ResolveSettingParams) -> std::result::Result<crate::protocol::SettingResolved, WireError> {
+        self.ask(|reply| Order::ResolveSetting(params, reply)).await
+    }
+
+    pub async fn set_launch(&self, params: crate::protocol::SetLaunchParams) -> std::result::Result<crate::protocol::LaunchSet, WireError> {
+        self.ask(|reply| Order::SetLaunch(params, reply)).await
     }
 
     /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
@@ -399,6 +415,8 @@ struct Watchkeeper {
     quartermaster: quartermaster::Quartermaster,
     /// The one RCON client (`signalman`).
     signalman: signalman::Signalman,
+    /// Why the queued setting edits couldn't be settled at the last try (`purser`).
+    settings_problem: Option<String>,
     /// The start whose update stage this Overwatch drives (`refitting`); None for one it found
     /// on record after being lost, which is never carried on to a spawn.
     refitting: Option<refitting::Refitting>,
@@ -444,6 +462,7 @@ impl Watchkeeper {
             docket_problem: None,
             quartermaster: quartermaster::Quartermaster::default(),
             signalman,
+            settings_problem: None,
             refitting: None,
             fetch_problem: None,
         };
@@ -522,8 +541,9 @@ impl Watchkeeper {
         // snapshot taken, before anything new (a restart's start) can begin at the next look.
         self.resume_stowage();
         self.settle_snapshot();
-        // Then the mod-list edit queued for this stop, once the files may be written.
+        // Then the mod-list edit and the settings queued for this stop, once the files may be written.
         self.settle_docket();
+        self.settle_waybill();
         self.hear_check();
         self.advance_refit();
         self.settle_fetch();
@@ -1285,6 +1305,7 @@ impl Watchkeeper {
         // Records capability is where they show (`ui-spec.md`, amendment of 2026-11-19, later).
         let troubles: Vec<String> = failures.iter().chain(&orphan_problems).cloned().collect();
         let rcon = self.rcon_facts();
+        let essentials = self.essentials_facts();
         let mut capabilities = self.capabilities(&troubles);
         capabilities.extend(self.rcon_capability(&rcon));
         let report = self.report_facts();
@@ -1319,6 +1340,7 @@ impl Watchkeeper {
             snapshot.build = build;
             snapshot.stall = stall;
             snapshot.rcon = rcon;
+            snapshot.essentials = essentials;
         });
     }
 
@@ -1425,6 +1447,7 @@ impl Watchkeeper {
             rcon_command: permission(self.may_rcon_command()),
             broadcast: permission(self.may_rcon_command()),
             set_rcon: permission(self.may_set_rcon()),
+            set_settings: permission(self.may_set_settings()),
         }
     }
 
@@ -1681,6 +1704,15 @@ impl Watchkeeper {
             Order::SetRcon(params, reply) => {
                 let _ = reply.send(self.set_rcon(params));
             }
+            Order::SetSettings(params, reply) => {
+                let _ = reply.send(self.set_settings(params));
+            }
+            Order::ResolveSetting(params, reply) => {
+                let _ = reply.send(self.resolve_setting(params));
+            }
+            Order::SetLaunch(params, reply) => {
+                let _ = reply.send(self.set_launch(params));
+            }
             Order::Wake => {}
         }
     }
@@ -1709,6 +1741,7 @@ impl Watchkeeper {
     fn begin_start(&mut self, restart: Option<&RestartRecord>) -> std::result::Result<StartRequested, WireError> {
         // A mod-list edit queued for this stop goes in before the server boots and reads it.
         self.settle_docket();
+        self.settle_waybill();
         let preflight = self.preflight()?;
         let restart_id = restart.map(|restart| restart.op_id.clone());
         if let Some((first, rest)) = preflight.refusals.split_first() {
@@ -1739,9 +1772,11 @@ impl Watchkeeper {
         // Every write of the start carries its restart's record as `starting`.
         let starting = restart.map(|restart| Box::new(RestartRecord { stage: RestartStage::Starting, start: Some(op_id.clone()), ..restart.clone() }));
         let base = Ledger { restart: starting.or_else(|| current.restart.clone()), ..current.clone() };
+        // Read before anything is recorded: settings that can't be read refuse the start.
+        let max_players = crate::standing_orders::read(&self.quarters).map_err(|error| error.wire().clone())?.max_players;
         // Write before act (§1.3): a start that can't be recorded never begins.
         self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..base.clone() }).map_err(|error| error.wire().clone())?;
-        let arguments = reveille::arguments(ports);
+        let arguments = reveille::arguments(ports, max_players);
         let warnings: Vec<&str> = preflight.warnings.iter().map(|warning| warning.code.as_str()).collect();
         self.record("start_requested", json!({"op_id": op_id, "ports": ports, "arguments": arguments, "warnings": warnings, "restart": restart_id}));
         if refits {
@@ -1760,7 +1795,13 @@ impl Watchkeeper {
             operation.stage = StartStage::Spawning;
             self.keep(Ledger { operation: Some(Box::new(operation.clone())), ..base.clone() }).map_err(|error| error.wire().clone())?;
         }
-        let arguments = reveille::arguments(operation.ports);
+        // The install's max players as it stands at the spawn, since a start may wait on its update
+        // stage first; settings that can't be read refuse the start (`CLAUDE.md` §4).
+        let max_players = match crate::standing_orders::read(&self.quarters) {
+            Ok(orders) => orders.max_players,
+            Err(error) => return Err(self.unstart(&current, &op_id, StartStage::Spawning, error.wire().clone())),
+        };
+        let arguments = reveille::arguments(operation.ports, max_players);
         let suspended = match spawn::suspended(&self.install.stub(), &arguments, self.install.root()) {
             Ok(suspended) => suspended,
             Err(error) => return Err(self.unstart(&current, &op_id, StartStage::Spawning, error.wire().clone())),

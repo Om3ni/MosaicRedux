@@ -486,3 +486,9 @@ of visual identity between games". Compared panel by panel with the frozen app's
    (A8). Where the original wrote settings while the server ran and offered "Restart now / Later",
    Mosaic holds the change for the next stop (`CLAUDE.md` §4): the server discards file edits made
    after it boots.
+4. **Later the same day, with step A7.1:** Home's left column is the original's one settings card,
+   `SettingsForm.svelte` as the frozen app has it: **Essentials** (server name, join password, max
+   players, region, admin password, PvP), then **Network & RCON** (game and query ports, Enable RCON,
+   RCON port and password), one **Save settings** with its "● Unsaved changes", and, after a save
+   that waits for the next stop, the original's **Later / Restart now**. Secrets show as set or not,
+   with one "Show the passwords". The separate Network & RCON panel of item 1 is folded into it.

@@ -252,3 +252,46 @@ start, never written into a game file (`CLAUDE.md` §12).
    and read what the server wrote, so class B is seen happening, not inferred from two files.
 6. Decided: **Where the panels go:** Home's left column, as the original; the full settings screen
    (every key, the raw view) stays the Settings screen's.
+
+## Step A7 opening, 2026-11-22: what's left to decide
+
+Recommended by the engineer; **decided by the user, 2026-11-22, 16:24 UTC: "They are approved"**, all
+seven items as recommended. Multihome (item 8) was discussed and declined for good: separate ports
+are enough for two servers on one machine. The ❓ below stand as the record of what was asked. Everything above stands, and the 2026-11-19
+opening's decisions are not reopened: the fields and where each lives, max players and the ports
+as Mosaic's own launch settings, region 0–5, the join password in `Engine.ini` only, R2's float
+classes, the panels on Home's left. The user's priority is Home at parity with the original
+(`ui-spec.md`, amendment of 2026-11-22). ❓ marks a point open, with a recommendation.
+
+1. ❓ **Two slices, Home first.** *Recommended:* **A7.1**, Essentials on Home with the settings
+   engine under it: one key read and written by this doc's fidelity rules, edits made while the
+   server runs queued with their base and applied at the next stop, conflicts that ask with three
+   values, R2's float comparison. **A7.2**, the Settings screen: every key, grouped and searchable,
+   the schema from the first-boot write, and the editable raw view. *The alternative:* the whole
+   of 8.1–8.3 in one slice, with Home waiting for it.
+2. ❓ **The original's "Restart now / Later", kept safely.** The original wrote a setting while the
+   server ran and then offered a restart; the server discards such a write (T2). *Recommended:* a
+   save while the server runs is queued ("applies at the next stop"), and Home then offers
+   **Restart now** (Mosaic's verified Restart, which applies it between the stop and the start) or
+   **Later**. Same two choices, nothing lost.
+3. ❓ **The RCON switch and password join the same queue.** A6 refuses them while the server runs.
+   *Recommended:* they're ordinary `Game.ini` settings (§3 item 4), so a change made while running
+   is queued like any other and applied at the next stop, with the same Restart now / Later.
+4. ❓ **Max players.** *Recommended:* `max_players` in `settings.json`, 1 to 200 (the original
+   app's range; no range is observed in the game), passed as `-MaxPlayers=` only when set; unset
+   shows "server default" and passes nothing. Takes effect at the next start.
+5. ❓ **The ports become editable on Home.** They're Mosaic's own (`settings.json`), so a change is
+   written at once whatever the server is doing and takes effect at the next start; the Server card
+   already says when the running server's ports differ from the settings. Checked as the file is
+   (no 0, not the same port twice) and by the start's preflight for collisions.
+6. ❓ **A second join password.** *Recommended:* Mosaic never writes `ServerSettings.ini`'s
+   `ServerPassword`; if it holds a value, Home says "a second join password is set in
+   ServerSettings.ini; which one the server uses isn't known", instead of a live check of which one
+   wins. Today it's empty on both installs.
+7. **The live proof (🖐, approved at the time),** on the DSL install: R2's class B seen happening (a
+   float key set to `0.5` while Stopped, read back after a clean run), and regression case 7 by
+   itself: an edit queued while running and applied after the stop, and a conflict made by an
+   in-game change to the same key, produced through RCON's `SetServerSetting` (the server's own
+   admin path, which writes its file at once, T2) rather than by a person in the game.
+8. **Not in A7:** multihome (decision 17: not needed for Milestone A) and the Map dropdown (deferred
+   2026-11-19 until a map mod exists); both stay as they are.

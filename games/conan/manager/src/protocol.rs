@@ -139,6 +139,125 @@ pub struct Methods {
     /// Turn RCON on or off and set its password, in `Game.ini`: only while the server's files may
     /// be written (decision 2).
     pub set_rcon: Method<SetRconParams, RconSet>,
+    /// Save Home's Essentials (`conan-config.md`, A7 openings): each written now while the server's
+    /// files may be written, otherwise queued with its base for the next stop.
+    pub set_settings: Method<SetSettingsParams, SettingsSet>,
+    /// End a queued setting edit: keep yours (written, only while the files may be written) or the
+    /// file's (the edit dropped). The answer to a conflict.
+    pub resolve_setting: Method<ResolveSettingParams, SettingResolved>,
+    /// The ports and max players, Mosaic's own: written now, used from the next start.
+    pub set_launch: Method<SetLaunchParams, LaunchSet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SetSettingsParams {
+    pub changes: Vec<SettingChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingChange {
+    pub setting: crate::waybill::Setting,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingsSet {
+    pub written: Vec<crate::waybill::Setting>,
+    /// Queued for the next stop: the server runs and owns its files.
+    pub queued: Vec<crate::waybill::Setting>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum SettingKeep {
+    Yours,
+    File,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ResolveSettingParams {
+    pub setting: crate::waybill::Setting,
+    pub keep: SettingKeep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingResolved {
+    pub setting: crate::waybill::Setting,
+    pub kept: SettingKeep,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SetLaunchParams {
+    pub game_port: u16,
+    pub query_port: u16,
+    /// Null: the server's own default, and nothing passed.
+    pub max_players: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct LaunchSet {
+    pub game_port: u16,
+    pub query_port: u16,
+    pub max_players: Option<u32>,
+}
+
+/// Home's Essentials, as the server's files hold them: never a secret's value (`CLAUDE.md` §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct EssentialsFacts {
+    pub fields: Vec<SettingFacts>,
+    /// From Mosaic's own settings; null: the server's default.
+    pub max_players: Option<u32>,
+    /// Whether a save now is written or queued for the next stop.
+    pub applies: EditApplies,
+    /// Why the queued edits or the settings can't be read or settled, in words.
+    pub problem: Option<String>,
+    /// `ServerSettings.ini`'s own `ServerPassword` holds a value too: which one the server uses
+    /// isn't known (A7 opening of 2026-11-22, item 6).
+    pub second_join_password: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingFacts {
+    pub setting: crate::waybill::Setting,
+    /// As the file holds it; null for a secret, or when it's absent or empty.
+    pub value: Option<String>,
+    /// The file holds a value (for a secret, all that's shown).
+    pub set: bool,
+    pub pending: Option<PendingSetting>,
+    pub conflict: Option<SettingConflict>,
+    /// Why its file can't be read.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct PendingSetting {
+    /// The value queued; null for a secret.
+    pub value: Option<String>,
+    pub queued_at: String,
+}
+
+/// The file held something else at the stop: the server, in-game, changed it since. Asks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingConflict {
+    /// What the file holds; null for a secret.
+    pub file: Option<String>,
+    pub yours: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
@@ -217,6 +336,8 @@ pub struct SetRconParams {
 pub struct RconSet {
     pub enabled: bool,
     pub password_changed: bool,
+    /// Queued for the next stop rather than written: the server runs.
+    pub queued: bool,
 }
 
 /// RCON as the snapshot shows it: never its password (`CLAUDE.md` §8).
@@ -357,6 +478,9 @@ pub const METHODS: Methods = Methods {
     broadcast: Method::NEW,
     rcon_history: Method::NEW,
     set_rcon: Method::NEW,
+    set_settings: Method::NEW,
+    resolve_setting: Method::NEW,
+    set_launch: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -525,6 +649,14 @@ pub mod code {
     pub const RCON_NEEDS_PASSWORD: &str = "rcon_needs_password";
     /// The RCON line is busy with another; one at a time (finding 7).
     pub const RCON_BUSY: &str = "rcon_busy";
+    /// The queued setting edits can't be read.
+    pub const SETTINGS_UNREADABLE: &str = "settings_unreadable";
+    /// A setting's value isn't one it takes.
+    pub const SETTING_INVALID: &str = "setting_invalid";
+    /// Nothing is queued for that setting.
+    pub const NO_SETTING_EDIT: &str = "no_setting_edit";
+    /// A setting queued for this stop and its file disagree: keep yours or the file's first.
+    pub const SETTINGS_CONFLICT: &str = "settings_conflict";
     /// There's no Game.ini yet: the server writes it at its first start.
     pub const RCON_NO_GAME_INI: &str = "rcon_no_game_ini";
     /// A start's warning: RCON's settings can't be read, so its port wasn't checked.
@@ -704,6 +836,7 @@ pub struct Snapshot {
     /// while it isn't Stalled.
     pub stall: Option<StallFacts>,
     pub rcon: RconFacts,
+    pub essentials: EssentialsFacts,
     pub can: Can,
 }
 
@@ -1404,8 +1537,11 @@ pub struct Can {
     /// the command's.
     pub rcon_command: Permission,
     pub broadcast: Permission,
-    /// Changing the switch or the password: only while the server's files may be written.
+    /// Changing the switch or the password: written while the server's files may be, queued
+    /// otherwise.
     pub set_rcon: Permission,
+    /// Saving Home's Essentials (written or queued) and the launch settings.
+    pub set_settings: Permission,
 }
 
 /// A mount or a wipe on record, as the snapshot shows it.
@@ -1753,6 +1889,7 @@ impl Snapshot {
             reach: ReachFacts::unread(),
             stall: None,
             rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0 },
+            essentials: EssentialsFacts { fields: Vec::new(), max_players: None, applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
             mod_list: ModListFacts {
                 lines: Vec::new(),
                 base: None,
@@ -1793,6 +1930,7 @@ impl Snapshot {
                 rcon_command: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 broadcast: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 set_rcon: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                set_settings: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -1858,6 +1996,18 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "set_rcon" => {
             let params = METHODS.set_rcon.params(method, params)?;
             METHODS.set_rcon.result(method, orders.set_rcon(params).await?)
+        }
+        "set_settings" => {
+            let params = METHODS.set_settings.params(method, params)?;
+            METHODS.set_settings.result(method, orders.set_settings(params).await?)
+        }
+        "resolve_setting" => {
+            let params = METHODS.resolve_setting.params(method, params)?;
+            METHODS.resolve_setting.result(method, orders.resolve_setting(params).await?)
+        }
+        "set_launch" => {
+            let params = METHODS.set_launch.params(method, params)?;
+            METHODS.set_launch.result(method, orders.set_launch(params).await?)
         }
         "search_workshop" => {
             // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
@@ -1994,7 +2144,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 32);
+        assert_eq!(names.len(), 35);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

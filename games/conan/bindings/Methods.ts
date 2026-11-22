@@ -10,6 +10,7 @@ import type { CaptureParams } from "./CaptureParams";
 import type { Captured } from "./Captured";
 import type { DeleteSlotParams } from "./DeleteSlotParams";
 import type { Discarded } from "./Discarded";
+import type { LaunchSet } from "./LaunchSet";
 import type { LedgerAdopted } from "./LedgerAdopted";
 import type { ModListEditDiscarded } from "./ModListEditDiscarded";
 import type { ModListResolved } from "./ModListResolved";
@@ -28,13 +29,18 @@ import type { RconHistory } from "./RconHistory";
 import type { RconReply } from "./RconReply";
 import type { RconSet } from "./RconSet";
 import type { ResolveModListParams } from "./ResolveModListParams";
+import type { ResolveSettingParams } from "./ResolveSettingParams";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
 import type { ScuttleParams } from "./ScuttleParams";
 import type { SearchWorkshopParams } from "./SearchWorkshopParams";
+import type { SetLaunchParams } from "./SetLaunchParams";
 import type { SetModListParams } from "./SetModListParams";
 import type { SetRconParams } from "./SetRconParams";
+import type { SetSettingsParams } from "./SetSettingsParams";
 import type { SetSteamKeyParams } from "./SetSteamKeyParams";
+import type { SettingResolved } from "./SettingResolved";
+import type { SettingsSet } from "./SettingsSet";
 import type { SlotDeleted } from "./SlotDeleted";
 import type { Slots } from "./Slots";
 import type { Snapshot } from "./Snapshot";
@@ -224,4 +230,18 @@ rcon_history: Method<NoParams, RconHistory>,
  * Turn RCON on or off and set its password, in `Game.ini`: only while the server's files may
  * be written (decision 2).
  */
-set_rcon: Method<SetRconParams, RconSet>, };
+set_rcon: Method<SetRconParams, RconSet>, 
+/**
+ * Save Home's Essentials (`conan-config.md`, A7 openings): each written now while the server's
+ * files may be written, otherwise queued with its base for the next stop.
+ */
+set_settings: Method<SetSettingsParams, SettingsSet>, 
+/**
+ * End a queued setting edit: keep yours (written, only while the files may be written) or the
+ * file's (the edit dropped). The answer to a conflict.
+ */
+resolve_setting: Method<ResolveSettingParams, SettingResolved>, 
+/**
+ * The ports and max players, Mosaic's own: written now, used from the next start.
+ */
+set_launch: Method<SetLaunchParams, LaunchSet>, };

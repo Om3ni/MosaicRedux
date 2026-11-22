@@ -222,7 +222,7 @@ impl Watchkeeper {
     }
 
     pub(super) fn may_set_rcon(&self) -> std::result::Result<(), &'static str> {
-        self.may_write_server_files()?;
+        self.may_set_settings()?;
         if matches!(Target::resolve(&self.install), Ok(Switch::Unset)) {
             return Err(code::RCON_NO_GAME_INI);
         }
@@ -280,29 +280,29 @@ impl Watchkeeper {
         newest_that_fit(&self.signalman.history, MOST_HISTORY_BYTES)
     }
 
-    /// Writes the switch and the password to `Game.ini` (decision 2): only while the server's
-    /// files may be written, and RCON on always with a password.
+    /// The switch and the password, as Home's Network & RCON saves them: ordinary `Game.ini`
+    /// settings (`conan-config.md` §3 item 4), written while the server's files may be and queued
+    /// for the next stop otherwise (A7 opening of 2026-11-22, item 3). RCON on always with a
+    /// password: the file's, one queued, or the one given.
     pub(super) fn set_rcon(&mut self, params: SetRconParams) -> std::result::Result<RconSet, WireError> {
         self.may_set_rcon().map_err(super::refusal)?;
-        let password = params.password.as_deref().map(str::trim);
-        if password.is_some_and(|password| password.is_empty() || password.contains(['\r', '\n', ' ']) || password.len() > 128) {
-            return Err(WireError::new(code::RCON_NEEDS_PASSWORD, "An RCON password is 1 to 128 characters, with no spaces"));
-        }
+        let password = params.password.as_deref().map(str::trim).map(str::to_string);
         let set = crate::charter::read(&self.install, crate::charter::RCON_PASSWORD).map_err(|error| error.wire().clone())?.is_some();
-        if params.enabled && password.is_none() && !set {
+        let queued = crate::waybill::read(&self.quarters).map_err(|error| error.wire().clone())?.edits.iter().any(|edit| edit.setting == crate::waybill::Setting::RconPassword);
+        if params.enabled && password.is_none() && !set && !queued {
             return Err(WireError::new(code::RCON_NEEDS_PASSWORD, "Turning RCON on needs a password"));
         }
-        let write = |key, value: &str| crate::charter::write(&self.install, key, value).map_err(|error| error.wire().clone());
-        if let Some(password) = password {
-            write(crate::charter::RCON_PASSWORD, password)?;
+        let mut changes = vec![crate::protocol::SettingChange { setting: crate::waybill::Setting::RconEnabled, value: if params.enabled { "True" } else { "False" }.into() }];
+        if let Some(password) = &password {
+            changes.push(crate::protocol::SettingChange { setting: crate::waybill::Setting::RconPassword, value: password.clone() });
         }
-        write(crate::charter::RCON_ENABLED, if params.enabled { "True" } else { "False" })?;
-        // A changed password is a fresh start for the refusals (decision 7).
-        if password.is_some() {
-            self.signalman.refusals = (0, None);
-        }
-        self.record("rcon_settings_written", json!({"enabled": params.enabled, "password_changed": password.is_some()}));
-        Ok(RconSet { enabled: params.enabled, password_changed: password.is_some() })
+        let saved = self.set_settings(crate::protocol::SetSettingsParams { changes })?;
+        Ok(RconSet { enabled: params.enabled, password_changed: password.is_some(), queued: !saved.queued.is_empty() })
+    }
+
+    /// The RCON password in `Game.ini` changed: a fresh start for its refusals (decision 7).
+    pub(super) fn signalman_password_changed(&mut self) {
+        self.signalman.refusals = (0, None);
     }
 
     /// At each look: what the thread has said, journaled and kept; and the connection kept in

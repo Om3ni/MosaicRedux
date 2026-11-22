@@ -51,7 +51,7 @@ async fn while_stopped_rcon_is_switched_on_with_a_password_and_nothing_is_sent()
     let refused = client.call("set_rcon", json!({"enabled": true, "password": null})).await.expect_err("no password");
     assert_eq!(refused.code, "rcon_needs_password");
     let set = client.call("set_rcon", json!({"enabled": true, "password": "hunter2"})).await.expect("set");
-    assert_eq!(set, json!({"enabled": true, "password_changed": true}));
+    assert_eq!(set, json!({"enabled": true, "password_changed": true, "queued": false}));
     let text = fs::read_to_string(game_ini(&stage.root)).expect("Game.ini");
     assert!(text.contains("\r\nRconEnabled=True\r\n") && text.contains("\r\nRconPassword=hunter2\r\n") && text.contains("RconMaxKarma=60"), "{text}");
     let now = snapshot(&mut client).await;
@@ -63,8 +63,8 @@ async fn while_stopped_rcon_is_switched_on_with_a_password_and_nothing_is_sent()
     assert_eq!(refused.code, "rcon_not_running");
     let passwords = client.call("passwords", Value::Null).await.expect("passwords");
     assert_eq!(passwords["rcon"], json!("hunter2"), "revealed only when asked");
-    let written = last_journaled(&stage.root, "rcon_settings_written");
-    assert_eq!(written["password_changed"], json!(true));
+    let written = last_journaled(&stage.root, "setting_written");
+    assert_eq!(written["setting"], json!("rcon_password"), "journaled by name, never by value");
     assert!(!fs::read_to_string(helm::quarters(&stage.root).join("journal.jsonl")).expect("journal").contains("hunter2"), "never journaled");
     drop(overwatch);
 }
@@ -84,8 +84,10 @@ async fn a_running_server_is_talked_to_and_what_ends_it_is_refused() {
     let ready_now = settle(&mut client, now, |seen| seen["state"] == json!("running") && seen["rcon"]["standing"] == json!("ready")).await;
     assert_eq!(ready_now["can"]["rcon_command"]["allowed"], json!(true));
     assert!(ready_now["capabilities"].as_array().expect("capabilities").iter().any(|capability| capability["name"] == json!("rcon") && capability["status"] == json!("ok")));
-    let refused = client.call("set_rcon", json!({"enabled": false, "password": null})).await.expect_err("running");
-    assert_ne!(refused.code, "", "the switch isn't written while the server runs");
+    // The switch while the server runs is queued for the next stop, never written to its file now.
+    let queued = client.call("set_rcon", json!({"enabled": false, "password": null})).await.expect("queued");
+    assert_eq!(queued["queued"], json!(true));
+    assert!(fs::read_to_string(game_ini(&stage.root)).expect("Game.ini").contains("RconEnabled=True"), "not written while running");
 
     let answer = client.call("rcon_command", json!({"command": "ListPlayers", "confirmed": false})).await.expect("ListPlayers");
     assert!(answer["reply"].as_str().expect("reply").starts_with("Idx | Char name"), "{answer}");
@@ -118,6 +120,9 @@ async fn a_running_server_is_talked_to_and_what_ends_it_is_refused() {
     assert_eq!(history["entries"].as_array().expect("entries").len(), 3, "{history}");
     let output = cli(&stage.root, "stop", &[]);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
+    let now = snapshot(&mut client).await;
+    settle(&mut client, now, |seen| seen["rcon"]["enabled"] == json!(false)).await;
+    assert!(fs::read_to_string(game_ini(&stage.root)).expect("Game.ini").contains("RconEnabled=False"), "the queued switch, written at the stop");
     drop(again);
 }
 

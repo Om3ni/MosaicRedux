@@ -42,15 +42,11 @@
   async function send() {
     if (await say(message, "Broadcast sent")) message = "";
   }
-
-  async function check() {
-    await run(() => client.call("check_updates", {}), { ok: "Checking Steam for server and mod updates" });
-  }
 </script>
 
 <Panel title="Quick actions">
   <div class={buttonGroup}>
-    <Button disabled={checking} title={checking ? "A check is under way" : "Asks Steam whether the server or a Workshop mod has an update; nothing is downloaded"} onclick={() => void check()}>Check for mod updates</Button>
+    <Button disabled={checking} title={checking ? "A check is under way" : "Asks Steam whether the server or a Workshop mod has an update; nothing is downloaded"} onclick={() => void run(() => client.call("check_updates", {}), { ok: "Checking Steam for server and mod updates" })}>Check for mod updates</Button>
   </div>
   <div class={buttonGroup}>
     <input
