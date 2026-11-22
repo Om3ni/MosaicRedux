@@ -35,6 +35,19 @@ test("a typed error is said in the Overwatch's words and the result is undefined
   assert.deepEqual(get(shown).map(({ tone, text }) => [tone, text]), [["danger", "No server is running from this install"]]);
 });
 
+test("a refusal the control asks about is handed to it by its code, and not said", async () => {
+  const { shown } = held();
+  const asked: string[] = [];
+  const failure = { code: "needs_confirming", params: {}, message: "Send it again to confirm" };
+  const result = await run(() => Promise.reject(failure), { asks: { needs_confirming: () => void asked.push("asked") } }, shown);
+  assert.equal(result, undefined);
+  assert.deepEqual(asked, ["asked"]);
+  assert.deepEqual(get(shown), [], "nothing said: the control asks instead");
+  await run(() => Promise.reject({ ...failure, code: "other" }), { asks: { needs_confirming: () => void asked.push("again") } }, shown);
+  assert.deepEqual(asked, ["asked"], "any other refusal is said as always");
+  assert.equal(get(shown).length, 1);
+});
+
 test("anything but a typed error is a defect: said, then thrown again", async () => {
   const { shown } = held();
   await assert.rejects(run(() => Promise.reject(new TypeError("x is undefined")), {}, shown), TypeError);

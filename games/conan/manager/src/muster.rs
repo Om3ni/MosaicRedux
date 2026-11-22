@@ -55,6 +55,10 @@ pub struct Facts {
     /// The instance's ports, from its standing orders.
     pub ports: Result<Ports>,
     pub holders: Vec<Holder>,
+    /// RCON's port when `Game.ini` turns it on, so its TCP listener is looked for too
+    /// (`conan-rcon.md`, decision 2; the server listens on it during boot, finding 2); Err when
+    /// its keys can't be read, which warns and checks no RCON port.
+    pub rcon: std::result::Result<Option<u16>, String>,
     /// Processes of any kind running from the install.
     pub residents: Vec<(Obstacle, Role)>,
     /// Uninspectable processes named like the server's programs.
@@ -88,13 +92,18 @@ pub fn gather(
         .collect();
     let suspects = census.suspects().map(|blind| Obstacle { pid: blind.pid, image: blind.image_name.to_string_lossy().into_owned() }).collect();
     let ports = standing_orders::read(quarters).map(|orders| orders.ports);
+    let rcon = match crate::rcon::Target::resolve(install) {
+        Ok(crate::rcon::Switch::On(target)) => Ok(Some(target.port)),
+        Ok(crate::rcon::Switch::Off { .. } | crate::rcon::Switch::Unset) => Ok(None),
+        Err(error) => Err(error.message().to_string()),
+    };
     let holders = match &ports {
-        Ok(ports) => holders(*ports)?,
+        Ok(ports) => holders(*ports, rcon.clone().ok().flatten())?,
         Err(_) => Vec::new(),
     };
     let mods = mod_lines(install);
     let docket = docket::read(quarters);
-    Ok(Facts { ports, holders, residents, suspects, unclean_world, mods, docket, available: memory::available(), footprint })
+    Ok(Facts { ports, holders, rcon, residents, suspects, unclean_world, mods, docket, available: memory::available(), footprint })
 }
 
 /// What a restart checks before its stop is sent: the refusals its start would meet that no
@@ -169,14 +178,15 @@ fn judge_mods(mods: Result<Option<Vec<ModLine>>>, refusals: &mut Vec<WireError>)
     }
 }
 
-/// Every process holding a UDP endpoint on either port, at any address.
-fn holders(ports: Ports) -> Result<Vec<Holder>> {
+/// Every process holding a UDP endpoint on the game or query port, or listening on RCON's TCP
+/// port when it's on, at any address.
+fn holders(ports: Ports, rcon: Option<u16>) -> Result<Vec<Holder>> {
     let mut found: Vec<Holder> = Vec::new();
     for (pid, held) in endpoint::every()? {
-        let kind = match held.port {
-            _ if held.protocol != Protocol::Udp => continue,
-            port if port == ports.game => "game",
-            port if port == ports.query => "query",
+        let kind = match (held.protocol, held.port) {
+            (Protocol::Udp, port) if port == ports.game => "game",
+            (Protocol::Udp, port) if port == ports.query => "query",
+            (Protocol::Tcp, port) if Some(port) == rcon => "rcon",
             _ => continue,
         };
         // One holder per process and port, though it may bind several addresses.
@@ -224,7 +234,8 @@ pub fn judge(facts: Facts) -> Preflight {
     let ports = judge_settings(&facts.ports, &mut refusals);
     for holder in &facts.holders {
         let who = holder.image.clone().unwrap_or_else(|| format!("PID {}", holder.pid));
-        let message = format!("UDP port {}, the {} port, is held by {who}", holder.port, holder.kind);
+        let protocol = if holder.kind == "rcon" { "TCP" } else { "UDP" };
+        let message = format!("{protocol} port {}, the {} port, is held by {who}", holder.port, holder.kind);
         let mut refusal = WireError::new(code::PORT_IN_USE, message).with("port", holder.port).with("kind", holder.kind).with("pid", holder.pid);
         if let Some(image) = &holder.image {
             refusal = refusal.with("image", image);
@@ -237,6 +248,9 @@ pub fn judge(facts: Facts) -> Preflight {
 
     if let Some(world) = &facts.unclean_world {
         warnings.push(unclean(world));
+    }
+    if let Err(why) = &facts.rcon {
+        warnings.push(WireError::new(code::RCON_PORT_UNCHECKED, format!("RCON's settings can't be read, so its port isn't checked: {why}")));
     }
 
     let footprint = match facts.footprint {
@@ -332,6 +346,7 @@ mod tests {
         Facts {
             ports: Ok(Ports { game: 7777, query: 27015 }),
             holders: Vec::new(),
+            rcon: Ok(None),
             residents: Vec::new(),
             suspects: Vec::new(),
             unclean_world: None,
@@ -390,6 +405,14 @@ mod tests {
         assert_eq!(codes(&preflight.refusals), ["port_in_use", "port_in_use"]);
         assert_eq!(preflight.refusals[0].params.get("kind").map(String::as_str), Some("query"));
         assert!(preflight.refusals[1].message.contains("PID 4"), "{}", preflight.refusals[1].message);
+        let mut rcon = clear();
+        rcon.holders = vec![Holder { port: 25575, kind: "rcon", pid: 77, image: None }];
+        let preflight = judge(rcon);
+        assert!(preflight.refusals[0].message.starts_with("TCP port 25575, the rcon port"), "{}", preflight.refusals[0].message);
+        let mut unread = clear();
+        unread.rcon = Err("Game.ini can't be read".into());
+        let preflight = judge(unread);
+        assert_eq!((codes(&preflight.refusals).len(), codes(&preflight.warnings)), (0, vec!["rcon_port_unchecked"]), "unreadable RCON settings warn, never refuse");
     }
 
     #[test]

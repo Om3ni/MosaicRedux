@@ -29,6 +29,11 @@
 //!                                         server binds and announces the ports it was given
 //!
 //! Variations, by environment variable (inherited from the stub):
+//!   STANDIN_RCON_PORT=<n>      also listen for RCON on TCP 127.0.0.1:n from boot, as the real
+//!                              server does (`docs/evidence/conan-rcon-2026-11-22.md`): Source
+//!                              RCON, the password in STANDIN_RCON_PASSWORD, each answer carrying
+//!                              the id of the request before it, `ListPlayers` and `broadcast`
+//!                              answered as observed, and anything else as `Unknown command`
 //!   STANDIN_KEEP_WAL=1         leave `-wal`/`-shm` behind at the clean exit
 //!   STANDIN_NO_QUERY_PORT=1    never announce the query port, so it never looks ready
 //!   STANDIN_NO_WINDOW=1        never open the control window; idle, using no CPU, until
@@ -254,6 +259,11 @@ fn serve(asked: Asked) -> Result<ExitCode, Box<dyn Error>> {
     if unsafe { SetTimer(window, 1, HEARTBEAT_MS, None) } == 0 {
         return Err(io::Error::last_os_error().into());
     }
+    if let Some(port) = number("STANDIN_RCON_PORT") {
+        let password = std::env::var("STANDIN_RCON_PASSWORD").unwrap_or_default();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", u16::try_from(port)?))?;
+        std::thread::spawn(move || rcon_listen(&listener, &password));
+    }
     // The boot: ready at once, after STANDIN_BOOT_MS, or never, dying after STANDIN_FAIL_BOOT_MS.
     // Either wait runs on its own thread, so the window's heartbeat goes on meanwhile.
     let log = Arc::new(Mutex::new(log));
@@ -398,4 +408,58 @@ unsafe extern "system" fn procedure(window: HWND, message: u32, wparam: WPARAM, 
     }
     // SAFETY: the default handling; for WM_CLOSE it destroys the window.
     unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
+/// RCON as the real server answers it (`docs/evidence/conan-rcon-2026-11-22.md` findings 3, 5, 7
+/// and 10): one thread per client, a held connection, and each answer's id the id of the request
+/// before it.
+fn rcon_listen(listener: &std::net::TcpListener, password: &str) {
+    for client in listener.incoming().flatten() {
+        let password = password.to_string();
+        std::thread::spawn(move || rcon_serve(client, &password));
+    }
+}
+
+fn rcon_serve(mut client: std::net::TcpStream, password: &str) {
+    let mut before = 0;
+    let mut authenticated = false;
+    loop {
+        let mut size = [0u8; 4];
+        if client.read_exact(&mut size).is_err() {
+            return;
+        }
+        let Ok(size) = usize::try_from(i32::from_le_bytes(size)) else { return };
+        if !(10..=4096).contains(&size) {
+            return;
+        }
+        let mut rest = vec![0u8; size];
+        if client.read_exact(&mut rest).is_err() {
+            return;
+        }
+        let id = i32::from_le_bytes([rest[0], rest[1], rest[2], rest[3]]);
+        let kind = i32::from_le_bytes([rest[4], rest[5], rest[6], rest[7]]);
+        let body = String::from_utf8_lossy(&rest[8..size - 2]).into_owned();
+        let (answer_id, answer, close) = if kind == 3 {
+            if body == password {
+                authenticated = true;
+                (0, "Authenticated.".to_string(), false)
+            } else {
+                (-1, "Authentication failed.".to_string(), true)
+            }
+        } else if !authenticated {
+            return;
+        } else if body.eq_ignore_ascii_case("listplayers") {
+            (before, "Idx | Char name | Player name | User ID | Platform ID | Platform Name
+".to_string(), false)
+        } else if body.to_ascii_lowercase().starts_with("broadcast ") {
+            (before, "Message has been broadcast.".to_string(), false)
+        } else {
+            (before, format!("Unknown command: {body}"), false)
+        };
+        before = id;
+        let Some(packet) = conan_dlo::rcon::packet(answer_id, 2, &answer) else { return };
+        if client.write_all(&packet).is_err() || close {
+            return;
+        }
+    }
 }

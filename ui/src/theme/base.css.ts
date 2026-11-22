@@ -621,6 +621,23 @@ export const textArea = style({
     "&:disabled": { opacity: 0.5 },
   },
 });
+/** A console's log: each line sent and its answer, newest last, scrolling inside its panel. */
+export const consoleLog = style({ display: "flex", flexDirection: "column", gap: "10px", padding: "12px 14px", maxHeight: "420px", overflowY: "auto" });
+export const consoleLine = style({ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", fontSize: "12px", color: vars.text.text });
+/** An answer as the server sent it: mono, its own line breaks kept. */
+export const consoleReply = style({
+  flex: "1 0 100%",
+  margin: 0,
+  padding: "8px 10px",
+  borderRadius: "6px",
+  background: vars.surface.bg,
+  border: `1px solid ${vars.surface.border}`,
+  fontFamily: vars.font.mono,
+  fontSize: "11.5px",
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+  color: vars.text.textDim,
+});
 /** A line of text typed in place: a Workshop link or id. */
 export const textInput = style({
   flex: "1 1 auto",

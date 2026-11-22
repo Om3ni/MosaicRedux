@@ -10,6 +10,7 @@ import type { MetricsFacts } from "./MetricsFacts";
 import type { ModListFacts } from "./ModListFacts";
 import type { OrphanFacts } from "./OrphanFacts";
 import type { OverwatchInfo } from "./OverwatchInfo";
+import type { RconFacts } from "./RconFacts";
 import type { ReachFacts } from "./ReachFacts";
 import type { ReportFacts } from "./ReportFacts";
 import type { RestartFacts } from "./RestartFacts";
@@ -125,4 +126,4 @@ build: BuildFacts,
  * The managed run held Stalled, and whether the window should ask about a scuttle; null
  * while it isn't Stalled.
  */
-stall: StallFacts | null, can: Can, };
+stall: StallFacts | null, rcon: RconFacts, can: Can, };

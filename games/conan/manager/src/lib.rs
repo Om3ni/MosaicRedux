@@ -38,6 +38,7 @@ pub mod workshop;
 pub mod protocol;
 pub mod pulse;
 pub mod quarters;
+pub mod rcon;
 pub mod reckoning;
 pub mod refit;
 pub mod relief;

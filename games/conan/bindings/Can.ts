@@ -33,4 +33,13 @@ mount: Permission, wipe: Permission,
  * The Update button: only while nothing runs from the install, and only for an install
  * Steam's manifest records.
  */
-update: Permission, };
+update: Permission, 
+/**
+ * An RCON line: RCON on, the server Running, not locked out. Each line's own refusals are
+ * the command's.
+ */
+rcon_command: Permission, broadcast: Permission, 
+/**
+ * Changing the switch or the password: only while the server's files may be written.
+ */
+set_rcon: Permission, };

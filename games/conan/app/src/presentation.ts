@@ -58,7 +58,7 @@ export function exitPhrase(exit: ExitClass): string {
 /** A capability in the status strip: its name, and its standing as a tone (`ui-spec.md`,
  * amendment of 2026-11-19, item 4). The standing is the Overwatch's; only the look is here. */
 export function capabilityLook(capability: CapabilityFacts): { tone: Tone; label: string } {
-  const label = capability.name === "process" ? "Process" : "Records";
+  const label = { process: "Process", records: "Records", rcon: "RCON" }[capability.name];
   switch (capability.status) {
     case "ok":
       return { tone: "ok", label };

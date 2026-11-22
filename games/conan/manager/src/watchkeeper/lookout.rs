@@ -197,10 +197,10 @@ impl Watchkeeper {
         }
     }
 
-    /// The join and admin passwords, read from the server's settings when asked.
+    /// The join, admin and RCON passwords, read from the server's settings when asked.
     pub(super) fn passwords(&mut self) -> std::result::Result<Passwords, WireError> {
         let read = |key| crate::charter::read(&self.install, key).map_err(|error| error.wire().clone());
-        Ok(Passwords { join: read(crate::charter::JOIN_PASSWORD)?, admin: read(crate::charter::ADMIN_PASSWORD)? })
+        Ok(Passwords { join: read(crate::charter::JOIN_PASSWORD)?, admin: read(crate::charter::ADMIN_PASSWORD)?, rcon: read(crate::charter::RCON_PASSWORD)? })
     }
 
 }

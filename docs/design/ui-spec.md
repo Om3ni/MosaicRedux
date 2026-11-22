@@ -466,3 +466,23 @@ is withdrawn everywhere this spec names it. Scuttle leaves the header's controls
 the bottom of the rail, below the screens, with a hazard sign, in `danger`, unlike a screen entry;
 it opens the same confirm. While the Overwatch's `stall.ask` is set, a `danger` banner on every
 screen asks "Scuttle it?", with Scuttle… (the confirm) and Not now (for that stall only).
+
+## Amendment — user decision, 2026-11-22: Home's parity with the original, now
+
+The user, after A6 put the RCON switch and password on the RCON screen: "the things that live on
+PZ's launcher on its home page need to be there on what we are building ... I do not want divergence
+of visual identity between games". Compared panel by panel with the frozen app's Home
+(`HomeView.svelte`, `SettingsForm.svelte`, `ServerPanel.svelte`, `ScheduledActions.svelte`,
+`SetupPanel.svelte`, read only) and approved ("yees").
+
+1. **Home now has its left column:** **Network & RCON** (the game, query and RCON ports, Enable
+   RCON and the RCON password, as the original's form has them), under where Essentials goes with
+   A7. The RCON screen keeps RCON's standing and the console only. The ports are shown, and edited
+   with A7.
+2. **Quick actions gain the original's Check for mod updates and its 10, 5 and 1 minute restart
+   warnings**, in its words, beside Broadcast. Launching the game client still waits
+   (`conan-dev-workflow.md`, decision 6).
+3. **Still to come, each in the original's place:** Essentials (A7), Scheduled actions (A9) and Setup
+   (A8). Where the original wrote settings while the server ran and offered "Restart now / Later",
+   Mosaic holds the change for the next stop (`CLAUDE.md` §4): the server discards file edits made
+   after it boots.

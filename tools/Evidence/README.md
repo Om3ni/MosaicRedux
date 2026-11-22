@@ -58,3 +58,10 @@ directory index as data, and prints every `modinfo.json` entry it finds, with th
 Workshop ids. It writes nothing and runs nothing. `--list` also prints every file the index names:
 `python -I tools\Evidence\pak_index.py [--list] <pak> …`
 (`docs/evidence/conan-pak-index-2026-11-21.md`).
+
+`rcon_probe.py` (step A6, 2026-11-22) talks Source RCON to a server on `127.0.0.1`: one
+authentication, a session of commands on one connection, or two clients at once, printing every
+packet with its id, type and timing. The password is read from a file and never printed; it sends
+only the commands named on its command line. Never name a command that ends or restarts the server.
+`python -I tools\Evidence\rcon_probe.py (auth|session|two) <port> <password-file|WRONG> [command …]`
+(`docs/evidence/conan-rcon-2026-11-22.md`).

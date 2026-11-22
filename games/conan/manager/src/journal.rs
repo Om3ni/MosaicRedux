@@ -59,6 +59,37 @@ impl Journal {
     /// line that names `value` but isn't JSON, is an error: what it holds isn't known, and is
     /// never taken for "not there" (`CLAUDE.md` §4).
     pub fn newest(&self, event: &str, key: &str, value: &str) -> Result<Option<Map<String, Value>>> {
+        let mut found = None;
+        self.scan(value, |entry| {
+            let it = entry.get("event").and_then(Value::as_str) == Some(event) && entry.get(key).and_then(Value::as_str) == Some(value);
+            if it {
+                found = Some(entry);
+            }
+            it
+        })?;
+        Ok(found)
+    }
+
+    /// The newest `count` `event` entries, oldest first, from the current file back through the
+    /// rolled ones, by the same rules as `newest`.
+    pub fn latest(&self, event: &str, count: usize) -> Result<Vec<Map<String, Value>>> {
+        let mut found = Vec::new();
+        if count == 0 {
+            return Ok(found);
+        }
+        let needle = format!("\"event\":\"{event}\"");
+        self.scan(&needle, |entry| {
+            if entry.get("event").and_then(Value::as_str) == Some(event) {
+                found.push(entry);
+            }
+            found.len() >= count
+        })?;
+        found.reverse();
+        Ok(found)
+    }
+
+    /// Hands `take` each entry whose line holds `needle`, newest first, until it says it's done.
+    fn scan(&self, needle: &str, mut take: impl FnMut(Map<String, Value>) -> bool) -> Result<()> {
         for n in 0..KEEP {
             let path = self.file.path(n);
             let text = match fs::read_to_string(&path) {
@@ -69,17 +100,17 @@ impl Journal {
                     return Err(Error::new(Code::DataFolder, format!("Can't read the journal file {}: {error}", path.display())).with_os_error(&error));
                 }
             };
-            // Only a line naming the value can be the one; the rest aren't parsed.
-            for line in text.lines().rev().filter(|line| line.contains(value)) {
+            // Only a line naming the needle can be one; the rest aren't parsed.
+            for line in text.lines().rev().filter(|line| line.contains(needle)) {
                 let entry: Map<String, Value> = serde_json::from_str(line).map_err(|error| {
                     Error::new(Code::DataFolder, format!("A line of the journal file {} isn't JSON: {error}", path.display()))
                 })?;
-                if entry.get("event").and_then(Value::as_str) == Some(event) && entry.get(key).and_then(Value::as_str) == Some(value) {
-                    return Ok(Some(entry));
+                if take(entry) {
+                    return Ok(());
                 }
             }
         }
-        Ok(None)
+        Ok(())
     }
 }
 
@@ -122,6 +153,10 @@ mod tests {
         // A line naming the op that isn't JSON leaves its outcome unknown, never absent.
         std::fs::write(&rolled, "{\"event\":\"op_done\",\"op_id\":\"start-1\"\n").expect("plant a torn line");
         assert!(journal.newest("op_done", "op_id", "start-1").is_err());
+        std::fs::remove_file(&rolled).expect("unplant");
+        let latest = journal.latest("op_done", 5).expect("read");
+        assert_eq!(latest.iter().map(|entry| entry["n"].clone()).collect::<Vec<_>>(), vec![json!(1), json!(2)], "oldest first");
+        assert_eq!(journal.latest("op_done", 1).expect("read")[0]["n"], json!(2), "the newest when fewer are asked");
         std::fs::remove_dir_all(root).expect("clean up");
     }
 }

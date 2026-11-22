@@ -10,6 +10,10 @@ export type Said = {
   /** What to say once the Overwatch has accepted the request. A long operation's own outcome
    * arrives later, as its `op_done`; this only says it was taken. */
   ok?: string;
+  /** Refusals this control answers itself, by code, instead of saying them: a refusal that asks
+   * the person something (a confirm), never one hidden. The Overwatch's code decides, never its
+   * words (`CLAUDE.md` §6.6). */
+  asks?: Record<string, () => void>;
 };
 
 /** Runs `work`, a call to the Overwatch. Its typed error is shown with the Overwatch's message and
@@ -20,7 +24,9 @@ export async function run<T>(work: () => Promise<T>, said: Said = {}, shown: Toa
     result = await work();
   } catch (failure) {
     if (isConduitError(failure)) {
-      shown.say("danger", failure.message);
+      const asking = said.asks?.[failure.code];
+      if (asking) asking();
+      else shown.say("danger", failure.message);
       return undefined;
     }
     shown.say("danger", `This window failed unexpectedly: ${String(failure)}`);

@@ -5,6 +5,7 @@ import type { AddWorkshopModParams } from "./AddWorkshopModParams";
 import type { AdoptLedgerParams } from "./AdoptLedgerParams";
 import type { AdoptParams } from "./AdoptParams";
 import type { Adopted } from "./Adopted";
+import type { BroadcastParams } from "./BroadcastParams";
 import type { CaptureParams } from "./CaptureParams";
 import type { Captured } from "./Captured";
 import type { DeleteSlotParams } from "./DeleteSlotParams";
@@ -22,12 +23,17 @@ import type { OpStatusParams } from "./OpStatusParams";
 import type { Passwords } from "./Passwords";
 import type { Preflight } from "./Preflight";
 import type { PublicAddress } from "./PublicAddress";
+import type { RconCommandParams } from "./RconCommandParams";
+import type { RconHistory } from "./RconHistory";
+import type { RconReply } from "./RconReply";
+import type { RconSet } from "./RconSet";
 import type { ResolveModListParams } from "./ResolveModListParams";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
 import type { ScuttleParams } from "./ScuttleParams";
 import type { SearchWorkshopParams } from "./SearchWorkshopParams";
 import type { SetModListParams } from "./SetModListParams";
+import type { SetRconParams } from "./SetRconParams";
 import type { SetSteamKeyParams } from "./SetSteamKeyParams";
 import type { SlotDeleted } from "./SlotDeleted";
 import type { Slots } from "./Slots";
@@ -199,4 +205,23 @@ search_workshop: Method<SearchWorkshopParams, WorkshopPage>,
  * amendment of 2026-11-21): the start's update stage alone. Answers at once with its
  * `op_id`; its stages arrive as `op_progress`, its outcome as `op_done`.
  */
-update: Method<NoParams, UpdateRequested>, };
+update: Method<NoParams, UpdateRequested>, 
+/**
+ * Send one line to the server's RCON (`conan-rcon.md`): refused for a command that ends or
+ * restarts the server, and for one that acts on the live world until `confirmed`. Answers
+ * with the server's reply. Sent by the Overwatch, the one RCON client.
+ */
+rcon_command: Method<RconCommandParams, RconReply>, 
+/**
+ * Say a message to everyone on the server, through RCON's `broadcast`.
+ */
+broadcast: Method<BroadcastParams, RconReply>, 
+/**
+ * The last RCON lines sent and what answered them, newest last (decision 4).
+ */
+rcon_history: Method<NoParams, RconHistory>, 
+/**
+ * Turn RCON on or off and set its password, in `Game.ini`: only while the server's files may
+ * be written (decision 2).
+ */
+set_rcon: Method<SetRconParams, RconSet>, };

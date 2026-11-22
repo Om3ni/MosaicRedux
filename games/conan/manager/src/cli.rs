@@ -34,6 +34,10 @@ Usage: DLO status --install <folder>
        DLO discard-mod-list-edit --install <folder>
        DLO resolve-mod-list --install <folder> --keep (yours | file)
        DLO add-workshop-mod --install <folder> --link <Workshop link or id>
+       DLO rcon --install <folder> --command <line> [--confirmed]
+       DLO broadcast --install <folder> --message <text>
+       DLO rcon-history --install <folder>
+       DLO set-rcon --install <folder> --enabled (true | false) [--password-file <file>]
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
@@ -113,6 +117,16 @@ Usage: DLO status --install <folder>
   search-workshop
               One page of Conan's Workshop for some words, most popular first, through
               the Steam Web API key kept on the Mods screen. Requires serve.
+  rcon        Send one line to the server's RCON and print its answer. Refused for a
+              line that ends or restarts the server (Stop and Restart do that); a line
+              that acts on the live world (sql, exec, con, SetServerSetting, building
+              destruction) needs --confirmed. Requires serve, the server Running.
+  broadcast   Say a message to everyone on the server through RCON. Requires serve.
+  rcon-history
+              The last RCON lines sent and what answered them. Requires serve.
+  set-rcon    Turn RCON on or off in Game.ini, while the server is stopped. A new
+              password is read from the first line of --password-file, never from
+              the command line, which other programs can see. Requires serve.
 
 Exit codes: 0 success (for stop: verified; for preflight: nothing refuses; for
 start and restart: the server is ready); 1 Overwatch or install error, or a refusal;
@@ -149,6 +163,10 @@ pub enum Command {
     DiscardModListEdit { install: PathBuf },
     ResolveModList { install: PathBuf, keep: String },
     AddWorkshopMod { install: PathBuf, link: String },
+    Rcon { install: PathBuf, command: String, confirmed: bool },
+    Broadcast { install: PathBuf, message: String },
+    RconHistory { install: PathBuf },
+    SetRcon { install: PathBuf, enabled: bool, password_file: Option<PathBuf> },
     SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
 }
@@ -221,6 +239,29 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
                 None => 1,
             };
             Ok(Command::SearchWorkshop { install: given.install, text, page })
+        }
+        Some(word) if word == "rcon" => {
+            let given = HoldArguments::parse("rcon", args, &["--command"], &["--confirmed"])?;
+            let command = given.values.get("--command").cloned().ok_or_else(|| usage("rcon needs --command <line>"))?;
+            Ok(Command::Rcon { install: given.install, command, confirmed: given.switches.contains(&"--confirmed") })
+        }
+        Some(word) if word == "broadcast" => {
+            let given = HoldArguments::parse("broadcast", args, &["--message"], &[])?;
+            let message = given.values.get("--message").cloned().ok_or_else(|| usage("broadcast needs --message <text>"))?;
+            Ok(Command::Broadcast { install: given.install, message })
+        }
+        Some(word) if word == "rcon-history" => {
+            let given = HoldArguments::parse("rcon-history", args, &[], &[])?;
+            Ok(Command::RconHistory { install: given.install })
+        }
+        Some(word) if word == "set-rcon" => {
+            let given = HoldArguments::parse("set-rcon", args, &["--enabled", "--password-file"], &[])?;
+            let enabled = match given.values.get("--enabled").map(String::as_str) {
+                Some("true") => true,
+                Some("false") => false,
+                _ => return Err(usage("set-rcon needs --enabled true or --enabled false")),
+            };
+            Ok(Command::SetRcon { install: given.install, enabled, password_file: given.values.get("--password-file").map(PathBuf::from) })
         }
         Some(word) if word == "add-workshop-mod" => {
             let given = HoldArguments::parse("add-workshop-mod", args, &["--link"], &[])?;
@@ -452,6 +493,31 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Command::AddWorkshopMod { install, link } => {
             print_json(&ask(&install, "add_workshop_mod", json!({"link": link}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Rcon { install, command, confirmed } => {
+            print_json(&ask(&install, "rcon_command", json!({"command": command, "confirmed": confirmed}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Broadcast { install, message } => {
+            print_json(&ask(&install, "broadcast", json!({"message": message}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::RconHistory { install } => {
+            print_json(&ask(&install, "rcon_history", Value::Null)?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SetRcon { install, enabled, password_file } => {
+            // The password is read from its file here and goes only to the Overwatch; it's never
+            // printed.
+            let password = match password_file {
+                None => None,
+                Some(file) => {
+                    let text = std::fs::read_to_string(&file).map_err(|error| CliError::Local(Error::file(Code::Usage, "read", &file, &error)))?;
+                    Some(text.lines().next().unwrap_or_default().trim().to_string())
+                }
+            };
+            print_json(&ask(&install, "set_rcon", json!({"enabled": enabled, "password": password}))?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Serve { install } => {
@@ -717,6 +783,19 @@ mod tests {
         assert_eq!(
             parse(args(&["add-workshop-mod", "--install", "a", "--link", "864199675"])).expect("parse"),
             Command::AddWorkshopMod { install: "a".into(), link: "864199675".into() }
+        );
+        assert_eq!(
+            parse(args(&["rcon", "--install", "a", "--command", "sql select 1", "--confirmed"])).expect("parse"),
+            Command::Rcon { install: "a".into(), command: "sql select 1".into(), confirmed: true }
+        );
+        assert_eq!(
+            parse(args(&["set-rcon", "--install", "a", "--enabled", "true", "--password-file", "pw.txt"])).expect("parse"),
+            Command::SetRcon { install: "a".into(), enabled: true, password_file: Some("pw.txt".into()) }
+        );
+        assert_eq!(parse(args(&["set-rcon", "--install", "a", "--enabled", "yes"])).expect_err("usage").code(), Code::Usage);
+        assert_eq!(
+            parse(args(&["broadcast", "--install", "a", "--message", "Restart in 5"])).expect("parse"),
+            Command::Broadcast { install: "a".into(), message: "Restart in 5".into() }
         );
         assert_eq!(
             parse(args(&["resolve-mod-list", "--install", "a", "--keep", "file"])).expect("parse"),

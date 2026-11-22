@@ -4,4 +4,4 @@
  * The join and admin passwords from the server's inis (`charter`), for the window to show
  * on request. Null: none is set. Secrets: never in a snapshot, never logged (`CLAUDE.md` §8).
  */
-export type Passwords = { join: string | null, admin: string | null, };
+export type Passwords = { join: string | null, admin: string | null, rcon: string | null, };

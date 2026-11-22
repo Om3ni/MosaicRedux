@@ -1,7 +1,9 @@
 //! The charter: keys read from the server's own inis (`ConanSandbox\Saved\Config\WindowsServer`),
 //! for the facts the window shows about how to join: the join password and the admin password.
-//! Read only, and read when asked; the settings screen's reader and writer, with the config doc's
-//! fidelity rules, come with step A7 (`conan-config.md`). A file that can't be read is an error,
+//! Read when asked. Written only for the RCON switch and password (step A6, `conan-rcon.md`
+//! decision 2), one key at a time, while the server is Stopped, keeping every other byte; the
+//! settings screen's writer, with the config doc's whole fidelity rules, comes with step A7
+//! (`conan-config.md`). A file that can't be read is an error,
 //! never an empty one (`CLAUDE.md` §4). The values are secrets: never logged, journaled or put in
 //! a snapshot (`CLAUDE.md` §8).
 
@@ -26,6 +28,11 @@ pub struct Key {
 pub const JOIN_PASSWORD: Key = Key { file: "Engine.ini", section: "[OnlineSubsystem]", name: "ServerPassword" };
 /// The admin password: `ServerSettings.ini`, `[ServerSettings]`.
 pub const ADMIN_PASSWORD: Key = Key { file: "ServerSettings.ini", section: "[ServerSettings]", name: "AdminPassword" };
+/// RCON's switch, port and password: `Game.ini`, `[RconPlugin]` (`docs/evidence/conan-essentials-2026-11-19.md`
+/// row 10; `docs/evidence/conan-rcon-2026-11-22.md`).
+pub const RCON_ENABLED: Key = Key { file: "Game.ini", section: "[RconPlugin]", name: "RconEnabled" };
+pub const RCON_PORT: Key = Key { file: "Game.ini", section: "[RconPlugin]", name: "RconPort" };
+pub const RCON_PASSWORD: Key = Key { file: "Game.ini", section: "[RconPlugin]", name: "RconPassword" };
 
 /// The ini that holds `key`.
 pub fn path(install: &Install, key: Key) -> PathBuf {
@@ -37,6 +44,48 @@ pub fn read(install: &Install, key: Key) -> Result<Option<String>> {
     let path = path(install, key);
     let text = fs::read_to_string(&path).map_err(|error| Error::file(Code::SettingsUnreadable, "read", &path, &error))?;
     Ok(value(&text, key))
+}
+
+/// Sets `key` to `value`, keeping every other line, the file's line ending and its first line
+/// as they are (`docs/evidence/conan-config-writes.md` row 4). A key missing from its section is
+/// added at the section's end; a missing section is added at the file's end. The file must exist
+/// and be read first: a file that can't be read is never written as if empty (`CLAUDE.md` §4).
+/// The caller makes sure the server isn't running (`CLAUDE.md` §4).
+pub fn write(install: &Install, key: Key, value: &str) -> Result<()> {
+    let path = path(install, key);
+    let text = fs::read_to_string(&path).map_err(|error| Error::file(Code::SettingsUnreadable, "read", &path, &error))?;
+    crate::os::file::replace(&path, with_value(&text, key, value).as_bytes())
+}
+
+/// `text` with `key` set to `value`.
+fn with_value(text: &str, key: Key, value: &str) -> String {
+    let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut lines: Vec<String> = text.split(ending).map(str::to_string).collect();
+    let trailing = lines.last().is_some_and(String::is_empty);
+    if trailing {
+        lines.pop();
+    }
+    let set = format!("{}={value}", key.name);
+    let section = lines.iter().position(|line| line.trim().eq_ignore_ascii_case(key.section));
+    match section {
+        None => {
+            lines.push(key.section.to_string());
+            lines.push(set);
+        }
+        Some(start) => {
+            let end = lines.iter().skip(start + 1).position(|line| line.trim_start().starts_with('[')).map_or(lines.len(), |at| start + 1 + at);
+            let found = (start + 1..end).find(|&at| lines[at].split_once('=').is_some_and(|(name, _)| name.trim().eq_ignore_ascii_case(key.name)));
+            match found {
+                Some(at) => lines[at] = set,
+                None => lines.insert(end, set),
+            }
+        }
+    }
+    let mut out = lines.join(ending);
+    if trailing {
+        out.push_str(ending);
+    }
+    out
 }
 
 fn value(text: &str, key: Key) -> Option<String> {
@@ -80,6 +129,24 @@ mod tests {
     fn the_join_password_is_engine_ini_s_not_server_settings_empty_one() {
         assert_eq!(value(ENGINE, JOIN_PASSWORD).as_deref(), Some("opensesame"));
         assert_eq!(value(SETTINGS, JOIN_PASSWORD), None, "ServerSettings.ini's ServerPassword= is never read as the join password");
+    }
+
+    #[test]
+    fn a_key_is_written_in_place_keeping_every_other_byte() {
+        const GAME: &str = ";METADATA=(Diff=true, UseCommands=true)\r\n[RconPlugin]\r\nRconEnabled=False\r\nRconPort=25575\r\nRconMaxKarma=60\r\nRconPassword=\r\n[Other]\r\nX=1\r\n";
+        let on = with_value(GAME, RCON_ENABLED, "True");
+        assert_eq!(on, GAME.replace("RconEnabled=False", "RconEnabled=True"), "only that line changes");
+        let set = with_value(&on, RCON_PASSWORD, "pw");
+        assert_eq!(value(&set, RCON_PASSWORD).as_deref(), Some("pw"));
+        assert_eq!(value(&set, RCON_ENABLED).as_deref(), Some("True"));
+        assert!(set.ends_with("[Other]\r\nX=1\r\n") && set.starts_with(";METADATA="));
+        // A key missing from its section goes at the section's end; a missing section at the file's end.
+        let missing = with_value(";METADATA=x\r\n[RconPlugin]\r\nRconPort=1\r\n[Other]\r\nX=1\r\n", RCON_PASSWORD, "pw");
+        assert_eq!(missing, ";METADATA=x\r\n[RconPlugin]\r\nRconPort=1\r\nRconPassword=pw\r\n[Other]\r\nX=1\r\n");
+        let no_section = with_value("[Other]\r\nX=1\r\n", RCON_ENABLED, "True");
+        assert_eq!(no_section, "[Other]\r\nX=1\r\n[RconPlugin]\r\nRconEnabled=True\r\n");
+        let lf = with_value("[RconPlugin]\nRconEnabled=False\n", RCON_ENABLED, "True");
+        assert_eq!(lf, "[RconPlugin]\nRconEnabled=True\n", "the file's own line ending is kept");
     }
 
     #[test]

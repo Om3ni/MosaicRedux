@@ -128,6 +128,134 @@ pub struct Methods {
     /// amendment of 2026-11-21): the start's update stage alone. Answers at once with its
     /// `op_id`; its stages arrive as `op_progress`, its outcome as `op_done`.
     pub update: Method<NoParams, UpdateRequested>,
+    /// Send one line to the server's RCON (`conan-rcon.md`): refused for a command that ends or
+    /// restarts the server, and for one that acts on the live world until `confirmed`. Answers
+    /// with the server's reply. Sent by the Overwatch, the one RCON client.
+    pub rcon_command: Method<RconCommandParams, RconReply>,
+    /// Say a message to everyone on the server, through RCON's `broadcast`.
+    pub broadcast: Method<BroadcastParams, RconReply>,
+    /// The last RCON lines sent and what answered them, newest last (decision 4).
+    pub rcon_history: Method<NoParams, RconHistory>,
+    /// Turn RCON on or off and set its password, in `Game.ini`: only while the server's files may
+    /// be written (decision 2).
+    pub set_rcon: Method<SetRconParams, RconSet>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconCommandParams {
+    pub command: String,
+    /// The user was told the command acts on the live world, with no snapshot first, and said go.
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct BroadcastParams {
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconReply {
+    /// What the server answered, as it answered it, at most 16 KiB, with secrets masked.
+    pub reply: String,
+    /// The answer was longer, and was cut: the conduit carries at most 64 KiB a message.
+    pub cut: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconHistory {
+    /// The newest lines that fit one conduit message, oldest first.
+    pub entries: Vec<RconEntry>,
+    /// Older lines kept but not sent, as they wouldn't fit.
+    pub older: u32,
+}
+
+/// One RCON line and what came of it. Secrets are masked in both (`CLAUDE.md` §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconEntry {
+    pub at: String,
+    pub command: String,
+    pub outcome: RconOutcome,
+    /// The server's answer, or why there was none; at most 16 KiB.
+    pub reply: String,
+    /// The answer was longer, and was cut.
+    pub cut: bool,
+    /// `console` or `broadcast`.
+    pub by: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum RconOutcome {
+    Answered,
+    /// The server refused the password.
+    Refused,
+    /// Nothing answered on the port.
+    Unreachable,
+    /// The connection failed or went quiet after the line was sent: it may have run.
+    Lost,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SetRconParams {
+    pub enabled: bool,
+    /// A new password; null keeps the one set.
+    pub password: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconSet {
+    pub enabled: bool,
+    pub password_changed: bool,
+}
+
+/// RCON as the snapshot shows it: never its password (`CLAUDE.md` §8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconFacts {
+    /// Whether `Game.ini` turns RCON on; null when its settings can't be read (`problem`).
+    pub enabled: Option<bool>,
+    pub port: Option<u16>,
+    pub password_set: bool,
+    pub standing: RconStanding,
+    /// Why it isn't ready, in words.
+    pub problem: Option<String>,
+    /// Wrong passwords answered in a row; three stop all tries until the password changes.
+    pub refusals: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum RconStanding {
+    /// `Game.ini` turns RCON off.
+    Off,
+    /// On, and the server isn't Running: nothing to talk to.
+    Waiting,
+    /// On and Running: the Overwatch is connecting.
+    Connecting,
+    /// Connected and authenticated.
+    Ready,
+    /// The last try was refused its password.
+    Refused,
+    /// Three wrong passwords in a row: no more tries until the password changes.
+    LockedOut,
+    /// Nothing answered on the port.
+    Unreachable,
+    /// The connection was lost; the next line connects again.
+    Lost,
+    /// `Game.ini`'s RCON keys can't be read.
+    Unreadable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -225,6 +353,10 @@ pub const METHODS: Methods = Methods {
     forget_steam_key: Method::NEW,
     search_workshop: Method::NEW,
     update: Method::NEW,
+    rcon_command: Method::NEW,
+    broadcast: Method::NEW,
+    rcon_history: Method::NEW,
+    set_rcon: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -371,6 +503,32 @@ pub mod code {
     /// Less memory is free than the last run needed at its peak.
     pub const MEMORY_SHORT: &str = "memory_short";
     pub const MEMORY_UNREADABLE: &str = "memory_unreadable";
+    /// `Game.ini` turns RCON off.
+    pub const RCON_OFF: &str = "rcon_off";
+    /// RCON talks only to a server that's Running.
+    pub const RCON_NOT_RUNNING: &str = "rcon_not_running";
+    /// The command ends or restarts the server: Stop or Restart does that, and verifies the save.
+    pub const RCON_ENDS_SERVER: &str = "rcon_ends_server";
+    /// The command acts on the live world, with no snapshot first: send it again confirmed.
+    pub const RCON_CONFIRM_LIVE_WORLD: &str = "rcon_confirm_live_world";
+    /// Three wrong passwords in a row: no more tries until the password changes.
+    pub const RCON_LOCKED_OUT: &str = "rcon_locked_out";
+    /// The server refused the RCON password.
+    pub const RCON_REFUSED: &str = "rcon_refused";
+    /// Nothing answered on RCON's port.
+    pub const RCON_UNREACHABLE: &str = "rcon_unreachable";
+    /// The connection failed or went quiet after the line was sent: it may have run.
+    pub const RCON_LOST: &str = "rcon_lost";
+    /// An empty line, one over the length sent, or one with a line break.
+    pub const RCON_LINE_INVALID: &str = "rcon_line_invalid";
+    /// RCON on needs a password.
+    pub const RCON_NEEDS_PASSWORD: &str = "rcon_needs_password";
+    /// The RCON line is busy with another; one at a time (finding 7).
+    pub const RCON_BUSY: &str = "rcon_busy";
+    /// There's no Game.ini yet: the server writes it at its first start.
+    pub const RCON_NO_GAME_INI: &str = "rcon_no_game_ini";
+    /// A start's warning: RCON's settings can't be read, so its port wasn't checked.
+    pub const RCON_PORT_UNCHECKED: &str = "rcon_port_unchecked";
 }
 
 /// What the Overwatch sends without being asked. TypeScript calls it `OverwatchEvent` so it never
@@ -545,6 +703,7 @@ pub struct Snapshot {
     /// The managed run held Stalled, and whether the window should ask about a scuttle; null
     /// while it isn't Stalled.
     pub stall: Option<StallFacts>,
+    pub rcon: RconFacts,
     pub can: Can,
 }
 
@@ -848,6 +1007,7 @@ pub struct ModListResolved {
 pub struct Passwords {
     pub join: Option<String>,
     pub admin: Option<String>,
+    pub rcon: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -874,6 +1034,8 @@ pub enum Capability {
     Process,
     /// Keeping its records: the ledger, the journal and the memoir.
     Records,
+    /// Talking to the server through RCON; listed only while `Game.ini` turns it on.
+    Rcon,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -1238,6 +1400,12 @@ pub struct Can {
     /// The Update button: only while nothing runs from the install, and only for an install
     /// Steam's manifest records.
     pub update: Permission,
+    /// An RCON line: RCON on, the server Running, not locked out. Each line's own refusals are
+    /// the command's.
+    pub rcon_command: Permission,
+    pub broadcast: Permission,
+    /// Changing the switch or the password: only while the server's files may be written.
+    pub set_rcon: Permission,
 }
 
 /// A mount or a wipe on record, as the snapshot shows it.
@@ -1584,6 +1752,7 @@ impl Snapshot {
             metrics: None,
             reach: ReachFacts::unread(),
             stall: None,
+            rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0 },
             mod_list: ModListFacts {
                 lines: Vec::new(),
                 base: None,
@@ -1621,6 +1790,9 @@ impl Snapshot {
                 mount: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 wipe: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 update: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                rcon_command: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                broadcast: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                set_rcon: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -1670,6 +1842,22 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "update" => {
             let NoParams {} = METHODS.update.params(method, params)?;
             METHODS.update.result(method, orders.update().await?)
+        }
+        "rcon_command" => {
+            let params = METHODS.rcon_command.params(method, params)?;
+            METHODS.rcon_command.result(method, orders.rcon_command(params).await?)
+        }
+        "broadcast" => {
+            let params = METHODS.broadcast.params(method, params)?;
+            METHODS.broadcast.result(method, orders.broadcast(params).await?)
+        }
+        "rcon_history" => {
+            let NoParams {} = METHODS.rcon_history.params(method, params)?;
+            METHODS.rcon_history.result(method, orders.rcon_history().await?)
+        }
+        "set_rcon" => {
+            let params = METHODS.set_rcon.params(method, params)?;
+            METHODS.set_rcon.result(method, orders.set_rcon(params).await?)
         }
         "search_workshop" => {
             // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
@@ -1806,7 +1994,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 28);
+        assert_eq!(names.len(), 32);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

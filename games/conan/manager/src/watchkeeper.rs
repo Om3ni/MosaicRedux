@@ -65,6 +65,7 @@ mod outfitting;
 mod provisioning;
 mod quartermaster;
 mod refitting;
+mod signalman;
 mod stowing;
 
 /// How often the watchkeeper looks when nothing asks it to.
@@ -103,7 +104,11 @@ enum Order {
     ForgetSteamKey(Reply<crate::protocol::SteamKeyKept>),
     SteamKey(Reply<String>),
     Update(Reply<crate::protocol::UpdateRequested>),
-    /// Wakes it to see the stop flag.
+    RconCommand(crate::protocol::RconCommandParams, Reply<crate::protocol::RconReply>),
+    Broadcast(crate::protocol::BroadcastParams, Reply<crate::protocol::RconReply>),
+    RconHistory(Reply<crate::protocol::RconHistory>),
+    SetRcon(crate::protocol::SetRconParams, Reply<crate::protocol::RconSet>),
+    /// Wakes it to see the stop flag, or to hear what the signalman has said.
     Wake,
 }
 
@@ -222,6 +227,22 @@ impl Orders {
         self.ask(Order::Update).await
     }
 
+    pub async fn rcon_command(&self, params: crate::protocol::RconCommandParams) -> std::result::Result<crate::protocol::RconReply, WireError> {
+        self.ask(|reply| Order::RconCommand(params, reply)).await
+    }
+
+    pub async fn broadcast(&self, params: crate::protocol::BroadcastParams) -> std::result::Result<crate::protocol::RconReply, WireError> {
+        self.ask(|reply| Order::Broadcast(params, reply)).await
+    }
+
+    pub async fn rcon_history(&self) -> std::result::Result<crate::protocol::RconHistory, WireError> {
+        self.ask(Order::RconHistory).await
+    }
+
+    pub async fn set_rcon(&self, params: crate::protocol::SetRconParams) -> std::result::Result<crate::protocol::RconSet, WireError> {
+        self.ask(|reply| Order::SetRcon(params, reply)).await
+    }
+
     /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
     pub async fn steam_key(&self) -> std::result::Result<String, WireError> {
         self.ask(Order::SteamKey).await
@@ -267,7 +288,19 @@ impl Watch {
         }
         let (sender, receiver) = sync_channel(ORDER_QUEUE);
         let stop = Arc::new(AtomicBool::new(false));
-        let keeper = Watchkeeper::new(install, quarters, memoir, journal, read, bulletin);
+        // The RCON history from before this Overwatch (decision 4): read once, at its start.
+        let seeded = journal.latest("rcon_command", 200).map(|entries| entries.into_iter().filter_map(signalman::entry_of).collect());
+        let (seeded, seed_problem) = match seeded {
+            Ok(seeded) => (seeded, None),
+            Err(error) => (Vec::new(), Some(error.to_string())),
+        };
+        let signalman = signalman::Signalman::start(sender.clone(), seeded)
+            .map_err(|error| Error::new(Code::OsCall, format!("Can't start the RCON client: {error}")).with_os_error(&error))?;
+        let mut keeper = Watchkeeper::new(install, quarters, memoir, journal, read, bulletin, signalman);
+        if let Some(problem) = seed_problem {
+            keeper.memoir.note(format!("watchkeeper: the RCON history couldn't be read back from the journal: {problem}"));
+            keeper.journal_failure.get_or_insert(problem);
+        }
         let flag = Arc::clone(&stop);
         let thread = std::thread::Builder::new()
             .name("watchkeeper".into())
@@ -364,6 +397,8 @@ struct Watchkeeper {
     docket_problem: Option<String>,
     /// The update check under way, and the last one's outcome (`quartermaster`).
     quartermaster: quartermaster::Quartermaster,
+    /// The one RCON client (`signalman`).
+    signalman: signalman::Signalman,
     /// The start whose update stage this Overwatch drives (`refitting`); None for one it found
     /// on record after being lost, which is never carried on to a spawn.
     refitting: Option<refitting::Refitting>,
@@ -372,7 +407,7 @@ struct Watchkeeper {
 }
 
 impl Watchkeeper {
-    fn new(install: Install, quarters: Quarters, memoir: Memoir, journal: Journal, ledger: LedgerRead, bulletin: Bulletin) -> Watchkeeper {
+    fn new(install: Install, quarters: Quarters, memoir: Memoir, journal: Journal, ledger: LedgerRead, bulletin: Bulletin, signalman: signalman::Signalman) -> Watchkeeper {
         let mut keeper = Watchkeeper {
             install,
             quarters,
@@ -408,6 +443,7 @@ impl Watchkeeper {
             ladings: outfitting::Ladings::default(),
             docket_problem: None,
             quartermaster: quartermaster::Quartermaster::default(),
+            signalman,
             refitting: None,
             fetch_problem: None,
         };
@@ -491,6 +527,7 @@ impl Watchkeeper {
         self.hear_check();
         self.advance_refit();
         self.settle_fetch();
+        self.hear_signalman();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -1247,7 +1284,9 @@ impl Watchkeeper {
         // Leftover-cleanup problems count against the records too: with History off Home, the
         // Records capability is where they show (`ui-spec.md`, amendment of 2026-11-19, later).
         let troubles: Vec<String> = failures.iter().chain(&orphan_problems).cloned().collect();
-        let capabilities = self.capabilities(&troubles);
+        let rcon = self.rcon_facts();
+        let mut capabilities = self.capabilities(&troubles);
+        capabilities.extend(self.rcon_capability(&rcon));
         let report = self.report_facts();
         let metrics = self.metrics_facts();
         self.refresh_ladings();
@@ -1279,6 +1318,7 @@ impl Watchkeeper {
             snapshot.mod_list = mod_list;
             snapshot.build = build;
             snapshot.stall = stall;
+            snapshot.rcon = rcon;
         });
     }
 
@@ -1382,6 +1422,9 @@ impl Watchkeeper {
             mount: permission(self.may_touch_world(Some(StowageKind::Mount))),
             wipe: permission(self.may_touch_world(Some(StowageKind::Wipe))),
             update: permission(self.may_update()),
+            rcon_command: permission(self.may_rcon_command()),
+            broadcast: permission(self.may_rcon_command()),
+            set_rcon: permission(self.may_set_rcon()),
         }
     }
 
@@ -1629,6 +1672,14 @@ impl Watchkeeper {
             }
             Order::Wipe(params, reply) => {
                 let _ = reply.send(self.wipe(params));
+            }
+            Order::RconCommand(params, reply) => self.rcon_command(params, reply),
+            Order::Broadcast(params, reply) => self.broadcast(params, reply),
+            Order::RconHistory(reply) => {
+                let _ = reply.send(Ok(self.rcon_history()));
+            }
+            Order::SetRcon(params, reply) => {
+                let _ = reply.send(self.set_rcon(params));
             }
             Order::Wake => {}
         }
