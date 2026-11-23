@@ -8,9 +8,8 @@
 
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
-  import Panel from "@mosaic/ui/components/Panel.svelte";
   import { run } from "@mosaic/ui/run.ts";
-  import { buttonGroup, hint, logConsole, logLive, spacer, wide } from "@mosaic/ui/theme/base.css.ts";
+  import { consoleBar, consoleScreen, hint, logConsole, logLive, segment, segmentOn, segmented, spacer } from "@mosaic/ui/theme/base.css.ts";
 
   import type { LogPlace } from "../../bindings/LogPlace";
   import type { LogSource } from "../../bindings/LogSource";
@@ -82,18 +81,18 @@
   void more();
 </script>
 
-<div class={wide}>
-  <Panel title="Logs" flush>
-    {#snippet aside()}
-      <div class={buttonGroup}>
-        <Button size="sm" variant={source === "server" ? "primary" : "plain"} onclick={() => show("server")}>Server console{#if source === "server" && live}<span class={logLive} title="live"></span>{/if}</Button>
-        <Button size="sm" variant={source === "steamcmd" ? "primary" : "plain"} onclick={() => show("steamcmd")}>SteamCMD{#if source === "steamcmd" && live}<span class={logLive} title="live"></span>{/if}</Button>
-        <span class={spacer}></span>
-        <span class={hint}>{path}</span>
-        <Button size="sm" onclick={() => (text = "")}>Clear</Button>
-      </div>
-    {/snippet}
-    {#if stopped}<p class={hint} style:padding="8px 14px 0">Reading stopped. Choose the source again to try once more.</p>{/if}
-    <pre class={logConsole} bind:this={shown}>{#if text !== ""}{text}{:else if source === "server"}No server output yet. Start the server to see its console here: a live view of ConanSandbox.log.{:else}Nothing from SteamCMD yet. An update or a Workshop download shows its output here.{/if}</pre>
-  </Panel>
+<!-- The original's shape (the user's screenshots, 2026-11-23): no card; the two sources in one pill (Server console first, the user, 2026-11-23)
+     and Clear on the bar; the console filling the rest of the window. -->
+<div class={consoleScreen}>
+  <div class={consoleBar}>
+    <div class={segmented}>
+      <button type="button" class={[segment, source === "server" && segmentOn]} onclick={() => show("server")}>Server console{#if source === "server" && live}<span class={logLive} title="live"></span>{/if}</button>
+      <button type="button" class={[segment, source === "steamcmd" && segmentOn]} onclick={() => show("steamcmd")}>SteamCMD{#if source === "steamcmd" && live}<span class={logLive} title="live"></span>{/if}</button>
+    </div>
+    <span class={spacer}></span>
+    {#if source === "server" && path}<span class={hint} title={path}>{path.split("\\").pop()}</span>{/if}
+    <Button size="sm" onclick={() => (text = "")}>Clear</Button>
+  </div>
+  {#if stopped}<p class={hint}>Reading stopped. Choose the source again to try once more.</p>{/if}
+  <pre class={logConsole} bind:this={shown}>{#if text !== ""}{text}{:else if source === "server"}No server output yet: start the server to stream its console here (a live view of ConanSandbox.log).{:else}Idle: an update or a Workshop download streams SteamCMD's output here.{/if}</pre>
 </div>

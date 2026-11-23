@@ -1,6 +1,7 @@
 // The Conan window's build: Svelte, with vanilla-extract compiling the shared look and Conan's
 // theme to plain CSS files, so the window's content-security policy needs no inline style.
-import { realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { svelte } from "@sveltejs/vite-plugin-svelte";
@@ -24,8 +25,15 @@ const styled: Plugin = {
   },
 };
 
+// The stamp the window shows beside its name (the user, 2026-11-23: "I would like the version stamp
+// readded"): the suite's version, and the commit it was built from (`CLAUDE.md` §14). Git that
+// can't answer fails the build: a window never shows a stamp it made up.
+const version = (JSON.parse(readFileSync(new URL("package.json", import.meta.url), "utf8")) as { version: string }).version;
+const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
+
 export default defineConfig({
   root,
+  define: { __MOSAIC_VERSION__: JSON.stringify(version), __MOSAIC_COMMIT__: JSON.stringify(commit) },
   plugins: [svelte(), vanillaExtractPlugin(), styled],
   clearScreen: false,
   server: { port: 5173, strictPort: true },

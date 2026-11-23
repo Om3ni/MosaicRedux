@@ -109,7 +109,8 @@
   const look = $derived(snapshot ? stateLook(snapshot.state) : stateLook("unknown"));
   const meta = $derived.by(() => {
     if (!snapshot) return connection.status === "connecting" ? "reaching the Overwatch" : "Overwatch not reachable";
-    if (snapshot.state === "stopped" && snapshot.last_exit) return exitPhrase(snapshot.last_exit.class);
+    // Stopped says just that, as the original did (the user, 2026-11-23); how it ended is on hover.
+    if (snapshot.state === "stopped") return undefined;
     return snapshot.reason ? codeWords(snapshot.reason) : `for ${elapsed(snapshot.since, now)}`;
   });
 
@@ -168,11 +169,11 @@
       <div class={emblem} aria-hidden="true">M</div>
       <div>
         <div class={brandTitle}>Mosaic</div>
-        <div class={brandSub}>Conan Exiles</div>
+        <div class={brandSub} title={`Built from commit ${__MOSAIC_COMMIT__}`}>Conan Exiles · v{__MOSAIC_VERSION__}</div>
       </div>
     </div>
     <Picker items={items} {selected} empty="No install yet" onselect={(id) => void select(id)} add={{ label: "Add an install…", onadd: () => void add() }} />
-    <StatusPill tone={look.tone} label={look.label} {meta} pulsing={look.pulsing && snapshot !== undefined} />
+    <StatusPill tone={look.tone} label={look.label} {meta} title={snapshot?.state === "stopped" && snapshot.last_exit ? exitPhrase(snapshot.last_exit.class) : undefined} pulsing={look.pulsing && snapshot !== undefined} />
     <span class={spacer}></span>
     {#if client && snapshot}
       <Controls {client} {snapshot} asked={(opId) => asked.add(opId)} starting={() => (screen = "logs")} />

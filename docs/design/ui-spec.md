@@ -517,3 +517,36 @@ Recommended by the engineer, approved by the user ("Yes to all", 19:20 UTC).
    wait until they're seen answering.
 6. **2026-11-23:** the RCON screen's chips are now the server's own `help` (`conan-rcon.md`, amendment
    of that date), replacing item 5's fixed three once RCON has connected in a run.
+
+## Amendment — user direction, 2026-11-23: the Logs and RCON screens are drawn as the original's
+
+The user, with screenshots of the frozen app beside ours: "What you've built looks cluttered and
+busy. It's persisting stuff far past its necessary run. Same with Logs. Our window is too short in
+logs. And you've pretty much failed to keep the visual identity that I asked you to." The engineer
+had drawn both screens from this spec's panels instead of the original's own screens; corrected:
+
+1. **Both are console screens, not cards:** a bar across the top, then the console filling the rest of
+   the window (`consoleScreen`). Logs: the two sources in one pill (SteamCMD | Server console), the
+   live mark, the log's file name, Clear. RCON: the title, RCON's state in a quiet chip, Clear; the
+   callout with Open server console while RCON can't be talked to; the cheat sheet in one row that
+   scrolls sideways; one plain console; the line and Send at the foot.
+2. **The RCON console shows this run's lines only,** as the original showed one session, and nothing
+   while no server runs; Clear hides what's there. The journal still keeps every line (decision 30),
+   and ↑/↓ still recalls earlier ones.
+3. **Before a screen is shown to the user, it's compared with the original's screenshot of the same
+   screen.** Where they differ, the difference is one the user decided, and named.
+
+## Amendment — user decisions, 2026-11-23, later: the header as the original's
+
+Asked after the comparison of the same date: "Deploy is a feature we are adding, so it can stay. I'm
+okay with the new icon. I would like the version stamp readded. I would like my old layout of
+buttons. I think reducing it down to Stopped again would be fine."
+
+1. **The header's controls in the original's order:** Start · Stop · Restart, then Update apart and lit
+   (primary). Adopt, for a Foreign server, still comes first when shown.
+2. **The version stamp beside the name:** "Conan Exiles · v2.0.0", the commit it was built from on
+   hover (`CLAUDE.md` §14). The build fails rather than show a made-up commit.
+3. **The pill says just "STOPPED"** while stopped; how the last run ended is on hover. Other states keep
+   their few words (a reason, how long).
+4. **Unchanged by the user's word:** the "M" emblem, Deploy on the rail, Scuttle at its foot. The rail's
+   "Saves" and the status strip's capabilities weren't answered; they stay as they are until asked.

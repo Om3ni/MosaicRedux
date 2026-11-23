@@ -679,14 +679,60 @@ export const formPrompt = style({
   fontSize: "12px",
   color: vars.text.text,
 });
-/** A log as it's written: mono, its own line breaks, scrolling inside its panel (the original's
- * console). */
+// ---- a console screen, as the original app's Logs and RCON screens are drawn: no card, a bar
+// ---- across the top, the console filling the rest of the window (the user's screenshots, 2026-11-23)
+
+/** The whole content area, top to bottom: the bar, the console, a foot. */
+export const consoleScreen = style({
+  gridColumn: "1 / -1",
+  display: "flex",
+  flexDirection: "column",
+  gap: "10px",
+  height: "calc(100vh - 130px)",
+  minHeight: "320px",
+});
+/** The bar across the top: what's shown, then its actions at the right. */
+export const consoleBar = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "10px", minWidth: 0 });
+export const consoleTitle = style({ margin: 0, fontSize: "14px", fontWeight: 650, color: vars.text.text });
+/** A state beside the title, quiet: "server offline", "connected". */
+export const consoleChip = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  padding: "3px 10px",
+  borderRadius: "999px",
+  background: vars.surface.bg3,
+  border: `1px solid ${vars.surface.border}`,
+  fontSize: "12px",
+  color: vars.text.textDim,
+});
+/** Two sources side by side in one pill, the chosen one lit. */
+export const segmented = style({ display: "inline-flex", padding: "3px", borderRadius: "8px", background: vars.surface.bg2, border: `1px solid ${vars.surface.border}` });
+export const segment = style({
+  appearance: "none",
+  border: 0,
+  background: "none",
+  padding: "5px 12px",
+  borderRadius: "6px",
+  font: "inherit",
+  fontSize: "12.5px",
+  fontWeight: 560,
+  color: vars.text.textDim,
+  cursor: "pointer",
+  display: "inline-flex",
+  alignItems: "center",
+  selectors: { "&:hover": { color: vars.text.text } },
+});
+export const segmentOn = style({ background: vars.accent.accentGlow, color: vars.accent.onAccentGlow });
+/** A log or a console as it's written: mono, its own line breaks, filling what's left and scrolling. */
 export const logConsole = style({
+  flex: "1 1 auto",
+  minHeight: 0,
   margin: 0,
   padding: "12px 14px",
-  height: "calc(100vh - 260px)",
-  minHeight: "240px",
   overflow: "auto",
+  borderRadius: "8px",
+  border: `1px solid ${vars.surface.border}`,
   background: vars.surface.bg,
   fontFamily: vars.font.mono,
   fontSize: "11.5px",
@@ -695,6 +741,13 @@ export const logConsole = style({
   overflowWrap: "anywhere",
   color: vars.text.textDim,
 });
+/** Chips in one row that scrolls sideways rather than wrapping into a wall. */
+export const chipRow = style({ flex: "0 0 auto", display: "flex", gap: "6px", overflowX: "auto", paddingBottom: "4px" });
+// Its scrollbar is the theme's, and slim. (`scrollbar-width` would make Chromium ignore the theme's
+// `::-webkit-scrollbar` and draw its own light bar: the user's screenshot, 2026-11-23.)
+globalStyle(`${chipRow}::-webkit-scrollbar`, { height: "6px" });
+/** A line sent, in a console: brighter than what answered it. */
+export const consoleSent = style({ color: vars.text.text });
 /** The live mark beside a log source while what writes it runs. */
 export const logLive = style({ display: "inline-block", width: "7px", height: "7px", marginLeft: "6px", borderRadius: "50%", background: vars.ok.base });
 /** A line of text typed in place: a Workshop link or id. */

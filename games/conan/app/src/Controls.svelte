@@ -1,4 +1,5 @@
-<!-- The window's controls. Each is greyed only by the Overwatch's `can` flag, with the flag's reason
+<!-- The window's controls, in the original's order (the user, 2026-11-23): Start · Stop · Restart, then
+     Update apart and lit. Each is greyed only by the Overwatch's `can` flag, with the flag's reason
      on hover (`CLAUDE.md` §6.4); the Overwatch enforces every request regardless. Scuttle isn't
      here: it sits at the foot of the rail (`conan-lifecycle.md`, amendment of 2026-11-21). -->
 <script lang="ts">
@@ -46,7 +47,8 @@
     <span class={vrule}></span>
   {/if}
   <Button variant="success" disabled={!snapshot.can.start.allowed} title={why(snapshot.can.start)} onclick={() => ask("start", "Start requested")}><Icon name="start" />Start</Button>
-  <Button disabled={!snapshot.can.restart.allowed} title={why(snapshot.can.restart)} onclick={() => ask("restart", "Restart requested: it starts again once its stop is verified")}><Icon name="restart" />Restart</Button>
-  <Button disabled={!snapshot.can.update.allowed} title={why(snapshot.can.update) ?? "Update the server and its Workshop mods, without starting it"} onclick={() => ask("update", "Update requested: checking Steam first")}><Icon name="update" />Update</Button>
   <Button disabled={!snapshot.can.stop.allowed} title={why(snapshot.can.stop)} onclick={() => ask("stop", "Stop requested: the server saves and exits in its own time")}><Icon name="stop" />Stop</Button>
+  <Button disabled={!snapshot.can.restart.allowed} title={why(snapshot.can.restart)} onclick={() => ask("restart", "Restart requested: it starts again once its stop is verified")}><Icon name="restart" />Restart</Button>
+  <span class={vrule}></span>
+  <Button variant="primary" disabled={!snapshot.can.update.allowed} title={why(snapshot.can.update) ?? "Update the server and its Workshop mods, without starting it"} onclick={() => ask("update", "Update requested: checking Steam first")}><Icon name="update" />Update</Button>
 </div>

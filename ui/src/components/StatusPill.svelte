@@ -9,6 +9,8 @@
     label: string;
     /** A word or two after the state: its reason, or how long it has held. */
     meta?: string;
+    /** Said on hover: more about the state than its word. */
+    title?: string;
     /** The dot pulses: something is happening now. */
     pulsing?: boolean;
     /** Changes waiting, as the Overwatch counts them, and what they wait for, on hover
@@ -16,10 +18,10 @@
     pending?: { count: number; title: string };
   };
 
-  let { tone, label, meta, pulsing = false, pending }: Props = $props();
+  let { tone, label, meta, title, pulsing = false, pending }: Props = $props();
 </script>
 
-<span class={[pill, pillTone[tone]]} role="status">
+<span class={[pill, pillTone[tone]]} role="status" {title}>
   <span class={[pillDot, pillDotTone[tone], pulsing && pillDotPulse[tone]]}></span>
   <span class={pillLabel}>{label}</span>
   {#if meta}<span class={pillMeta}>{meta}</span>{/if}
