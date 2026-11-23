@@ -137,3 +137,19 @@ Same install, scratch `LOCALAPPDATA` and build of the uncommitted A6 work. Times
   its file was deleted.
 - *Not observed:* a broadcast with characters outside ASCII (the window's warnings carry an em
   dash; this check sent a hyphen): how Conan shows UTF-8 in a broadcast is *verify*.
+
+## Update 2026-11-23: the cheat sheet read from `help`, and the Logs screen's reads
+
+Approved by the user ("Go ahead with what you need to do", 20:55 UTC). Same install and scratch
+`LOCALAPPDATA`; RCON on with the user's own password, as they had set it. Start 20:57:01, ready
+20:57:38; stop 20:58:01, `stopped_by_mosaic`, exit 0, at 20:59:28.
+
+- **Once RCON connected, the Overwatch's one `help` gave a sheet of 25 commands:** the 27 of
+  finding 11 less `Shutdown` and `restart`, in `help`'s order, with `sql`, `SetServerSetting`,
+  `exec`, `con` and `BuildingDestroy` marked as acting on the live world.
+- **`read-log --source server`** (the Logs screen's reads, from the CLI) gave the running server's
+  `ConanSandbox.log` from about 160 KB before its end (729 lines, 163,051 characters, in pieces),
+  marked live; after the stop, the same file, marked not being written.
+- **`read-log --source steamcmd`** gave the install's SteamCMD's `logs\console_log.txt` (its last lines
+  the start's update stage, `Unloading Steam API...`, `OK`), not being written.
+- The four inis were byte-identical to their copies after the run; only `game_0.db` in `Saved\`.

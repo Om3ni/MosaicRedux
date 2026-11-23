@@ -32,8 +32,9 @@
 //!   STANDIN_RCON_PORT=<n>      also listen for RCON on TCP 127.0.0.1:n from boot, as the real
 //!                              server does (`docs/evidence/conan-rcon-2026-11-22.md`): Source
 //!                              RCON, the password in STANDIN_RCON_PASSWORD, each answer carrying
-//!                              the id of the request before it, `ListPlayers` and `broadcast`
-//!                              answered as observed, and anything else as `Unknown command`
+//!                              the id of the request before it, `ListPlayers`, `broadcast` and
+//!                              a short `help` answered as observed, anything else as
+//!                              `Unknown command`
 //!   STANDIN_KEEP_WAL=1         leave `-wal`/`-shm` behind at the clean exit
 //!   STANDIN_NO_QUERY_PORT=1    never announce the query port, so it never looks ready
 //!   STANDIN_NO_WINDOW=1        never open the control window; idle, using no CPU, until
@@ -450,6 +451,17 @@ fn rcon_serve(mut client: std::net::TcpStream, password: &str) {
             return;
         } else if body.eq_ignore_ascii_case("listplayers") {
             (before, "Idx | Char name | Player name | User ID | Platform ID | Platform Name
+".to_string(), false)
+        } else if body.eq_ignore_ascii_case("help") {
+            (before, "Commands:
+	ListPlayers
+		Usage: listplayers
+	Shutdown
+		Usage: shutdown
+	sql
+		Usage: sql <query>.
+	broadcast
+		Usage: broadcast <message>
 ".to_string(), false)
         } else if body.to_ascii_lowercase().starts_with("broadcast ") {
             (before, "Message has been broadcast.".to_string(), false)

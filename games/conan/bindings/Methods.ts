@@ -12,6 +12,7 @@ import type { DeleteSlotParams } from "./DeleteSlotParams";
 import type { Discarded } from "./Discarded";
 import type { LaunchSet } from "./LaunchSet";
 import type { LedgerAdopted } from "./LedgerAdopted";
+import type { LogPiece } from "./LogPiece";
 import type { ModListEditDiscarded } from "./ModListEditDiscarded";
 import type { ModListResolved } from "./ModListResolved";
 import type { ModListSet } from "./ModListSet";
@@ -28,6 +29,7 @@ import type { RconCommandParams } from "./RconCommandParams";
 import type { RconHistory } from "./RconHistory";
 import type { RconReply } from "./RconReply";
 import type { RconSet } from "./RconSet";
+import type { ReadLogParams } from "./ReadLogParams";
 import type { ResolveModListParams } from "./ResolveModListParams";
 import type { ResolveSettingParams } from "./ResolveSettingParams";
 import type { RestartRequested } from "./RestartRequested";
@@ -244,4 +246,9 @@ resolve_setting: Method<ResolveSettingParams, SettingResolved>,
 /**
  * The ports and max players, Mosaic's own: written now, used from the next start.
  */
-set_launch: Method<SetLaunchParams, LaunchSet>, };
+set_launch: Method<SetLaunchParams, LaunchSet>, 
+/**
+ * The next piece of a log for the Logs screen (`logbook`): the server's own, or SteamCMD's.
+ * Read off the watch. Only the files the Overwatch names.
+ */
+read_log: Method<ReadLogParams, LogPiece>, };

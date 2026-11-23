@@ -81,7 +81,11 @@ async fn a_running_server_is_talked_to_and_what_ends_it_is_refused() {
     let output = cli(&stage.root, "start", &[]);
     assert_eq!(output.status.code(), Some(0), "{}", String::from_utf8_lossy(&output.stderr));
     let now = snapshot(&mut client).await;
-    let ready_now = settle(&mut client, now, |seen| seen["state"] == json!("running") && seen["rcon"]["standing"] == json!("ready")).await;
+    let ready_now = settle(&mut client, now, |seen| seen["state"] == json!("running") && seen["rcon"]["standing"] == json!("ready") && !seen["rcon"]["sheet"].as_array().expect("sheet").is_empty()).await;
+    // The cheat sheet is the server's own help, without what ends the server.
+    let sheet: Vec<&str> = ready_now["rcon"]["sheet"].as_array().expect("sheet").iter().map(|entry| entry["command"].as_str().expect("command")).collect();
+    assert_eq!(sheet, ["ListPlayers", "sql", "broadcast"]);
+    assert_eq!((ready_now["rcon"]["sheet"][1]["fill"].clone(), ready_now["rcon"]["sheet"][1]["live_world"].clone()), (json!("sql <query>"), json!(true)));
     assert_eq!(ready_now["can"]["rcon_command"]["allowed"], json!(true));
     assert!(ready_now["capabilities"].as_array().expect("capabilities").iter().any(|capability| capability["name"] == json!("rcon") && capability["status"] == json!("ok")));
     // The switch while the server runs is queued for the next stop, never written to its file now.
@@ -106,7 +110,7 @@ async fn a_running_server_is_talked_to_and_what_ends_it_is_refused() {
     assert_eq!(commands, ["ListPlayers", "broadcast Restart in 5", "sql select 1"], "only what was sent");
     assert_eq!(history["entries"][1]["by"], json!("broadcast"));
     let events = journal_events(&stage.root);
-    assert!(events.iter().filter(|event| *event == "rcon_command").count() == 3 && events.contains(&"rcon_refused_line".to_string()), "{events:?}");
+    assert!(events.iter().filter(|event| *event == "rcon_command").count() == 4 && events.contains(&"rcon_refused_line".to_string()), "three lines and the sheet's help: {events:?}");
     let journal = fs::read_to_string(helm::quarters(&stage.root).join("journal.jsonl")).expect("journal");
     assert!(!journal.contains("hunter2"));
 

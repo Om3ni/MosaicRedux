@@ -679,6 +679,24 @@ export const formPrompt = style({
   fontSize: "12px",
   color: vars.text.text,
 });
+/** A log as it's written: mono, its own line breaks, scrolling inside its panel (the original's
+ * console). */
+export const logConsole = style({
+  margin: 0,
+  padding: "12px 14px",
+  height: "calc(100vh - 260px)",
+  minHeight: "240px",
+  overflow: "auto",
+  background: vars.surface.bg,
+  fontFamily: vars.font.mono,
+  fontSize: "11.5px",
+  lineHeight: 1.5,
+  whiteSpace: "pre-wrap",
+  overflowWrap: "anywhere",
+  color: vars.text.textDim,
+});
+/** The live mark beside a log source while what writes it runs. */
+export const logLive = style({ display: "inline-block", width: "7px", height: "7px", marginLeft: "6px", borderRadius: "50%", background: vars.ok.base });
 /** A line of text typed in place: a Workshop link or id. */
 export const textInput = style({
   flex: "1 1 auto",

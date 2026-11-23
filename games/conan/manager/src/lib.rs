@@ -26,6 +26,7 @@ pub mod install;
 pub mod journal;
 pub mod keyvalues;
 pub mod lading;
+pub mod logbook;
 pub mod ledger;
 pub mod memoir;
 pub mod miniature;

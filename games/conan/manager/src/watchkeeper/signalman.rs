@@ -59,6 +59,9 @@ pub(super) struct Signalman {
     open_for_run: bool,
     /// A line sent and not yet heard back: one at a time (finding 7).
     in_flight: bool,
+    /// The server's own `help`, read once a run (the user, 2026-11-23), and whether it's been asked.
+    sheet: Vec<crate::protocol::RconSheetEntry>,
+    sheet_asked: bool,
     history: VecDeque<RconEntry>,
 }
 
@@ -72,14 +75,18 @@ impl Signalman {
         while history.len() > HISTORY {
             history.pop_front();
         }
-        Ok(Signalman { ask, heard, standing: RconStanding::Waiting, problem: None, refusals: (0, None), open_for_run: false, in_flight: false, history })
+        Ok(Signalman { ask, heard, standing: RconStanding::Waiting, problem: None, refusals: (0, None), open_for_run: false, in_flight: false, sheet: Vec::new(), sheet_asked: false, history })
     }
 }
 
 /// A journaled `rcon_command` read back as a history entry; None for one that doesn't read as one.
 pub(super) fn entry_of(entry: serde_json::Map<String, serde_json::Value>) -> Option<RconEntry> {
-    serde_json::from_value(serde_json::Value::Object(entry)).ok()
+    serde_json::from_value::<RconEntry>(serde_json::Value::Object(entry)).ok().filter(|entry| entry.by != SHEET)
 }
+
+/// Who sent the `help` the cheat sheet is read from: journaled as every line is, kept out of the
+/// console's history.
+const SHEET: &str = "sheet";
 
 /// The thread: one connection, one request at a time.
 fn work(requests: &Receiver<Request>, tell: &Sender<Heard>, wake: &SyncSender<Order>) {
@@ -319,6 +326,14 @@ impl Watchkeeper {
                 Heard::Failed(fault) => self.rcon_failed(&fault, &password),
                 Heard::Sent { command, by, outcome } => {
                     self.signalman.in_flight = false;
+                    if by == SHEET
+                        && let Ok(help) = &outcome
+                    {
+                        self.signalman.sheet = rcon::listed(help)
+                            .into_iter()
+                            .map(|listed| crate::protocol::RconSheetEntry { live_world: listed.reach == Reach::LiveWorld, command: listed.command, fill: listed.fill, about: listed.about })
+                            .collect();
+                    }
                     let (shown_command, _) = masked(&command, &[&password]);
                     let (outcome, text) = match &outcome {
                         Ok(answer) => (RconOutcome::Answered, answer.clone()),
@@ -326,9 +341,11 @@ impl Watchkeeper {
                     };
                     let (reply, cut) = masked(&text, &[&password]);
                     self.record("rcon_command", json!({"command": shown_command, "by": by, "outcome": outcome, "reply": reply, "cut": cut}));
-                    self.signalman.history.push_back(RconEntry { at: Ticks::now().to_string(), command: shown_command, outcome, reply, cut, by: by.to_string() });
-                    while self.signalman.history.len() > HISTORY {
-                        self.signalman.history.pop_front();
+                    if by != SHEET {
+                        self.signalman.history.push_back(RconEntry { at: Ticks::now().to_string(), command: shown_command, outcome, reply, cut, by: by.to_string() });
+                        while self.signalman.history.len() > HISTORY {
+                            self.signalman.history.pop_front();
+                        }
                     }
                     match outcome {
                         RconOutcome::Answered => self.rcon_answered(),
@@ -382,9 +399,20 @@ impl Watchkeeper {
         if !running {
             if self.signalman.open_for_run {
                 self.signalman.open_for_run = false;
+                self.signalman.sheet_asked = false;
                 let _ = self.signalman.ask.send(Request::Close);
             }
             return;
+        }
+        // Once connected, the server's own `help` for the cheat sheet, once a run.
+        if self.signalman.standing == RconStanding::Ready
+            && !self.signalman.sheet_asked
+            && !self.signalman.in_flight
+            && let Ok(target) = self.may_rcon()
+        {
+            self.signalman.sheet_asked = true;
+            let (reply, _) = tokio::sync::oneshot::channel();
+            self.send_line(target, "help".into(), SHEET, reply);
         }
         if self.signalman.open_for_run {
             return;
@@ -406,9 +434,9 @@ impl Watchkeeper {
             Ok(Switch::Off { port }) => (Some(false), port, matches!(crate::charter::read(&self.install, crate::charter::RCON_PASSWORD), Ok(Some(_)))),
             Ok(Switch::Unset) => {
                 let problem = Some("There's no Game.ini yet: the server writes it at its first start, and RCON can be set after that".to_string());
-                return RconFacts { enabled: Some(false), port: None, password_set: false, standing: RconStanding::Off, problem, refusals };
+                return RconFacts { enabled: Some(false), port: None, password_set: false, standing: RconStanding::Off, problem, refusals, sheet: Vec::new() };
             }
-            Err(error) => return RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Unreadable, problem: Some(error.message().to_string()), refusals },
+            Err(error) => return RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Unreadable, problem: Some(error.message().to_string()), refusals, sheet: Vec::new() },
         };
         let running = matches!(self.verdict.beneath(), Verdict::Running) && self.watched.is_some();
         let standing = match (enabled, running) {
@@ -417,7 +445,7 @@ impl Watchkeeper {
             _ => self.signalman.standing,
         };
         let problem = matches!(standing, RconStanding::Refused | RconStanding::LockedOut | RconStanding::Unreachable | RconStanding::Lost).then(|| self.signalman.problem.clone()).flatten();
-        RconFacts { enabled, port, password_set, standing, problem, refusals }
+        RconFacts { enabled, port, password_set, standing, problem, refusals, sheet: self.signalman.sheet.clone() }
     }
 
     /// The status strip's RCON, listed only while `Game.ini` turns it on.

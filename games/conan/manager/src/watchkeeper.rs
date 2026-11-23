@@ -112,6 +112,7 @@ enum Order {
     SetSettings(crate::protocol::SetSettingsParams, Reply<crate::protocol::SettingsSet>),
     ResolveSetting(crate::protocol::ResolveSettingParams, Reply<crate::protocol::SettingResolved>),
     SetLaunch(crate::protocol::SetLaunchParams, Reply<crate::protocol::LaunchSet>),
+    LogPath(crate::protocol::LogSource, Reply<(PathBuf, bool)>),
     /// Wakes it to see the stop flag, or to hear what the signalman has said.
     Wake,
 }
@@ -257,6 +258,11 @@ impl Orders {
 
     pub async fn set_launch(&self, params: crate::protocol::SetLaunchParams) -> std::result::Result<crate::protocol::LaunchSet, WireError> {
         self.ask(|reply| Order::SetLaunch(params, reply)).await
+    }
+
+    /// Which file a log source is now, and whether what writes it runs.
+    pub async fn log_path(&self, source: crate::protocol::LogSource) -> std::result::Result<(PathBuf, bool), WireError> {
+        self.ask(|reply| Order::LogPath(source, reply)).await
     }
 
     /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
@@ -1712,6 +1718,9 @@ impl Watchkeeper {
             }
             Order::SetLaunch(params, reply) => {
                 let _ = reply.send(self.set_launch(params));
+            }
+            Order::LogPath(source, reply) => {
+                let _ = reply.send(Ok(self.log_path(source)));
             }
             Order::Wake => {}
         }

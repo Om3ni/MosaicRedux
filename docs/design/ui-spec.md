@@ -492,3 +492,28 @@ of visual identity between games". Compared panel by panel with the frozen app's
    RCON port and password), one **Save settings** with its "● Unsaved changes", and, after a save
    that waits for the next stop, the original's **Later / Restart now**. Secrets show as set or not,
    with one "Show the passwords". The separate Network & RCON panel of item 1 is folded into it.
+
+## Amendment — user decisions, 2026-11-22, later: the Logs screen
+
+The user: "We NEED a console log readout similar to what we have for PZ". The baseline is the frozen
+app's `LogsView.svelte` (read only): two sources, Clear, autoscroll, a live mark, the log's path.
+Recommended by the engineer, approved by the user ("Yes to all", 19:20 UTC).
+
+1. **Two sources:** **Server console**, the watched run's own `ConanSandbox.log`, or **the last run's
+   while none runs**; and **SteamCMD**, the install's SteamCMD's own `logs\console_log.txt`, which
+   holds every line Mosaic's SteamCMD prints, timestamped (seen 2026-11-22). Only these files, named
+   by the Overwatch (`read_log`); never a path from the window.
+2. **A first read starts about 160 KB from the end** (the original's cap), on a line, then reads on
+   live. The window asks for the next piece about once a second while the screen is open; each piece
+   fits one conduit message. A log made anew under the same name starts the view over.
+3. **Start and Restart open the Logs screen,** as the original did, to watch the boot.
+4. Clear empties the view only; the file is never touched.
+5. **The RCON screen takes the original's shape** (the user's screenshot of the frozen app, 2026-11-22):
+   one "RCON console" card with RCON's state beside its title ("server offline", "connected"…) and
+   Clear at its right (the view only); while RCON can't be talked to, a callout saying why with
+   **Open server console** (to Logs); the cheat sheet; the console; the line and Send at the foot,
+   "RCON unavailable" while it can't send. The chips stay those the evidence run saw answer
+   (`conan-rcon.md`, decision 5): Save world, Restart and Shutdown aren't offered, and Kick and Ban
+   wait until they're seen answering.
+6. **2026-11-23:** the RCON screen's chips are now the server's own `help` (`conan-rcon.md`, amendment
+   of that date), replacing item 5's fixed three once RCON has connected in a run.

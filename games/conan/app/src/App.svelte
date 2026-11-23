@@ -42,6 +42,7 @@
   import Home from "./Home.svelte";
   import Mods from "./Mods.svelte";
   import { capabilityLook, exitPhrase, stateLook } from "./presentation.ts";
+  import Logs from "./Logs.svelte";
   import Rcon from "./Rcon.svelte";
   import Restore from "./Restore.svelte";
   import Scuttle, { type ScuttleTarget } from "./Scuttle.svelte";
@@ -82,7 +83,7 @@
     { id: "home", label: "Home", icon: "home" },
     { id: "mods", label: "Mods", icon: "mods", badge: snapshot?.mod_list.pending ? 1 : undefined },
     { id: "saves", label: "Saves", icon: "saves", unavailable: NOT_BUILT },
-    { id: "logs", label: "Logs", icon: "logs", unavailable: NOT_BUILT },
+    { id: "logs", label: "Logs", icon: "logs" },
     { id: "rcon", label: "RCON", icon: "rcon" },
     { id: "settings", label: "Settings", icon: "settings", unavailable: NOT_BUILT },
     { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
@@ -174,7 +175,7 @@
     <StatusPill tone={look.tone} label={look.label} {meta} pulsing={look.pulsing && snapshot !== undefined} />
     <span class={spacer}></span>
     {#if client && snapshot}
-      <Controls {client} {snapshot} asked={(opId) => asked.add(opId)} />
+      <Controls {client} {snapshot} asked={(opId) => asked.add(opId)} starting={() => (screen = "logs")} />
     {/if}
   </header>
 
@@ -189,7 +190,7 @@
           <div class={wide}><Restore {client} {snapshot} /></div>
         {/key}
       {/if}
-      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client && screen === "rcon"}<Rcon {client} {snapshot} />{:else if client}<Home {client} {snapshot} {now} />{/if}
+      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client && screen === "rcon"}<Rcon {client} {snapshot} openLogs={() => (screen = "logs")} />{:else if client && screen === "logs"}<Logs {client} />{:else if client}<Home {client} {snapshot} {now} />{/if}
     </main>
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>

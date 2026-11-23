@@ -105,3 +105,14 @@ parity with the original app now (`ui-spec.md`, amendment of the same date): the
 standing and the console. The rules are unchanged: written only while the server's files may be
 written, the password never in a snapshot.
 
+## Amendment — user decision, 2026-11-23: the cheat sheet is the server's own `help`
+
+The user: "if you run the help command, it will print off a list of available [RCON] commands", and,
+told how, "it's fine to do it that way". Replaces decision 5's fixed list: once RCON connects in a
+run, the Overwatch sends `help` once (journaled as every line is, kept out of the console's history)
+and the cheat sheet is what it lists, in its order, each chip filling the line with that command's
+usage. Commands that end the server are left out (decision 3); those that act on the live world are
+marked and still ask. Until `help` has answered, the sheet is List players, Broadcast and Help. A
+mod's own commands appear with it (Tot!Admin's `totscript`, `totpop`), which the user notes means
+their own mods can add RCON commands too.
+

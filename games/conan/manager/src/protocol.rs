@@ -147,6 +147,52 @@ pub struct Methods {
     pub resolve_setting: Method<ResolveSettingParams, SettingResolved>,
     /// The ports and max players, Mosaic's own: written now, used from the next start.
     pub set_launch: Method<SetLaunchParams, LaunchSet>,
+    /// The next piece of a log for the Logs screen (`logbook`): the server's own, or SteamCMD's.
+    /// Read off the watch. Only the files the Overwatch names.
+    pub read_log: Method<ReadLogParams, LogPiece>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum LogSource {
+    /// The run's `ConanSandbox.log`, or the last run's while none runs.
+    Server,
+    /// The install's SteamCMD's `logs\console_log.txt`.
+    Steamcmd,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct LogPlace {
+    pub file: String,
+    pub offset: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ReadLogParams {
+    pub source: LogSource,
+    /// Where the last piece ended; null for a first read, which starts 160 KB from the end.
+    pub from: Option<LogPlace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct LogPiece {
+    /// The file read.
+    pub path: String,
+    pub text: String,
+    /// Where to read on from; null while the file doesn't exist.
+    pub place: Option<LogPlace>,
+    /// The file is another than the one read before, or shrank: what was shown is cleared.
+    pub restarted: bool,
+    /// More is there already: ask again at once.
+    pub more: bool,
+    /// The program writing it is running.
+    pub live: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
@@ -353,6 +399,21 @@ pub struct RconFacts {
     pub problem: Option<String>,
     /// Wrong passwords answered in a row; three stop all tries until the password changes.
     pub refusals: u32,
+    /// The commands the server's own `help` listed at this run's connect, without those that end
+    /// the server (`conan-rcon.md`, amendment of 2026-11-23); empty until it has.
+    pub sheet: Vec<RconSheetEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RconSheetEntry {
+    pub command: String,
+    /// What the command line is filled with: its usage, ready to edit.
+    pub fill: String,
+    /// What `help` says under it.
+    pub about: String,
+    /// It acts on the live world, and is sent only once confirmed.
+    pub live_world: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -481,6 +542,7 @@ pub const METHODS: Methods = Methods {
     set_settings: Method::NEW,
     resolve_setting: Method::NEW,
     set_launch: Method::NEW,
+    read_log: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -1888,7 +1950,7 @@ impl Snapshot {
             metrics: None,
             reach: ReachFacts::unread(),
             stall: None,
-            rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0 },
+            rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0, sheet: Vec::new() },
             essentials: EssentialsFacts { fields: Vec::new(), max_players: None, applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
             mod_list: ModListFacts {
                 lines: Vec::new(),
@@ -2008,6 +2070,22 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "set_launch" => {
             let params = METHODS.set_launch.params(method, params)?;
             METHODS.set_launch.result(method, orders.set_launch(params).await?)
+        }
+        "read_log" => {
+            // The watchkeeper names the file; it's read here, off the watch.
+            let params = METHODS.read_log.params(method, params)?;
+            let (path, live) = orders.log_path(params.source).await?;
+            let from = params.from.map(|place| crate::logbook::Place { file: place.file, offset: place.offset });
+            let shown = path.display().to_string();
+            let read = tokio::task::spawn_blocking(move || crate::logbook::read(&path, from.as_ref()))
+                .await
+                .map_err(|error| Error::new(conduit_code::INTERNAL, format!("The log couldn't be read: {error}")))?
+                .map_err(|error| error.wire().clone())?;
+            let piece = match read {
+                Some(piece) => LogPiece { path: shown, text: piece.text, place: Some(LogPlace { file: piece.place.file, offset: piece.place.offset }), restarted: piece.restarted, more: piece.more, live },
+                None => LogPiece { path: shown, text: String::new(), place: None, restarted: false, more: false, live },
+            };
+            METHODS.read_log.result(method, piece)
         }
         "search_workshop" => {
             // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
@@ -2144,7 +2222,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 35);
+        assert_eq!(names.len(), 36);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

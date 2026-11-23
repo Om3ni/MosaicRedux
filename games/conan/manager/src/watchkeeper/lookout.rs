@@ -197,6 +197,24 @@ impl Watchkeeper {
         }
     }
 
+    /// Which file the Logs screen reads for a source (`logbook`), and whether what writes it runs:
+    /// the watched run's bound log, or `ConanSandbox.log` (the last run's) while none runs; and
+    /// the install's SteamCMD's own console log.
+    pub(super) fn log_path(&self, source: crate::protocol::LogSource) -> (std::path::PathBuf, bool) {
+        match source {
+            crate::protocol::LogSource::Server => match (&self.tail, &self.watched) {
+                (Some(tail), Some(_)) => (tail.path().to_path_buf(), true),
+                _ => (self.install.logs().join("ConanSandbox.log"), false),
+            },
+            crate::protocol::LogSource::Steamcmd => {
+                let program = crate::steamcmd::program(&self.quarters);
+                let folder = program.parent().map_or_else(|| self.quarters.path("steamcmd"), std::path::Path::to_path_buf);
+                let fetching = matches!(&self.ledger, crate::ledger::Read::Fine(ledger) if ledger.fetch.is_some());
+                (folder.join("logs").join("console_log.txt"), self.check_running() || fetching || self.updating())
+            }
+        }
+    }
+
     /// The join, admin and RCON passwords, read from the server's settings when asked.
     pub(super) fn passwords(&mut self) -> std::result::Result<Passwords, WireError> {
         let read = |key| crate::charter::read(&self.install, key).map_err(|error| error.wire().clone());

@@ -41,6 +41,7 @@ Usage: DLO status --install <folder>
        DLO set-setting --install <folder> --setting <name> (--value <text> | --value-file <file>)
        DLO resolve-setting --install <folder> --setting <name> --keep (yours | file)
        DLO set-launch --install <folder> --game-port <n> --query-port <n> [--max-players <n>]
+       DLO read-log --install <folder> --source (server | steamcmd)
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
@@ -134,6 +135,8 @@ Usage: DLO status --install <folder>
   resolve-setting
               End a queued setting: keep yours (only while stopped) or the file's,
               the answer to a conflict. Requires serve.
+  read-log    Print the end of the server's console log or SteamCMD's, as the Logs
+              screen first shows it (about 160 KB, in pieces). Requires serve.
   set-launch  The ports and max players, Mosaic's own settings: used from the next
               start. Without --max-players, the server's default. Requires serve.
   set-rcon    Turn RCON on or off in Game.ini, while the server is stopped. A new
@@ -182,6 +185,7 @@ pub enum Command {
     SetSetting { install: PathBuf, setting: String, value: Option<String>, value_file: Option<PathBuf> },
     ResolveSetting { install: PathBuf, setting: String, keep: String },
     SetLaunch { install: PathBuf, game_port: u16, query_port: u16, max_players: Option<u32> },
+    ReadLog { install: PathBuf, source: String },
     SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
 }
@@ -283,6 +287,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             let setting = given.values.get("--setting").cloned().ok_or_else(|| usage("resolve-setting needs --setting <name>"))?;
             let keep = given.values.get("--keep").cloned().filter(|keep| keep == "yours" || keep == "file").ok_or_else(|| usage("resolve-setting needs --keep yours or --keep file"))?;
             Ok(Command::ResolveSetting { install: given.install, setting, keep })
+        }
+        Some(word) if word == "read-log" => {
+            let given = HoldArguments::parse("read-log", args, &["--source"], &[])?;
+            let source = given.values.get("--source").cloned().filter(|source| source == "server" || source == "steamcmd").ok_or_else(|| usage("read-log needs --source server or --source steamcmd"))?;
+            Ok(Command::ReadLog { install: given.install, source })
         }
         Some(word) if word == "set-launch" => {
             let given = HoldArguments::parse("set-launch", args, &["--game-port", "--query-port", "--max-players"], &[])?;
@@ -561,6 +570,20 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Command::ResolveSetting { install, setting, keep } => {
             print_json(&ask(&install, "resolve_setting", json!({"setting": setting, "keep": keep}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::ReadLog { install, source } => {
+            // Piece by piece, as the Logs screen reads it, until the end of what's there now.
+            let mut from = Value::Null;
+            loop {
+                let piece = ask(&install, "read_log", json!({"source": source, "from": from}))?;
+                print!("{}", piece["text"].as_str().unwrap_or_default());
+                from = piece["place"].clone();
+                if piece["more"] != json!(true) {
+                    eprintln!("{} ({})", piece["path"].as_str().unwrap_or_default(), if piece["live"] == json!(true) { "live" } else { "not being written" });
+                    break;
+                }
+            }
             Ok(ExitCode::SUCCESS)
         }
         Command::SetLaunch { install, game_port, query_port, max_players } => {

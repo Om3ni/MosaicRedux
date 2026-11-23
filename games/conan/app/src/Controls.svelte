@@ -18,15 +18,18 @@
     snapshot: Snapshot;
     /** Told each operation this window asked for, so its outcome can be said when it ends. */
     asked: (opId: string) => void;
+    /** A start or a restart was taken: the window shows its console, as the original did. */
+    starting: () => void;
   };
 
-  let { client, snapshot, asked }: Props = $props();
+  let { client, snapshot, asked, starting }: Props = $props();
   const why = (permission: Permission) => (permission.allowed ? undefined : codeWords(permission.reason ?? "denied"));
 
   /** Asks for one of the operations that take nothing, and follows it to its outcome. */
   async function ask(method: "start" | "stop" | "restart" | "update", ok: string) {
     const answer = await run(() => client.call(method, {}), { ok });
     if (answer) asked(answer.op_id);
+    if (answer && (method === "start" || method === "restart")) starting();
   }
 
   async function adopt() {

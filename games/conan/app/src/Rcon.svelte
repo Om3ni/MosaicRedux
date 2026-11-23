@@ -12,7 +12,7 @@
   import Tag, { type TagItem } from "@mosaic/ui/components/Tag.svelte";
   import { codeWords, localTime } from "@mosaic/ui/format.ts";
   import { run } from "@mosaic/ui/run.ts";
-  import { buttonGroup, consoleLine, consoleLog, consoleReply, hint, stack, textInput, wide } from "@mosaic/ui/theme/base.css.ts";
+  import { buttonGroup, consoleLine, consoleReply, formPrompt, hint, logConsole, spacer, stack, textInput, wide } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Methods } from "../../bindings/Methods";
   import type { Permission } from "../../bindings/Permission";
@@ -20,9 +20,11 @@
   import type { RconOutcome } from "../../bindings/RconOutcome";
   import type { Snapshot } from "../../bindings/Snapshot";
 
-  type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot };
+  type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot; openLogs: () => void };
 
-  let { client, snapshot }: Props = $props();
+  let { client, snapshot, openLogs }: Props = $props();
+  /** Lines hidden by Clear: the view's only; the history stays the Overwatch's. */
+  let cleared = $state(0);
   let entries = $state<RconEntry[] | undefined>();
   /** Older lines the Overwatch keeps that didn't fit its answer. */
   let older = $state(0);
@@ -35,13 +37,22 @@
 
   const rcon = $derived(snapshot.rcon);
   const why = (permission: Permission) => (permission.allowed ? undefined : codeWords(permission.reason ?? "denied"));
-  /** Commands the evidence run saw answer (decision 5); a chip fills the line, never sends it. */
-  const sheet = [
-    { label: "List players", line: "ListPlayers" },
-    { label: "Broadcast", line: "broadcast " },
-    { label: "Help", line: "help" },
+  /** Until the server's own `help` has been read this run: the commands seen answering (decision 5). */
+  const FIRST_SHEET = [
+    { label: "List players", line: "ListPlayers", about: "Who is on", liveWorld: false },
+    { label: "Broadcast", line: "broadcast ", about: "A message to everyone on the server", liveWorld: false },
+    { label: "Help", line: "help", about: "Every command the server takes", liveWorld: false },
   ];
+  /** The cheat sheet: the server's own `help`, read once a run by the Overwatch (the user,
+   * 2026-11-23); a chip fills the line with the command's usage, never sends it. */
+  const sheet = $derived(
+    snapshot.rcon.sheet.length > 0 ? snapshot.rcon.sheet.map((entry) => ({ label: entry.command, line: entry.fill, about: entry.about, liveWorld: entry.live_world })) : FIRST_SHEET,
+  );
   const sent = $derived((entries ?? []).map((entry) => entry.command));
+  const shownEntries = $derived((entries ?? []).slice(cleared));
+  const standingBadge = $derived(
+    { off: "rcon off", waiting: "server offline", connecting: "connecting", ready: "connected", refused: "password refused", locked_out: "locked out", unreachable: "unreachable", lost: "lost", unreadable: "settings unreadable" }[rcon.standing],
+  );
 
   async function read() {
     const history = await run(() => client.call("rcon_history", {}));
@@ -92,7 +103,7 @@
       case "off":
         return "RCON is off: turn it on in Home's Network & RCON, while the server is stopped.";
       case "waiting":
-        return "The server isn't running yet. RCON only connects once it has fully started.";
+        return "The server isn't running yet. RCON only connects once it has fully started: watch the boot in the server console.";
       case "connecting":
         return "Connecting to the server's RCON…";
       case "ready":
@@ -113,22 +124,36 @@
   void read();
 </script>
 
-<div class={[stack, wide]}>
-  <Panel title="RCON">
-    <div class={stack}>
-      <p class={hint}>{standingWords}{#if rcon.problem} {rcon.problem}{/if}</p>
+<!-- The original's shape (the user's screenshot of the frozen app, 2026-11-22): one "RCON console"
+     card, its state beside the title and Clear at its right; a callout while RCON can't be talked to,
+     with a way to the server console; the cheat sheet; the console; the line and Send at its foot. -->
+<div class={wide}>
+  <Panel title="RCON console" badge={standingBadge} flush>
+    {#snippet aside()}
+      <Button size="sm" onclick={() => (cleared = entries?.length ?? 0)}>Clear</Button>
+    {/snippet}
+    <div class={stack} style:padding="12px 14px 0">
+      {#if rcon.standing !== "ready"}
+        <div class={formPrompt}>
+          <span>{standingWords}{#if rcon.problem} {rcon.problem}{/if}</span>
+          <span class={spacer}></span>
+          <Button size="sm" onclick={openLogs}>Open server console</Button>
+        </div>
+      {/if}
+      <div class={buttonGroup}>
+        {#each sheet as chip (chip.label)}
+          <Button size="sm" title={chip.liveWorld ? `${chip.about} (acts on the live world: asks first)` : chip.about} onclick={() => (line = chip.line)}>{chip.liveWorld ? "⚠ " : ""}{chip.label}</Button>
+        {/each}
+      </div>
     </div>
-  </Panel>
-
-  <Panel title="Console" flush>
-    <div class={consoleLog}>
+    <div class={logConsole} style:margin="12px 14px" style:border-radius="8px">
       {#if entries === undefined}
-        <p class={hint}>Reading the history…</p>
-      {:else if entries.length === 0}
-        <p class={hint}>Nothing sent yet.</p>
+        <span class={hint}>Reading the history…</span>
+      {:else if shownEntries.length === 0}
+        <span class={hint}>Type a command and press Enter, or pick one from the cheat sheet above.</span>
       {:else}
-        {#if older > 0}<p class={hint}>{older} older lines are in the journal, not shown here.</p>{/if}
-        {#each entries as entry, at (at)}
+        {#if older > 0 && cleared === 0}<p class={hint}>{older} older lines are in the journal, not shown here.</p>{/if}
+        {#each shownEntries as entry, at (at)}
           <div class={consoleLine}>
             <span class={hint}>{localTime(entry.at)}{entry.by === "broadcast" ? " · broadcast" : ""}</span>
             <code>{entry.command}</code>
@@ -141,16 +166,11 @@
     {#snippet foot()}
       <div class={stack}>
         <div class={buttonGroup}>
-          {#each sheet as chip (chip.label)}
-            <Button size="sm" onclick={() => (line = chip.line)}>{chip.label}</Button>
-          {/each}
-        </div>
-        <div class={buttonGroup}>
           <input
             class={textInput}
             spellcheck="false"
             aria-label="An RCON line"
-            placeholder="A command, as the server takes it"
+            placeholder={snapshot.can.rcon_command.allowed ? "A command, as the server takes it" : "RCON unavailable"}
             disabled={!snapshot.can.rcon_command.allowed || sending}
             bind:value={line}
             onkeydown={(event) => {

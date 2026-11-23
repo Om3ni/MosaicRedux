@@ -113,6 +113,44 @@ pub fn reach(command: &str) -> Reach {
     }
 }
 
+/// One command as the server's own `help` lists it (`docs/evidence/conan-rcon-2026-11-22.md`
+/// finding 11): its name, then its usage line, or for a mod's command the description its mod
+/// gives. Mods add commands (Tot!Admin's `totscript`, `totpop`), so the cheat sheet is the
+/// server's answer, never a list kept here (the user, 2026-11-23).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listed {
+    pub command: String,
+    /// What the command line is filled with: the usage without its `Usage: `, or the name.
+    pub fill: String,
+    /// The line `help` gives under it.
+    pub about: String,
+    pub reach: Reach,
+}
+
+/// The commands `help` lists, in its order; one that ends the server is left out (decision 3).
+pub fn listed(help: &str) -> Vec<Listed> {
+    let mut found: Vec<Listed> = Vec::new();
+    for line in help.lines() {
+        if let Some(about) = line.strip_prefix("\t\t") {
+            if let Some(last) = found.last_mut()
+                && last.about.is_empty()
+            {
+                last.about = about.trim().to_string();
+                if let Some(usage) = about.trim().strip_prefix("Usage: ") {
+                    last.fill = usage.trim().trim_end_matches('.').to_string();
+                }
+            }
+        } else if let Some(name) = line.strip_prefix('\t') {
+            let command = name.trim().to_string();
+            if !command.is_empty() {
+                found.push(Listed { fill: command.clone(), about: String::new(), reach: reach(&command), command });
+            }
+        }
+    }
+    found.retain(|listed| listed.reach != Reach::EndsServer);
+    found
+}
+
 /// Why a command didn't get an answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Fault {
@@ -232,6 +270,18 @@ mod tests {
     fn a_target_never_prints_its_password() {
         let shown = format!("{:?}", Target { port: 1, password: "secret".into() });
         assert!(!shown.contains("secret"), "{shown}");
+    }
+
+    #[test]
+    fn the_sheet_is_what_help_lists_without_what_ends_the_server() {
+        let help = "Commands:\n\tKickPlayer\n\t\tUsage: kickplayer (index|name) <identification> <message>\n\tShutdown\n\t\tUsage: shutdown\n\ttotscript\n\t\tCall a Tot!Admin script.\n\tsql\n\t\tUsage: sql <query>.\n\trestart\n\t\tUsage: restart\n";
+        let sheet = listed(help);
+        let names: Vec<&str> = sheet.iter().map(|listed| listed.command.as_str()).collect();
+        assert_eq!(names, ["KickPlayer", "totscript", "sql"]);
+        assert_eq!(sheet[0].fill, "kickplayer (index|name) <identification> <message>");
+        assert_eq!((sheet[1].fill.as_str(), sheet[1].about.as_str()), ("totscript", "Call a Tot!Admin script."), "a mod's command, filled by its name");
+        assert_eq!((sheet[2].fill.as_str(), sheet[2].reach), ("sql <query>", Reach::LiveWorld));
+        assert_eq!(listed(""), Vec::new());
     }
 
     #[test]

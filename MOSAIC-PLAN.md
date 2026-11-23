@@ -94,6 +94,9 @@ Mosaic/
     folders. Source: `C:\Unreal Projects\TheDeadwood\Scripts\Deploy(t).py`.
   - Remote providers (GPORTAL, Indifferent Broccoli).
   - The other eight games.
+  - *Possible, not scoped:* checking Mosaic from a phone (the user, 2026-11-23: "would not be a
+    terrible feature to plan"). It's the remote access `CLAUDE.md` §8 names, so authentication
+    comes first; today the Overwatch's pipe is local and current-user only.
 
 ## 4. Shared code placement — LOCKED (2026-10-17)
 
