@@ -550,3 +550,22 @@ buttons. I think reducing it down to Stopped again would be fine."
    their few words (a reason, how long).
 4. **Unchanged by the user's word:** the "M" emblem, Deploy on the rail, Scuttle at its foot. The rail's
    "Saves" and the status strip's capabilities weren't answered; they stay as they are until asked.
+
+## Amendment — user direction, 2026-11-24: Home redrawn against the original's screenshots
+
+The user's screenshots of the original app (`pz-frozen`, taken 2026-11-23; not kept in the repo, since
+they show a public address and passwords) were compared with Home, and Home was redrawn to them:
+
+1. **Essentials:** one field to a row, each with the original's line of description; region labelled
+   with its code ("1 — North America"); PvP a switch.
+2. **Network & RCON is its own card,** with its icon: the ports side by side, Enable RCON a switch on the
+   right, the RCON port and password side by side. No multihome (declined, 2026-11-22).
+3. **Save settings sits under both cards.** The original's pointer to the Settings tab waits for A7.2.
+4. **Quick actions** in the original's shape: Check for mod updates the card's width, Broadcast and
+   Send, the RESTART WARNING row. It takes the title "Quick and Scheduled Actions" when A9 joins it.
+5. **Uptime is its own chip beside the pill** while Running; the pill no longer says how long.
+6. **Passwords (the user):** a set password shows as a mask in its box; an eye beside each (join,
+   admin, RCON) shows it in the box itself, read through the Overwatch only when opened. Nothing is
+   written before Save.
+7. **Mods stays as it is (the user):** the pictures are an intentional design, iterated on; Copy
+   modlist and Re-check are not brought back.

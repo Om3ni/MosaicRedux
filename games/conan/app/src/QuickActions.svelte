@@ -7,10 +7,11 @@
 <script lang="ts">
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
+  import Icon from "@mosaic/ui/components/Icon.svelte";
   import Panel from "@mosaic/ui/components/Panel.svelte";
   import { codeWords } from "@mosaic/ui/format.ts";
   import { run } from "@mosaic/ui/run.ts";
-  import { buttonGroup, hint, textInput } from "@mosaic/ui/theme/base.css.ts";
+  import { hint, quickActions, quickLabel, quickRow, textInput } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Methods } from "../../bindings/Methods";
   import type { Snapshot } from "../../bindings/Snapshot";
@@ -44,28 +45,30 @@
   }
 </script>
 
+<!-- The original's shape (`ServerPanel.svelte` at `pz-frozen`, the user's screenshot, 2026-11-23). Its
+     title becomes "Quick and Scheduled Actions" when the schedules (A9) join it. -->
 <Panel title="Quick actions">
-  <div class={buttonGroup}>
-    <Button disabled={checking} title={checking ? "A check is under way" : "Asks Steam whether the server or a Workshop mod has an update; nothing is downloaded"} onclick={() => void run(() => client.call("check_updates", {}), { ok: "Checking Steam for server and mod updates" })}>Check for mod updates</Button>
+  <div class={quickActions}>
+    <Button size="sm" disabled={checking} title={checking ? "A check is under way" : "Asks Steam whether the server or a Workshop mod has an update; nothing is downloaded"} onclick={() => void run(() => client.call("check_updates", {}), { ok: "Checking Steam for server and mod updates" })}><Icon name="restart" />{checking ? "Checking mods…" : "Check for mod updates"}</Button>
+    <div class={quickRow}>
+      <input
+        class={textInput}
+        aria-label="Broadcast a message to players"
+        placeholder="Broadcast a message to players…"
+        disabled={!allowed || sending}
+        bind:value={message}
+        onkeydown={(event) => {
+          if (event.key === "Enter" && message.trim() !== "") void send();
+        }}
+      />
+      <Button size="sm" disabled={!allowed || sending || message.trim() === ""} title={why} onclick={() => void send()}>Send</Button>
+    </div>
+    <div class={quickRow}>
+      <span class={quickLabel}>Restart warning</span>
+      {#each warnings as warning (warning.label)}
+        <Button size="sm" disabled={!allowed || sending} title={why ?? warning.message} onclick={() => void say(warning.message, `${warning.label} warning broadcast`)}>{warning.label}</Button>
+      {/each}
+    </div>
+    {#if !allowed}<p class={hint}>Broadcasts need RCON enabled and the server running (the mod check works anytime).</p>{/if}
   </div>
-  <div class={buttonGroup}>
-    <input
-      class={textInput}
-      aria-label="A message to everyone on the server"
-      placeholder="A message to everyone on the server"
-      disabled={!allowed || sending}
-      bind:value={message}
-      onkeydown={(event) => {
-        if (event.key === "Enter" && message.trim() !== "") void send();
-      }}
-    />
-    <Button disabled={!allowed || sending || message.trim() === ""} title={why} onclick={() => void send()}>Broadcast</Button>
-  </div>
-  <div class={buttonGroup}>
-    <span class={hint}>Restart warning</span>
-    {#each warnings as warning (warning.label)}
-      <Button size="sm" disabled={!allowed || sending} title={why ?? warning.message} onclick={() => void say(warning.message, `${warning.label} warning broadcast`)}>{warning.label}</Button>
-    {/each}
-  </div>
-  {#if !allowed}<p class={hint}>Broadcast needs RCON on and the server running ({why}).</p>{/if}
 </Panel>

@@ -150,6 +150,22 @@ export const pillMeta = style({ color: vars.text.textFaint, fontWeight: 500, fon
 export const pillLabel = style({ textTransform: "uppercase" });
 /** The pill's pending segment, after its meta (`ui-spec.md` §4, U2): in `info`, whatever the state's tone. */
 export const pillPending = style({ color: vars.info.base, fontWeight: 600, fontSize: "11px", marginLeft: "4px" });
+/** How long the server has run, beside the pill (the original's `.uptime`). */
+export const uptimeChip = style({
+  display: "inline-flex",
+  alignItems: "center",
+  gap: "6px",
+  height: "30px",
+  padding: "0 11px",
+  borderRadius: "999px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg3,
+  color: vars.text.textDim,
+  fontFamily: vars.font.mono,
+  fontSize: "12.5px",
+  fontWeight: 550,
+});
+export const uptimeIcon = style({ color: vars.text.textFaint });
 
 // ---- buttons ---------------------------------------------------------------------------
 
@@ -227,7 +243,9 @@ export const panelHead = style({
   padding: "12px 14px",
   borderBottom: `1px solid ${vars.surface.borderSoft}`,
 });
-export const panelTitle = style({ margin: 0, fontSize: "14px", fontWeight: 650, letterSpacing: ".2px" });
+export const panelTitle = style({ margin: 0, display: "flex", alignItems: "center", gap: "9px", fontSize: "14px", fontWeight: 650, letterSpacing: ".2px" });
+/** A panel title's icon, in the accent (the original's `.fsection > h3 svg`). */
+export const panelIcon = style({ color: vars.accent.accent, flex: "0 0 auto" });
 export const badge = style({
   fontFamily: vars.font.mono,
   fontSize: "12px",
@@ -640,29 +658,63 @@ export const consoleReply = style({
 });
 // ---- a settings form (the original app's Home form, `ui-spec.md` amendment of 2026-11-22) ----
 
-/** One titled section of a form: Essentials, Network & RCON. */
-export const formSection = style({ display: "flex", flexDirection: "column", gap: "12px" });
-export const formSectionTitle = style({ margin: 0, fontSize: "12px", fontWeight: 650, letterSpacing: "0.04em", textTransform: "uppercase", color: vars.text.textDim });
-/** Two fields side by side, one column on a narrow window. */
-export const formGrid = style({ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "12px" });
-/** A field: its label above, its control, a description or a note under it. */
-export const formField = style({ display: "flex", flexDirection: "column", gap: "5px", minWidth: 0 });
-export const formLabel = style({ fontSize: "11.5px", fontWeight: 600, color: vars.text.textDim });
+/** A form's fields, one under another (the original's `.fbody`). */
+export const formSection = style({ display: "flex", flexDirection: "column", gap: "14px" });
+/** Two fields side by side, as the original's `.grid2`. */
+export const formGrid = style({ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "15px" });
+/** A field: its label above, its control, its description under it (the original's `.field`). */
+export const formField = style({ display: "flex", flexDirection: "column", gap: "6px", minWidth: 0 });
+export const formLabel = style({ fontSize: "12px", fontWeight: 600, color: vars.text.textDim });
 export const formNote = style({ fontSize: "11px", color: vars.text.textFaint });
 /** A note under a field that warns: queued, in conflict. */
 export const formNoteWarn = style({ fontSize: "11px", color: vars.warn.base });
-export const formSelect = style({
-  height: "30px",
-  padding: "0 8px",
-  borderRadius: "6px",
+/** A form's text box and list, the original's height and size. */
+const formControl = {
+  height: "38px",
+  padding: "0 12px",
+  borderRadius: vars.shape.radiusSm,
   border: `1px solid ${vars.surface.border}`,
   background: vars.surface.bg,
   color: vars.text.text,
-  fontSize: "12.5px",
+  fontFamily: "inherit",
+  fontSize: "13.5px",
+  minWidth: 0,
   selectors: {
     "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
     "&:disabled": { opacity: 0.5 },
   },
+} as const;
+export const formInput = style(formControl);
+export const formSelect = style(formControl);
+/** A switch's row: its words on the left, the switch on the right (the original's `.inline-toggle`). */
+export const toggleRow = style({ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" });
+export const toggleTitle = style({ fontSize: "13px", fontWeight: 560, color: vars.text.text });
+/** A switch: a checkbox drawn as a track and a thumb (the original's `.switch`). */
+export const switchBox = style({ position: "relative", display: "inline-block", width: "42px", height: "24px", flex: "0 0 auto", cursor: "pointer" });
+export const switchInput = style({ position: "absolute", opacity: 0, width: 0, height: 0, margin: 0 });
+export const switchTrack = style({
+  position: "absolute",
+  inset: 0,
+  background: vars.surface.bg3,
+  border: `1px solid ${vars.surface.border}`,
+  borderRadius: "999px",
+  transition: ".16s",
+  selectors: {
+    [`${switchInput}:checked + &`]: { background: vars.accent.accentGlow, borderColor: vars.accent.accent },
+    [`${switchInput}:focus-visible + &`]: { boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` },
+    [`${switchInput}:disabled + &`]: { opacity: 0.5, cursor: "default" },
+  },
+});
+export const switchThumb = style({
+  position: "absolute",
+  top: "3px",
+  left: "3px",
+  width: "16px",
+  height: "16px",
+  borderRadius: "50%",
+  background: vars.text.textFaint,
+  transition: ".16s",
+  selectors: { [`${switchInput}:checked + ${switchTrack} > &`]: { background: vars.accent.accent, transform: "translateX(18px)" } },
 });
 /** The form's foot: its Save, whether anything is unsaved, a pointer elsewhere. */
 export const formBar = style({ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px" });
@@ -679,6 +731,10 @@ export const formPrompt = style({
   fontSize: "12px",
   color: vars.text.text,
 });
+/** Home's quick actions, one under another, each button the card's width (the original's `.quickactions`). */
+export const quickActions = style({ display: "flex", flexDirection: "column", gap: "10px" });
+export const quickRow = style({ display: "flex", alignItems: "center", gap: "8px" });
+export const quickLabel = style({ fontSize: "11px", textTransform: "uppercase", letterSpacing: ".6px", color: vars.text.textFaint, fontWeight: 600, marginRight: "2px" });
 // ---- a console screen, as the original app's Logs and RCON screens are drawn: no card, a bar
 // ---- across the top, the console filling the rest of the window (the user's screenshots, 2026-11-23)
 

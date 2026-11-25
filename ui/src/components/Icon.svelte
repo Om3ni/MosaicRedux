@@ -2,7 +2,7 @@
      amendment of 2026-11-19, item 6). Inline SVG, so no icon library is needed. Its colour is the
      text's around it. -->
 <script lang="ts" module>
-  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add" | "update" | "hazard";
+  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add" | "update" | "hazard" | "clock" | "network";
 </script>
 
 <script lang="ts">
@@ -48,5 +48,9 @@
     <path d="M12 5v14" /><path d="M5 12h14" />
   {:else if name === "restart"}
     <path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" />
+  {:else if name === "clock"}
+    <circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" />
+  {:else if name === "network"}
+    <rect x="5" y="8" width="14" height="8" rx="2" /><path d="M9 16v3a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2v-3M7 8V5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1v3" />
   {/if}
 </svg>

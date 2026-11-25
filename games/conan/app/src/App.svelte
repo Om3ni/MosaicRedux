@@ -7,6 +7,7 @@
 
   import { type Connection, OverwatchClient } from "@mosaic/ui/client.ts";
   import Button from "@mosaic/ui/components/Button.svelte";
+  import Icon from "@mosaic/ui/components/Icon.svelte";
   import Picker, { type PickerItem } from "@mosaic/ui/components/Picker.svelte";
   import Rail, { type RailAction, type RailEntry } from "@mosaic/ui/components/Rail.svelte";
   import StatusPill from "@mosaic/ui/components/StatusPill.svelte";
@@ -31,6 +32,8 @@
     stripDotTone,
     stripMono,
     topbar,
+    uptimeChip,
+    uptimeIcon,
     wide,
   } from "@mosaic/ui/theme/base.css.ts";
   import { toasts } from "@mosaic/ui/toasts.ts";
@@ -111,8 +114,11 @@
     if (!snapshot) return connection.status === "connecting" ? "reaching the Overwatch" : "Overwatch not reachable";
     // Stopped says just that, as the original did (the user, 2026-11-23); how it ended is on hover.
     if (snapshot.state === "stopped") return undefined;
-    return snapshot.reason ? codeWords(snapshot.reason) : `for ${elapsed(snapshot.since, now)}`;
+    if (snapshot.reason) return codeWords(snapshot.reason);
+    // Running says just that: how long is the uptime chip beside it, as the original drew it.
+    return snapshot.state === "running" ? undefined : `for ${elapsed(snapshot.since, now)}`;
   });
+  const uptime = $derived(snapshot?.state === "running" && snapshot.server ? elapsed(snapshot.server.created, now) : undefined);
 
   function leave() {
     stopWatching?.();
@@ -174,6 +180,7 @@
     </div>
     <Picker items={items} {selected} empty="No install yet" onselect={(id) => void select(id)} add={{ label: "Add an install…", onadd: () => void add() }} />
     <StatusPill tone={look.tone} label={look.label} {meta} title={snapshot?.state === "stopped" && snapshot.last_exit ? exitPhrase(snapshot.last_exit.class) : undefined} pulsing={look.pulsing && snapshot !== undefined} />
+    {#if uptime}<span class={uptimeChip} title="Server uptime"><Icon name="clock" class={uptimeIcon} />{uptime}</span>{/if}
     <span class={spacer}></span>
     {#if client && snapshot}
       <Controls {client} {snapshot} asked={(opId) => asked.add(opId)} starting={() => (screen = "logs")} />
