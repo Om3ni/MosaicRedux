@@ -569,3 +569,9 @@ they show a public address and passwords) were compared with Home, and Home was 
    written before Save.
 7. **Mods stays as it is (the user):** the pictures are an intentional design, iterated on; Copy
    modlist and Re-check are not brought back.
+
+## Amendment — user decision, 2026-11-25: the passwords live in Essentials only
+
+The join and admin passwords were shown twice: in Essentials and on the Server card. The user chose
+Essentials: each password there has its eye and a copy button (RCON's too), and the Server card keeps
+state and connect details only.

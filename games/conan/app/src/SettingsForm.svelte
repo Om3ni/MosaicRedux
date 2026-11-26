@@ -12,7 +12,7 @@
   import Panel from "@mosaic/ui/components/Panel.svelte";
   import Switch from "@mosaic/ui/components/Switch.svelte";
   import { codeWords, localTime } from "@mosaic/ui/format.ts";
-  import { run } from "@mosaic/ui/run.ts";
+  import { copy, run } from "@mosaic/ui/run.ts";
   import {
     buttonGroup,
     formBar,
@@ -147,14 +147,23 @@
     return unhidden[which] && held ? (held[which] ?? none) : MASK;
   }
 
+  /** The passwords as the files hold them, asked of the Overwatch only when an eye or a copy needs them. */
+  async function read(): Promise<Record<Which, string | null> | undefined> {
+    held ??= await run(() => client.call("passwords", {}));
+    return held;
+  }
+
+  async function copyPassword(which: Which, name: string) {
+    const value = (await read())?.[which];
+    if (value) await copy(value, name);
+  }
+
   async function eye(which: Which) {
     if (unhidden[which]) {
       unhidden[which] = false;
       return;
     }
-    const read = await run(() => client.call("passwords", {}));
-    if (!read) return;
-    held = read;
+    if (!(await read())) return;
     unhidden[which] = true;
   }
 
@@ -163,8 +172,9 @@
   }
 </script>
 
-{#snippet eyeButton(which: Which, name: string)}
+{#snippet eyeButton(which: Which, name: string, set: boolean)}
   <IconButton icon={unhidden[which] ? "hide" : "show"} label={`${unhidden[which] ? "Hide" : "Show"} the ${name}`} onclick={() => void eye(which)} />
+  <IconButton icon="copy" label={`Copy the ${name}`} disabled={!set} onclick={() => void copyPassword(which, name)} />
 {/snippet}
 
 {#snippet status(setting: Setting)}
@@ -200,7 +210,7 @@
       <span class={formLabel}>Join password</span>
       <div class={buttonGroup}>
         <input class={formInput} type={unhidden.join ? "text" : "password"} aria-label="Join password" autocomplete="off" spellcheck="false" placeholder={shownIn("join", facts("join_password")?.set ?? false, "none: the server is open")} disabled={!allowed || saving || openServer} bind:value={joinPassword} />
-        {@render eyeButton("join", "join password")}
+        {@render eyeButton("join", "join password", facts("join_password")?.set ?? false)}
       </div>
       {#if facts("join_password")?.set}
         <label class={formNote}><input type="checkbox" bind:checked={openServer} disabled={!allowed || saving} /> Remove it, for an open server.</label>
@@ -228,7 +238,7 @@
       <span class={formLabel}>Admin password</span>
       <div class={buttonGroup}>
         <input class={formInput} type={unhidden.admin ? "text" : "password"} aria-label="Admin password" autocomplete="off" spellcheck="false" placeholder={shownIn("admin", facts("admin_password")?.set ?? false, "none set")} disabled={!allowed || saving} bind:value={adminPassword} />
-        {@render eyeButton("admin", "admin password")}
+        {@render eyeButton("admin", "admin password", facts("admin_password")?.set ?? false)}
       </div>
       <span class={formNote}>Grants admin rights in-game (Make Me Admin).</span>
       {@render status("admin_password")}
@@ -273,7 +283,7 @@
         <span class={formLabel}>RCON password</span>
         <div class={buttonGroup}>
           <input class={formInput} type={unhidden.rcon ? "text" : "password"} autocomplete="off" spellcheck="false" aria-label="RCON password" placeholder={shownIn("rcon", snapshot.rcon.password_set, "none set")} disabled={!snapshot.can.set_rcon.allowed || saving} bind:value={rconPassword} />
-          {@render eyeButton("rcon", "RCON password")}
+          {@render eyeButton("rcon", "RCON password", snapshot.rcon.password_set)}
         </div>
         {#if rconOn && !snapshot.rcon.password_set && rconPassword === ""}
           <span class={formNoteWarn}>Required to enable RCON</span>

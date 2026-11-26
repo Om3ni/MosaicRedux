@@ -1,8 +1,7 @@
 <!-- Home's Server card, in the original app's shape (`ServerPanel`, pz-frozen, read only; `ui-spec.md`,
      amendment of 2026-11-19, later): its grid, then its connect grid. Every value is the
      Overwatch's. What the original didn't say, this does: where the run came from, and when it runs
-     on ports the install isn't set to. The passwords are asked for only when unhidden or copied,
-     and stay shown until hidden or the screen is left (user, 2026-11-19). The public address is
+     on ports the install isn't set to. The passwords live in Essentials only (user, 2026-11-25). The public address is
      asked of an outside service only when its button is pressed. -->
 <script lang="ts">
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
@@ -16,20 +15,15 @@
   import { hint } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Methods } from "../../bindings/Methods";
-  import type { Passwords } from "../../bindings/Passwords";
   import type { Snapshot } from "../../bindings/Snapshot";
   import { branchWords, originWords, stateLook, updateWords } from "./presentation.ts";
 
   type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot; now: number };
-  type Which = "join" | "admin";
 
   let { client, snapshot, now }: Props = $props();
-  let passwords = $state<Passwords | undefined>();
-  let shown = $state({ join: false, admin: false });
   let publicAddress = $state<string | undefined>();
   let asking = $state(false);
 
-  const MASK = "••••••••";
   const report = $derived(snapshot.report);
   const status = $derived(report?.status ?? null);
   const reach = $derived(snapshot.reach);
@@ -61,21 +55,6 @@
     return `This run is on ports ${server.game_port ?? "?"}/${server.query_port ?? "?"}; the install is set to ${set.game}/${set.query}. It was started outside Mosaic's settings.`;
   });
 
-  async function read(): Promise<Passwords | undefined> {
-    passwords ??= await run(() => client.call("passwords", {}));
-    return passwords;
-  }
-
-  async function toggle(which: Which) {
-    if (!shown[which] && !(await read())) return;
-    shown[which] = !shown[which];
-  }
-
-  async function copyPassword(which: Which) {
-    const value = (await read())?.[which];
-    if (value) await copy(value, which === "join" ? "join password" : "admin password");
-  }
-
   async function lookUp() {
     asking = true;
     const found = await run(() => client.call("public_address", {}));
@@ -83,19 +62,7 @@
     if (found) publicAddress = found.address;
   }
 
-  const passwordText = (which: Which) => {
-    if (!shown[which]) return MASK;
-    return passwords?.[which] ?? (which === "join" ? "— open —" : "—");
-  };
 </script>
-
-{#snippet password(which: Which, key: string)}
-  <InfoCell {key} mono>
-    <span>{passwordText(which)}</span>
-    <IconButton icon={shown[which] ? "hide" : "show"} label={`${shown[which] ? "Hide" : "Show"} the ${key.toLowerCase()}`} onclick={() => void toggle(which)} />
-    <IconButton icon="copy" label={`Copy the ${key.toLowerCase()}`} disabled={shown[which] && !passwords?.[which]} onclick={() => void copyPassword(which)} />
-  </InfoCell>
-{/snippet}
 
 <Panel title="Server" badge={report?.name} flush>
   {#snippet aside()}<span class={hint}>{headWords}</span>{/snippet}
@@ -131,8 +98,6 @@
         {/each}
       {/if}
     </InfoCell>
-    {@render password("join", "Join password")}
-    {@render password("admin", "Admin password")}
   </InfoGrid>
   {#if server || portsNote}
     <p class={hint} style:padding="10px 14px">
