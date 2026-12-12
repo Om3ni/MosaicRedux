@@ -25,6 +25,8 @@ import type { OpStatusParams } from "./OpStatusParams";
 import type { Passwords } from "./Passwords";
 import type { Preflight } from "./Preflight";
 import type { PublicAddress } from "./PublicAddress";
+import type { RawFile } from "./RawFile";
+import type { RawFileParams } from "./RawFileParams";
 import type { RconCommandParams } from "./RconCommandParams";
 import type { RconHistory } from "./RconHistory";
 import type { RconReply } from "./RconReply";
@@ -34,6 +36,7 @@ import type { ResolveModListParams } from "./ResolveModListParams";
 import type { ResolveSettingParams } from "./ResolveSettingParams";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
+import type { SaveRawFileParams } from "./SaveRawFileParams";
 import type { ScuttleParams } from "./ScuttleParams";
 import type { SearchWorkshopParams } from "./SearchWorkshopParams";
 import type { SetLaunchParams } from "./SetLaunchParams";
@@ -43,6 +46,8 @@ import type { SetSettingsParams } from "./SetSettingsParams";
 import type { SetSteamKeyParams } from "./SetSteamKeyParams";
 import type { SettingResolved } from "./SettingResolved";
 import type { SettingsSet } from "./SettingsSet";
+import type { SettingsSheet } from "./SettingsSheet";
+import type { SettingsSheetParams } from "./SettingsSheetParams";
 import type { SlotDeleted } from "./SlotDeleted";
 import type { Slots } from "./Slots";
 import type { Snapshot } from "./Snapshot";
@@ -234,8 +239,9 @@ rcon_history: Method<NoParams, RconHistory>,
  */
 set_rcon: Method<SetRconParams, RconSet>, 
 /**
- * Save Home's Essentials (`conan-config.md`, A7 openings): each written now while the server's
- * files may be written, otherwise queued with its base for the next stop.
+ * Save settings, any the Settings screen or Home shows (`conan-config.md`, A7 openings): each
+ * written now while the server's files may be written, otherwise queued with its base for the
+ * next stop. Max players, Mosaic's own, is written now.
  */
 set_settings: Method<SetSettingsParams, SettingsSet>, 
 /**
@@ -244,9 +250,25 @@ set_settings: Method<SetSettingsParams, SettingsSet>,
  */
 resolve_setting: Method<ResolveSettingParams, SettingResolved>, 
 /**
- * The ports and max players, Mosaic's own: written now, used from the next start.
+ * The ports, Mosaic's own: written now, used from the next start.
  */
 set_launch: Method<SetLaunchParams, LaunchSet>, 
+/**
+ * The Settings screen (`conan-settings-screen.md`): one tab's settings, or a search across them,
+ * each with its label, description, control and facts; and every tab's count. Read when asked.
+ */
+settings_sheet: Method<SettingsSheetParams, SettingsSheet>, 
+/**
+ * One of the four inis as text, for the raw view (`conan-config.md`, the amendment of
+ * 2026-11-18): passwords masked, with the edits queued for its keys.
+ */
+raw_file: Method<RawFileParams, RawFile>, 
+/**
+ * Save the raw view: the text shown and the text as edited, compared key by key into the
+ * edits a field makes, each written now or queued as `set_settings` does. Anything that isn't
+ * a key's value, a key added or a key taken out is refused, naming the line.
+ */
+save_raw_file: Method<SaveRawFileParams, SettingsSet>, 
 /**
  * The next piece of a log for the Logs screen (`logbook`): the server's own, or SteamCMD's.
  * Read off the watch. Only the files the Overwatch names.

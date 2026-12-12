@@ -8,6 +8,7 @@
 //! mount and wipe, and the snapshot after every clean exit (step A2). Nothing here updates a
 //! server.
 
+pub mod articles;
 pub mod assay;
 pub mod bulletin;
 pub mod beacon;
@@ -15,6 +16,7 @@ pub mod calendar;
 pub mod census;
 pub mod charter;
 pub mod claim;
+pub mod collation;
 pub mod cli;
 pub mod daemon;
 pub mod docket;

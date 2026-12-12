@@ -295,13 +295,13 @@ impl Watchkeeper {
         self.may_set_rcon().map_err(super::refusal)?;
         let password = params.password.as_deref().map(str::trim).map(str::to_string);
         let set = crate::charter::read(&self.install, crate::charter::RCON_PASSWORD).map_err(|error| error.wire().clone())?.is_some();
-        let queued = crate::waybill::read(&self.quarters).map_err(|error| error.wire().clone())?.edits.iter().any(|edit| edit.setting == crate::waybill::Setting::RconPassword);
+        let queued = crate::waybill::read(&self.quarters).map_err(|error| error.wire().clone())?.edits.iter().any(|edit| edit.setting.is(crate::articles::RCON_PASSWORD));
         if params.enabled && password.is_none() && !set && !queued {
             return Err(WireError::new(code::RCON_NEEDS_PASSWORD, "Turning RCON on needs a password"));
         }
-        let mut changes = vec![crate::protocol::SettingChange { setting: crate::waybill::Setting::RconEnabled, value: if params.enabled { "True" } else { "False" }.into() }];
+        let mut changes = vec![crate::protocol::SettingChange { setting: crate::articles::Setting::named(crate::articles::RCON_ENABLED), value: if params.enabled { "True" } else { "False" }.into() }];
         if let Some(password) = &password {
-            changes.push(crate::protocol::SettingChange { setting: crate::waybill::Setting::RconPassword, value: password.clone() });
+            changes.push(crate::protocol::SettingChange { setting: crate::articles::Setting::named(crate::articles::RCON_PASSWORD), value: password.clone() });
         }
         let saved = self.set_settings(crate::protocol::SetSettingsParams { changes })?;
         Ok(RconSet { enabled: params.enabled, password_changed: password.is_some(), queued: !saved.queued.is_empty() })

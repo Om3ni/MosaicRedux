@@ -58,3 +58,28 @@ build, the scratch `LOCALAPPDATA` of every live proof. Times UTC. Server build 2
 - All four inis and `settings.json` put back from the copies: SHA-1s as in §1, so the user's own RCON
   switch, password and max players are back as they set them. Nothing left queued.
 - The throwaway password appears nowhere in the journal or the memoir, and its file was deleted.
+
+## Update 2026-12-01: the in-game admin panel on the real server
+
+Run by the user, who started and stopped the server and made the in-game changes (2026-12-01, from
+03:55 UTC). The DSL test install, ports 7787/27025, the Overwatch of `944b420` (this time under the
+user's own `LOCALAPPDATA`, since the user opened the window). Times UTC. The five inis were copied
+first and `ServerSettings.ini` put back from its copy afterwards; all five SHA-1s match the copies.
+
+- **The panel has no Region,** so a real conflict can't be made with the settings Home queues today:
+  of them, only PvP is in the panel, and a two-valued setting can't disagree with a queued edit. The
+  queued Region edit was dropped (`setting_edit_dropped`).
+- **The panel writes at once, while the server runs:** after the user set PvP on and Player XP Rate
+  Multiplier to 0.5, `ServerSettings.ini` held `PVPEnabled=True` and `PlayerXPRateMultiplier=0.5`
+  (04:09:59), the only lines changed; `Engine.ini` was rewritten at the same instant with the same
+  content (confirms `conan-config-writes.md` T2).
+- **A queued edit the server already made is settled as such:** `pvp` was queued `True` at 04:08:07
+  (base `False`); the stop (WM_CLOSE 04:10:29, `stopped_by_mosaic`, exit 0, 04:13:01.98, only
+  `game_0.db` in `Saved\`) was followed by `setting_already_there` for `pvp` at 04:13:02.25, and
+  nothing written.
+- **The exit rewrote all four of the server's inis** at 04:13:01 (`DedicatedServerLauncher.ini`
+  untouched), each with the same content as before the exit; **`0.5` stayed `0.5`** in the panel's
+  write and through the exit. R2's class B (`0.5` → `0.50000006`) is still not seen; `0.5` is exact
+  in float32, so a value that isn't (such as `0.3`) is the one to try. *Verify.*
+- *Still not observed:* a conflict on the real server (it needs a setting both the panel and Mosaic
+  can change with more than two values: A7.2 brings the panel's numbers).

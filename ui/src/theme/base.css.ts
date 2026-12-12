@@ -895,3 +895,103 @@ export const iconButton = style({
   },
 });
 export const iconButtonGlyph = style({ width: "12px", height: "12px" });
+
+// ---- a settings sheet, as the original app's Settings screen is drawn (the user's screenshots,
+// ---- 2026-11-23): a head with search and Save, tabs with counts, rows of label and control, and a
+// ---- pane beside them saying what the chosen setting is
+
+/** The whole content area, top to bottom, as a console screen fills it. */
+export const sheetScreen = style({ gridColumn: "1 / -1", display: "flex", flexDirection: "column", height: "calc(100vh - 130px)", minHeight: "320px", border: `1px solid ${vars.surface.border}`, borderRadius: vars.shape.radius, background: vars.surface.bg2, overflow: "hidden" });
+export const sheetHead = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "12px", padding: "14px 18px", borderBottom: `1px solid ${vars.surface.border}` });
+export const sheetTitle = style({ margin: 0, fontSize: "18px", fontWeight: 700, color: vars.text.text });
+/** The game's name beside the title, as the original drew it. */
+export const sheetChip = style({ padding: "3px 10px", borderRadius: "999px", border: `1px solid ${vars.surface.border}`, fontSize: "11.5px", fontWeight: 600, color: vars.text.textDim });
+/** The search, a pill with its glass inside, as the original's. */
+export const sheetSearchBox = style({ position: "relative", display: "inline-flex", alignItems: "center" });
+export const sheetSearchIcon = style({ position: "absolute", left: "11px", width: "15px", height: "15px", color: vars.text.textFaint, pointerEvents: "none" });
+export const sheetSearch = style({ width: "230px", height: "36px", padding: "0 14px 0 33px", borderRadius: "999px", border: `1px solid ${vars.surface.border}`, background: vars.surface.bg2, color: vars.text.text, fontSize: "13px", selectors: { "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` } } });
+export const sheetTabs = style({ flex: "0 0 auto", display: "flex", alignItems: "stretch", gap: "4px", padding: "0 12px", borderBottom: `1px solid ${vars.surface.border}`, overflowX: "auto" });
+export const sheetTab = style({ appearance: "none", border: 0, borderBottom: "2px solid transparent", background: "none", padding: "11px 12px", font: "inherit", fontSize: "13px", fontWeight: 600, color: vars.text.textDim, cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "8px", selectors: { "&:hover": { color: vars.text.text } } });
+export const sheetTabOn = style({ color: vars.text.text, borderBottomColor: vars.accent.accent });
+export const sheetTabCount = style({ fontSize: "10.5px", fontFamily: vars.font.mono, color: vars.text.textFaint, fontWeight: 500 });
+/** A tab's glyph, the original's, before its name. */
+export const sheetTabGlyph = style({ fontSize: "12px", lineHeight: 1 });
+export const sheetBody = style({ flex: "1 1 auto", minHeight: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr) 280px" });
+export const sheetList = style({ minHeight: 0, overflowY: "auto", padding: "16px 22px 40px" });
+export const sheetGroup = style({ margin: "18px 0 4px", fontSize: "11px", fontWeight: 700, letterSpacing: ".07em", textTransform: "uppercase", color: vars.warn.base, opacity: 0.85 });
+export const sheetRow = style({ display: "grid", gridTemplateColumns: "minmax(200px, 260px) minmax(0, 1fr)", alignItems: "center", gap: "18px", padding: "9px 12px", borderRadius: vars.shape.radiusSm, cursor: "default", selectors: { "&:hover": { background: vars.surface.bg2 } } });
+export const sheetLabel = style({ fontSize: "13.5px", fontWeight: 550, color: vars.text.text });
+export const sheetKey = style({ display: "block", fontSize: "11px", fontFamily: vars.font.mono, color: vars.text.textFaint, marginTop: "2px" });
+export const sheetControl = style({ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: "5px", minWidth: 0 });
+/** A control's box in a sheet row: the form's, a set width. */
+export const sheetInput = style({ minWidth: "200px" });
+/** A number's box: narrower, as the original's. */
+export const sheetNumber = style({ minWidth: "120px", maxWidth: "160px" });
+export const sheetPane = style({ minHeight: 0, overflowY: "auto", borderLeft: `1px solid ${vars.surface.border}`, padding: "18px" });
+export const sheetPaneTitle = style({ margin: 0, fontSize: "13.5px", fontWeight: 700, color: vars.text.text });
+export const sheetPaneHelp = style({ fontSize: "13px", lineHeight: 1.55, color: vars.text.textDim, margin: "14px 0", paddingBottom: "14px", borderBottom: `1px solid ${vars.surface.border}` });
+export const sheetPaneMeta = style({ fontSize: "12px", color: vars.text.textFaint, marginTop: "6px" });
+export const sheetPaneMetaName = style({ fontWeight: 700, color: vars.text.textDim });
+export const sheetFoot = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "10px", padding: "8px 18px", borderTop: `1px solid ${vars.surface.border}` });
+
+// ---- The raw view (A7.2b; the original's Raw files tab, `RawFiles.svelte` at `pz-frozen`): a file
+// ---- picker, the file's path and a find in the head, the file as text, Save and Reload under it
+
+/** The tab that opens the raw view: last in the bar, set apart to the right in the info tone. */
+export const sheetTabRaw = style({ marginLeft: "auto", color: vars.info.base });
+export const sheetTabRawOn = style({ borderBottomColor: vars.info.base });
+export const rawView = style({ flex: "1 1 auto", minHeight: 0, display: "flex", flexDirection: "column" });
+export const rawTop = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "12px", padding: "12px 18px", borderBottom: `1px solid ${vars.surface.border}` });
+export const rawPick = style({ display: "flex", gap: "2px", background: vars.surface.bg, border: `1px solid ${vars.surface.border}`, borderRadius: "9px", padding: "3px" });
+export const rawPickFile = style({
+  appearance: "none",
+  border: 0,
+  background: "none",
+  color: vars.text.textDim,
+  padding: "6px 13px",
+  borderRadius: "6px",
+  cursor: "pointer",
+  font: "inherit",
+  fontSize: "12.5px",
+  fontFamily: vars.font.mono,
+  selectors: { "&:disabled": { opacity: 0.4, cursor: "not-allowed" } },
+});
+export const rawPickOn = style({ background: vars.surface.bg3, color: vars.text.text });
+export const rawLock = style({ fontSize: "11.5px", color: vars.text.textFaint, fontStyle: "italic" });
+export const rawPath = style({ fontSize: "11.5px", fontFamily: vars.font.mono, color: vars.text.textFaint, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "340px" });
+export const rawFind = style({ position: "relative", display: "flex", alignItems: "center", gap: "8px" });
+export const rawFindIcon = style({ position: "absolute", left: "10px", width: "14px", height: "14px", color: vars.text.textFaint, pointerEvents: "none" });
+export const rawFindInput = style({
+  width: "210px",
+  padding: "7px 11px 7px 30px",
+  borderRadius: "8px",
+  border: `1px solid ${vars.surface.border}`,
+  background: vars.surface.bg,
+  color: vars.text.text,
+  font: "inherit",
+  fontSize: "12.5px",
+  fontFamily: vars.font.mono,
+  selectors: { "&:focus": { outline: "none", borderColor: vars.accent.accent, boxShadow: `0 0 0 3px ${vars.accent.accentGlow}` } },
+});
+export const rawCount = style({ fontSize: "11.5px", color: vars.text.textFaint, whiteSpace: "nowrap" });
+/** What stands above the text: the server running, and the edits queued for this file's keys. */
+export const rawNotes = style({ flex: "0 0 auto", display: "flex", flexDirection: "column", gap: "8px", padding: "10px 18px", borderBottom: `1px solid ${vars.surface.border}`, maxHeight: "30%", overflowY: "auto" });
+export const rawQueued = style({ display: "flex", flexWrap: "wrap", alignItems: "baseline", gap: "8px", fontSize: "12.5px", color: vars.text.text });
+/** The file itself: mono, unwrapped, filling what's left. */
+export const rawEdit = style({
+  flex: "1 1 auto",
+  minHeight: 0,
+  resize: "none",
+  border: 0,
+  outline: "none",
+  background: vars.surface.bg,
+  color: vars.text.text,
+  padding: "14px 18px",
+  fontFamily: vars.font.mono,
+  fontSize: "12.5px",
+  lineHeight: "18px",
+  whiteSpace: "pre",
+  tabSize: 4,
+  selectors: { "&::selection": { background: vars.accent.accentGlow, color: vars.accent.onAccentGlow } },
+});
+export const rawBar = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "12px", padding: "11px 18px", borderTop: `1px solid ${vars.surface.border}` });

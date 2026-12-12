@@ -49,6 +49,7 @@
   import Rcon from "./Rcon.svelte";
   import Restore from "./Restore.svelte";
   import Scuttle, { type ScuttleTarget } from "./Scuttle.svelte";
+  import Settings from "./Settings.svelte";
   import StallQuestion from "./StallQuestion.svelte";
   import { tidings } from "./tidings.ts";
   import { choose, installs, watch } from "./transport.ts";
@@ -61,7 +62,7 @@
   let now = $state(Date.now());
   /** The operations this window asked for, whose outcomes it says when they end. */
   const asked = new Set<string>();
-  /** The screen shown, the window's own memory (`ui-spec.md` §1.1). Home and Mods are built so far. */
+  /** The screen shown, the window's own memory (`ui-spec.md` §1.1). Saves and Deploy are not built yet. */
   let screen = $state("home");
   const NOT_BUILT = "not built yet";
   let stopWatching: (() => void) | undefined;
@@ -88,7 +89,7 @@
     { id: "saves", label: "Saves", icon: "saves", unavailable: NOT_BUILT },
     { id: "logs", label: "Logs", icon: "logs" },
     { id: "rcon", label: "RCON", icon: "rcon" },
-    { id: "settings", label: "Settings", icon: "settings", unavailable: NOT_BUILT },
+    { id: "settings", label: "Settings", icon: "settings" },
     { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
   ]);
   /** The process the scuttle confirm names, fixed when it opens. */
@@ -198,7 +199,7 @@
           <div class={wide}><Restore {client} {snapshot} /></div>
         {/key}
       {/if}
-      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client && screen === "rcon"}<Rcon {client} {snapshot} openLogs={() => (screen = "logs")} />{:else if client && screen === "logs"}<Logs {client} />{:else if client}<Home {client} {snapshot} {now} />{/if}
+      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client && screen === "rcon"}<Rcon {client} {snapshot} openLogs={() => (screen = "logs")} />{:else if client && screen === "logs"}<Logs {client} />{:else if client && screen === "settings"}<Settings {client} {snapshot} />{:else if client}<Home {client} {snapshot} {now} />{/if}
     </main>
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>

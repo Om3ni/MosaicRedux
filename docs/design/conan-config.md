@@ -295,3 +295,15 @@ classes, the panels on Home's left. The user's priority is Home at parity with t
    admin path, which writes its file at once, T2) rather than by a person in the game.
 8. **Not in A7:** multihome (decision 17: not needed for Milestone A) and the Map dropdown (deferred
    2026-11-19 until a map mod exists); both stay as they are.
+
+## Amendment — user decision, 2026-12-01: the original's settings facts stand (step A7.2)
+
+§5's schema (key names only, no descriptions, no ranges) is amended for the Settings screen
+(`conan-settings-screen.md`, decisions of the same date). The user: "We can use
+Conan-server-launcher as a source of truth for the settings. There was quite a bit of work figuring
+out what values are there, and all of that still stands true. Including region values." So the frozen
+app's Conan settings list (`src-tauri/src/games/conan.rs` and the schedule code in
+`src-tauri/src/state.rs`, at `pz-frozen`) is evidence for the 64 settings it names: their labels,
+descriptions, groups, types, ranges, list names and the weekly schedules' encoding. Keys it doesn't
+name keep §5 as written: their split name, no description, no range, typed per R2. The Dev Kit
+finding of §5 is unchanged.

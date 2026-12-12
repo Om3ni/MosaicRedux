@@ -40,7 +40,7 @@ Usage: DLO status --install <folder>
        DLO set-rcon --install <folder> --enabled (true | false) [--password-file <file>]
        DLO set-setting --install <folder> --setting <name> (--value <text> | --value-file <file>)
        DLO resolve-setting --install <folder> --setting <name> --keep (yours | file)
-       DLO set-launch --install <folder> --game-port <n> --query-port <n> [--max-players <n>]
+       DLO set-launch --install <folder> --game-port <n> --query-port <n>
        DLO read-log --install <folder> --source (server | steamcmd)
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
@@ -128,17 +128,17 @@ Usage: DLO status --install <folder>
   broadcast   Say a message to everyone on the server through RCON. Requires serve.
   rcon-history
               The last RCON lines sent and what answered them. Requires serve.
-  set-setting One of Home's Essentials (server_name, join_password, admin_password,
-              region, pvp, rcon_enabled, rcon_port, rcon_password): written now while
-              the server is stopped, queued for its next stop while it runs. A secret
-              is read from --value-file, never the command line. Requires serve.
+  set-setting Any setting, by its name on the Settings screen (server_name, max_players,
+              pvp, max_nudity, other:<Key>…): written now while the server is stopped,
+              queued for its next stop while it runs (max_players, Mosaic's own, at once).
+              A secret is read from --value-file, never the command line. Requires serve.
   resolve-setting
               End a queued setting: keep yours (only while stopped) or the file's,
               the answer to a conflict. Requires serve.
   read-log    Print the end of the server's console log or SteamCMD's, as the Logs
               screen first shows it (about 160 KB, in pieces). Requires serve.
-  set-launch  The ports and max players, Mosaic's own settings: used from the next
-              start. Without --max-players, the server's default. Requires serve.
+  set-launch  The game and query ports, Mosaic's own settings: used from the next
+              start. Max players is a setting (set-setting). Requires serve.
   set-rcon    Turn RCON on or off in Game.ini, while the server is stopped. A new
               password is read from the first line of --password-file, never from
               the command line, which other programs can see. Requires serve.
@@ -184,7 +184,7 @@ pub enum Command {
     SetRcon { install: PathBuf, enabled: bool, password_file: Option<PathBuf> },
     SetSetting { install: PathBuf, setting: String, value: Option<String>, value_file: Option<PathBuf> },
     ResolveSetting { install: PathBuf, setting: String, keep: String },
-    SetLaunch { install: PathBuf, game_port: u16, query_port: u16, max_players: Option<u32> },
+    SetLaunch { install: PathBuf, game_port: u16, query_port: u16 },
     ReadLog { install: PathBuf, source: String },
     SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
@@ -294,7 +294,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             Ok(Command::ReadLog { install: given.install, source })
         }
         Some(word) if word == "set-launch" => {
-            let given = HoldArguments::parse("set-launch", args, &["--game-port", "--query-port", "--max-players"], &[])?;
+            let given = HoldArguments::parse("set-launch", args, &["--game-port", "--query-port"], &[])?;
             let number = |name: &str| -> Result<Option<u64>> {
                 given.values.get(name).map(|text| text.parse::<u64>().map_err(|_| usage(format!("{name} is a whole number")))).transpose()
             };
@@ -302,8 +302,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
                 let value = number(name)?.ok_or_else(|| usage(format!("set-launch needs {name} <n>")))?;
                 u16::try_from(value).map_err(|_| usage(format!("{name} is 1 to 65535")))
             };
-            let max_players = number("--max-players")?.map(|players| u32::try_from(players).map_err(|_| usage("--max-players is 1 to 200"))).transpose()?;
-            Ok(Command::SetLaunch { install: given.install.clone(), game_port: port("--game-port")?, query_port: port("--query-port")?, max_players })
+            Ok(Command::SetLaunch { install: given.install.clone(), game_port: port("--game-port")?, query_port: port("--query-port")? })
         }
         Some(word) if word == "set-rcon" => {
             let given = HoldArguments::parse("set-rcon", args, &["--enabled", "--password-file"], &[])?;
@@ -586,8 +585,8 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             }
             Ok(ExitCode::SUCCESS)
         }
-        Command::SetLaunch { install, game_port, query_port, max_players } => {
-            print_json(&ask(&install, "set_launch", json!({"game_port": game_port, "query_port": query_port, "max_players": max_players}))?)?;
+        Command::SetLaunch { install, game_port, query_port } => {
+            print_json(&ask(&install, "set_launch", json!({"game_port": game_port, "query_port": query_port}))?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::SetRcon { install, enabled, password_file } => {
@@ -882,8 +881,8 @@ mod tests {
         );
         assert_eq!(parse(args(&["set-setting", "--install", "a", "--setting", "region"])).expect_err("no value").code(), Code::Usage);
         assert_eq!(
-            parse(args(&["set-launch", "--install", "a", "--game-port", "7787", "--query-port", "27025", "--max-players", "40"])).expect("parse"),
-            Command::SetLaunch { install: "a".into(), game_port: 7787, query_port: 27025, max_players: Some(40) }
+            parse(args(&["set-launch", "--install", "a", "--game-port", "7787", "--query-port", "27025"])).expect("parse"),
+            Command::SetLaunch { install: "a".into(), game_port: 7787, query_port: 27025 }
         );
         assert_eq!(parse(args(&["set-launch", "--install", "a", "--game-port", "70000", "--query-port", "1"])).expect_err("port").code(), Code::Usage);
         assert_eq!(

@@ -3,115 +3,29 @@
 //! write made after its boot (`docs/evidence/conan-config-writes.md` T2), so an edit made then is
 //! kept here with its *base*, the value the file held when it was first asked for, and settled at
 //! the next stop: written if the file still holds the base, dropped if it already holds the edit,
-//! and otherwise put to the user as a conflict with all three values. Never resolved silently.
+//! and otherwise put to the user as a conflict with all three values. Never resolved silently. An
+//! edit from the raw view may take a key out (A7.2b): it's already there when the key is gone.
 //!
 //! Kept in the install's data folder, so it survives an Overwatch restart; a waybill that exists but
 //! can't be read is an error, never "nothing queued" (`CLAUDE.md` §4). The settings here are the ones
-//! Home edits; A7.2's Settings screen brings the rest.
+//! Home and the Settings screen edit (`articles`).
 
 use std::fs;
 use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
 
-use crate::charter::{self, Key};
+use crate::articles::{Kind, Setting};
 use crate::error::{Code, Error, Result};
 use crate::os::file;
 use crate::quarters::Quarters;
 
 const FILE: &str = "pending-settings.json";
-const FORMAT: u32 = 1;
-
-/// A setting Home edits, by the server's own key (`docs/evidence/conan-essentials-2026-11-19.md`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
-#[serde(rename_all = "snake_case")]
-#[ts(export, export_to = "games/conan/bindings/")]
-pub enum Setting {
-    ServerName,
-    JoinPassword,
-    AdminPassword,
-    Region,
-    Pvp,
-    RconEnabled,
-    RconPort,
-    RconPassword,
-}
-
-/// How a setting's value is checked and compared.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Text,
-    /// Never put in a snapshot, a journal or a log (`CLAUDE.md` §8).
-    Secret,
-    /// The region's 0–5, as Funcom's launcher lists them; any other the file holds is shown as itself.
-    Region,
-    /// A TCP or UDP port, 1–65535.
-    Port,
-    /// `True` or `False`, compared without case.
-    Switch,
-}
-
-impl Setting {
-    pub const ALL: [Setting; 8] = [Setting::ServerName, Setting::JoinPassword, Setting::AdminPassword, Setting::Region, Setting::Pvp, Setting::RconEnabled, Setting::RconPort, Setting::RconPassword];
-
-    pub fn key(self) -> Key {
-        match self {
-            Setting::ServerName => charter::SERVER_NAME,
-            Setting::JoinPassword => charter::JOIN_PASSWORD,
-            Setting::AdminPassword => charter::ADMIN_PASSWORD,
-            Setting::Region => charter::REGION,
-            Setting::Pvp => charter::PVP,
-            Setting::RconEnabled => charter::RCON_ENABLED,
-            Setting::RconPort => charter::RCON_PORT,
-            Setting::RconPassword => charter::RCON_PASSWORD,
-        }
-    }
-
-    pub fn kind(self) -> Kind {
-        match self {
-            Setting::ServerName => Kind::Text,
-            Setting::JoinPassword | Setting::AdminPassword | Setting::RconPassword => Kind::Secret,
-            Setting::Region => Kind::Region,
-            Setting::RconPort => Kind::Port,
-            Setting::Pvp | Setting::RconEnabled => Kind::Switch,
-        }
-    }
-
-    /// The value as it will be written, or why it can't be. Empty is "none" for a password
-    /// and an open server for the join password; RCON's password is never empty (`conan-rcon.md`).
-    pub fn checked(self, value: &str) -> std::result::Result<String, String> {
-        let value = value.trim();
-        if value.contains(['\r', '\n']) || value.len() > 256 {
-            return Err("a value is one line of at most 256 characters".into());
-        }
-        match self.kind() {
-            Kind::Switch if value.eq_ignore_ascii_case("true") => Ok("True".into()),
-            Kind::Switch if value.eq_ignore_ascii_case("false") => Ok("False".into()),
-            Kind::Switch => Err("a switch is True or False".into()),
-            Kind::Region => match value.parse::<u8>() {
-                Ok(region) if region <= 5 => Ok(region.to_string()),
-                _ => Err("a region is 0 to 5, as Funcom's launcher lists them".into()),
-            },
-            Kind::Port => match value.parse::<u16>() {
-                Ok(port) if port != 0 => Ok(port.to_string()),
-                _ => Err("a port is 1 to 65535".into()),
-            },
-            Kind::Secret if self == Setting::RconPassword && (value.is_empty() || value.contains(' ')) => Err("an RCON password is 1 to 256 characters, with no spaces".into()),
-            Kind::Secret | Kind::Text => Ok(value.to_string()),
-        }
-    }
-
-    /// Whether two values are the same setting, by the setting's kind (`conan-config.md` §4):
-    /// switches without case, the rest by their bytes. None and empty are both "nothing set".
-    pub fn same(self, a: Option<&str>, b: Option<&str>) -> bool {
-        let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
-        match self.kind() {
-            Kind::Switch => a.eq_ignore_ascii_case(b),
-            Kind::Region | Kind::Port => a.parse::<i64>().ok().zip(b.parse::<i64>().ok()).map_or(a == b, |(a, b)| a == b),
-            Kind::Text | Kind::Secret => a == b,
-        }
-    }
-}
+/// Format 2 names a setting by its article id, `other:` key or `ini:` key (A7.2), and an edit's
+/// value may be null, taking the key out (A7.2b; format 2 hasn't been released without it). Format
+/// 1 named only Home's eight, by the same ids, each with a value, so it reads as format 2 unchanged.
+const FORMAT: u32 = 2;
+const FORMATS_READ: [u32; 2] = [1, 2];
 
 /// One queued edit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,7 +34,8 @@ pub struct Edit {
     pub setting: Setting,
     /// The file's value when the edit was first asked for; None: absent or empty.
     pub base: Option<String>,
-    pub value: String,
+    /// None: take the key out of its file.
+    pub value: Option<String>,
     pub queued_at: String,
     /// Once the file turned out to hold something else: what it held.
     #[serde(default)]
@@ -145,14 +60,19 @@ pub enum Settling {
     Conflict(Option<String>),
 }
 
-/// The rule (§3 item 2), pure.
-pub fn settling(edit: &Edit, file: Option<&str>) -> Settling {
-    if edit.setting.same(file, Some(&edit.value)) {
+/// The rule (§3 item 2), pure, comparing as the setting's `kind` does. `held`: the key's value as the
+/// file writes it, empty included; None when the key is absent.
+pub fn settling(edit: &Edit, kind: Kind, held: Option<&str>) -> Settling {
+    let already = match &edit.value {
+        Some(value) => kind.same(held, Some(value)),
+        None => held.is_none(),
+    };
+    if already {
         Settling::Already
-    } else if edit.setting.same(file, edit.base.as_deref()) {
+    } else if kind.same(held, edit.base.as_deref()) {
         Settling::Write
     } else {
-        Settling::Conflict(file.map(str::to_string))
+        Settling::Conflict(held.filter(|value| !value.is_empty()).map(str::to_string))
     }
 }
 
@@ -165,10 +85,10 @@ pub fn read(quarters: &Quarters) -> Result<Waybill> {
         Err(error) => return Err(Error::file(Code::DataFolder, "read", &path, &error)),
     };
     let waybill: Waybill = serde_json::from_slice(&bytes).map_err(|error| Error::new(Code::DataFolder, format!("{} isn't a waybill: {error}", path.display())).with("path", path.display()))?;
-    if waybill.format != FORMAT {
-        return Err(Error::new(Code::DataFolder, format!("{} is format {}; this Overwatch reads format {FORMAT}", path.display(), waybill.format)));
+    if !FORMATS_READ.contains(&waybill.format) {
+        return Err(Error::new(Code::DataFolder, format!("{} is format {}; this Overwatch reads formats 1 and {FORMAT}", path.display(), waybill.format)));
     }
-    Ok(waybill)
+    Ok(Waybill { format: FORMAT, edits: waybill.edits })
 }
 
 /// Keeps the queued edits; with none left, the file goes.
@@ -184,50 +104,56 @@ pub fn write(quarters: &Quarters, waybill: &Waybill) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::articles::Kind;
 
-    fn edit(setting: Setting, base: Option<&str>, value: &str) -> Edit {
-        Edit { setting, base: base.map(str::to_string), value: value.into(), queued_at: "t".into(), conflict: None }
+    fn edit(setting: &str, base: Option<&str>, value: &str) -> Edit {
+        Edit { setting: Setting::named(setting), base: base.map(str::to_string), value: Some(value.into()), queued_at: "t".into(), conflict: None }
     }
 
     #[test]
     fn an_edit_settles_by_what_the_file_holds_at_the_stop() {
-        let name = edit(Setting::ServerName, Some("Old"), "New");
-        assert_eq!(settling(&name, Some("Old")), Settling::Write);
-        assert_eq!(settling(&name, Some("New")), Settling::Already);
-        assert_eq!(settling(&name, Some("In-game")), Settling::Conflict(Some("In-game".into())));
-        let pvp = edit(Setting::Pvp, Some("False"), "True");
-        assert_eq!(settling(&pvp, Some("false")), Settling::Write, "a switch compares without case");
-        assert_eq!(settling(&pvp, Some("TRUE")), Settling::Already);
-        let password = edit(Setting::JoinPassword, None, "secret");
-        assert_eq!(settling(&password, Some("")), Settling::Write, "empty and absent are both nothing set");
-        let region = edit(Setting::Region, Some("1"), "0");
-        assert_eq!(settling(&region, Some("01")), Settling::Write, "a number compares as a number");
-    }
-
-    #[test]
-    fn values_are_checked_by_their_setting() {
-        assert_eq!(Setting::Pvp.checked("true"), Ok("True".into()));
-        assert!(Setting::Pvp.checked("yes").is_err());
-        assert_eq!(Setting::Region.checked(" 5 "), Ok("5".into()));
-        assert!(Setting::Region.checked("6").is_err() && Setting::Region.checked("x").is_err());
-        assert_eq!(Setting::RconPort.checked("25575"), Ok("25575".into()));
-        assert!(Setting::RconPort.checked("0").is_err() && Setting::RconPort.checked("70000").is_err());
-        assert_eq!(Setting::JoinPassword.checked(""), Ok(String::new()), "an open server");
-        assert!(Setting::RconPassword.checked("").is_err() && Setting::RconPassword.checked("a b").is_err());
-        assert!(Setting::ServerName.checked("a\nb").is_err());
+        let name = edit("server_name", Some("Old"), "New");
+        assert_eq!(settling(&name, Kind::Text, Some("Old")), Settling::Write);
+        assert_eq!(settling(&name, Kind::Text, Some("New")), Settling::Already);
+        assert_eq!(settling(&name, Kind::Text, Some("In-game")), Settling::Conflict(Some("In-game".into())));
+        let pvp = edit("pvp", Some("False"), "True");
+        assert_eq!(settling(&pvp, Kind::Switch, Some("false")), Settling::Write, "a switch compares without case");
+        assert_eq!(settling(&pvp, Kind::Switch, Some("TRUE")), Settling::Already);
+        let password = edit("join_password", None, "secret");
+        assert_eq!(settling(&password, Kind::Secret, Some("")), Settling::Write, "empty and absent are both nothing set");
+        let xp = edit("xp_rate", Some("1"), "2");
+        assert_eq!(settling(&xp, Kind::Decimal, Some("0.99999994")), Settling::Write, "the server's float noise is still the base");
+        assert_eq!(settling(&xp, Kind::Decimal, Some("0.5")), Settling::Conflict(Some("0.5".into())), "an in-game change asks");
+        let out = Edit { value: None, ..edit("other:Gone", Some("3"), "") };
+        assert_eq!(settling(&out, Kind::Raw, Some("3")), Settling::Write, "taken out while it still holds the base");
+        assert_eq!(settling(&out, Kind::Raw, None), Settling::Already, "already gone");
+        assert_eq!(settling(&out, Kind::Raw, Some("4")), Settling::Conflict(Some("4".into())));
+        assert_eq!(settling(&edit("other:New", None, "1"), Kind::Raw, None), Settling::Write, "a key added while it's still absent");
     }
 
     #[test]
     fn a_waybill_survives_and_one_that_cant_be_read_is_an_error() {
         let (root, quarters) = Quarters::scratch("waybill");
         assert_eq!(read(&quarters).expect("none").edits, Vec::new());
-        let kept = Waybill { format: FORMAT, edits: vec![edit(Setting::ServerName, Some("Old"), "New")] };
+        let kept = Waybill { format: FORMAT, edits: vec![edit("server_name", Some("Old"), "New")] };
         write(&quarters, &kept).expect("write");
         assert_eq!(read(&quarters).expect("read"), kept);
         write(&quarters, &Waybill::default()).expect("empty");
         assert!(!quarters.path(FILE).exists(), "nothing queued leaves no file");
         fs::write(quarters.path(FILE), b"{").expect("torn");
         assert!(read(&quarters).is_err(), "never read as nothing queued");
+        fs::remove_dir_all(root).expect("clean up");
+    }
+
+    #[test]
+    fn a_format_1_waybill_is_read_with_its_edits_never_dropped() {
+        let (root, quarters) = Quarters::scratch("waybill-format-1");
+        fs::write(quarters.path(FILE), br#"{"format":1,"edits":[{"setting":"region","base":"1","value":"0","queued_at":"t","conflict":null}]}"#).expect("format 1");
+        let read = read(&quarters).expect("read");
+        assert_eq!(read.edits, vec![edit("region", Some("1"), "0")]);
+        assert_eq!(read.format, FORMAT, "written back as the current format");
+        fs::write(quarters.path(FILE), br#"{"format":3,"edits":[]}"#).expect("future");
+        assert!(super::read(&quarters).is_err(), "a format this Overwatch doesn't know is an error");
         fs::remove_dir_all(root).expect("clean up");
     }
 }

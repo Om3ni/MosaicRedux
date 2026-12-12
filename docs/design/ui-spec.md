@@ -575,3 +575,49 @@ they show a public address and passwords) were compared with Home, and Home was 
 The join and admin passwords were shown twice: in Essentials and on the Server card. The user chose
 Essentials: each password there has its eye and a copy button (RCON's too), and the Server card keeps
 state and connect details only.
+
+
+## Amendment — user decisions, 2026-12-01: the Settings screen (step A7.2a)
+
+Decided in `conan-settings-screen.md` (LOCKED 2026-12-01), drawn here:
+
+1. **Settings is on the rail.** The screen is one framed card: a head with "Settings", the game's chip, a search across every tab and **Save settings**; the tabs with their counts; titled groups of rows, each a label with its key under it and its control beside it; a side pane with the chosen setting's description, category and file; a foot with the unsaved count, **Discard**, and whether a save is written now or waits for the next stop.
+2. **What a row holds comes from the Overwatch** (`settings_sheet`): label, description, group, kind, range and list names are its catalogue's. The window greys Save only by `can.set_settings`, and checks nothing itself.
+3. **Unsaved values are kept across tabs and searches** until saved or discarded. A save that's queued offers the same **Restart now / Later** as Home (`RestartOffer`).
+4. **A row's queued edit or conflict** is shown under it as on Home, with the same Keep mine / Keep the file's (`SettingStanding`, one component for both screens).
+5. **The passwords** show their eye and copy as on Home (`keyring`, one owner for both screens). A secret's box left blank isn't changed; removing the join password stays on Home.
+6. **The sheet is read again** every 5 s while shown, on a tab or a search, and after a save or a resolve: the server rewrites its files in-game. A failed read stops the timer until a tab is chosen.
+7. Not yet: Raw files (A7.2b) and the two hours grids (A7.2c); Max players is a box, not the original's slider (decision 7).
+8. **2026-12-02, against the user's screenshots of the original:** the tabs carry the original's glyphs; the search, with its glass, sits beside the chip and Save is alone on the right; the side pane follows the setting hovered or focused, as the original's; group titles are amber; number boxes are narrower than text boxes; the original's row and pane measures. Raw files joins the tab bar's right end with A7.2b. The key under a label is the file's key (`PlayerXPRateMultiplier`), where the original showed its own id (`xpRate`): the file's is what the raw view and the server's own panel name.
+9. **2026-12-02, the user: Home keeps no copy of anything.** "It should read from the settings, and be able to write back into them, but never its own independent copy." Home's Essentials and Network & RCON are the catalogue's rows (`essentials.rows`, the same `SheetRow` the Settings screen gets): label, description, list and value come from the Overwatch, drawn by the one `SettingControl`, with typed values held as drafts beside the rows. Max players is a setting like the rest, saved by `set_settings`; `set_launch` now carries only the game and query ports (a protocol change: `max_players` left `SetLaunchParams`, `LaunchSet` and the CLI's `set-launch`, and `set-setting` takes any setting).
+10. **2026-12-02, the user: a Save on each card.** Home's Essentials and Network & RCON each carry their own **Save** in the card's head, beside "● Unsaved", and save only that card's changes; the other card's stay as typed. The Restart now / Later offer sits above the cards, and the line saying whether a save is written now or waits for the stop sits under them. (The Settings screen's Save is already in its fixed head.)
+
+## Amendment — user go-ahead, 2026-12-02: the Raw files view (step A7.2b)
+
+Built to the locked raw-view rules (`conan-config.md`, the amendment of 2026-11-18) and the plan the
+user was shown on 2026-12-02:
+
+1. **The original's shape** (`RawFiles.svelte` at `pz-frozen`): "📄 Raw files" is the Settings screen's
+   last tab, set apart at the right in the info tone; while it's open the search and Save settings
+   step aside. Its head holds the file picker (locked while there are unsaved changes, "save or
+   reload to switch files"), the file's path, and Find in file with its match count and **Next**
+   (Enter too), which selects the match and scrolls it to the editor's middle. Under the text:
+   **Save**, "● Unsaved changes", and **Reload**. The original's "Adopt existing ini…" isn't carried.
+2. **The files, the text and the mask are the Overwatch's** (`raw_file`): it names the four inis, and
+   shows every set password (`ServerPassword`, `AdminPassword`, `RconPassword`, wherever they are)
+   masked. A masked value left as it is isn't an edit; the mask is never written.
+3. **A save sends the text shown and the text as edited** (`save_raw_file`). The Overwatch compares
+   them key by key (`collation`): a value changed, a key added (written at its section's end, a new
+   section at the file's end) or a key taken out each becomes the edit a field makes, checked as that
+   field's value is, and written now or queued with its base as `set_settings` does. Anything else
+   (a comment, a header, a blank line, keys moved, a repeated key such as `Paths=` added or taken
+   out) is refused with the line named. RCON's password can be changed, never taken out.
+4. **An edited key whose line changed since it was shown** is refused: read the file again. Other
+   keys changing meanwhile don't stop a save.
+5. **Queued edits for the file's keys** are listed above the text with the same Keep mine / Keep the
+   file's / Drop it as the other screens (`SettingStanding`); one that takes a key out says so.
+6. **One key, one name:** a key the catalogue names keeps its article's id, a `[ServerSettings]` field
+   its `other:` id, and any other key an `ini:` id (`ini:Engine.ini[Core.System]Paths#3`), so an edit
+   made on any screen is the same queued edit.
+7. **The raw view shows files up to 24 KB:** a save carries the file twice inside the conduit's 64 KiB.
+   The install's largest, `ServerSettings.ini`, is 8.3 KB.

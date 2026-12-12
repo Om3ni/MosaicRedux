@@ -2,6 +2,10 @@
 
 export type PendingSetting = { 
 /**
- * The value queued; null for a secret.
+ * The value queued; null for a secret, or when it takes the key out.
  */
-value: string | null, queued_at: string, };
+value: string | null, 
+/**
+ * The edit takes the key out of its file (the raw view).
+ */
+removal: boolean, queued_at: string, };

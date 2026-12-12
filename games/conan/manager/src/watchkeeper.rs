@@ -112,6 +112,9 @@ enum Order {
     SetSettings(crate::protocol::SetSettingsParams, Reply<crate::protocol::SettingsSet>),
     ResolveSetting(crate::protocol::ResolveSettingParams, Reply<crate::protocol::SettingResolved>),
     SetLaunch(crate::protocol::SetLaunchParams, Reply<crate::protocol::LaunchSet>),
+    SettingsSheet(crate::protocol::SettingsSheetParams, Reply<crate::protocol::SettingsSheet>),
+    RawFile(crate::protocol::RawFileParams, Reply<crate::protocol::RawFile>),
+    SaveRawFile(crate::protocol::SaveRawFileParams, Reply<crate::protocol::SettingsSet>),
     LogPath(crate::protocol::LogSource, Reply<(PathBuf, bool)>),
     /// Wakes it to see the stop flag, or to hear what the signalman has said.
     Wake,
@@ -254,6 +257,18 @@ impl Orders {
 
     pub async fn resolve_setting(&self, params: crate::protocol::ResolveSettingParams) -> std::result::Result<crate::protocol::SettingResolved, WireError> {
         self.ask(|reply| Order::ResolveSetting(params, reply)).await
+    }
+
+    pub async fn settings_sheet(&self, params: crate::protocol::SettingsSheetParams) -> std::result::Result<crate::protocol::SettingsSheet, WireError> {
+        self.ask(|reply| Order::SettingsSheet(params, reply)).await
+    }
+
+    pub async fn raw_file(&self, params: crate::protocol::RawFileParams) -> std::result::Result<crate::protocol::RawFile, WireError> {
+        self.ask(|reply| Order::RawFile(params, reply)).await
+    }
+
+    pub async fn save_raw_file(&self, params: crate::protocol::SaveRawFileParams) -> std::result::Result<crate::protocol::SettingsSet, WireError> {
+        self.ask(|reply| Order::SaveRawFile(params, reply)).await
     }
 
     pub async fn set_launch(&self, params: crate::protocol::SetLaunchParams) -> std::result::Result<crate::protocol::LaunchSet, WireError> {
@@ -1715,6 +1730,15 @@ impl Watchkeeper {
             }
             Order::ResolveSetting(params, reply) => {
                 let _ = reply.send(self.resolve_setting(params));
+            }
+            Order::SettingsSheet(params, reply) => {
+                let _ = reply.send(Ok(self.settings_sheet(params)));
+            }
+            Order::RawFile(params, reply) => {
+                let _ = reply.send(self.raw_file(params));
+            }
+            Order::SaveRawFile(params, reply) => {
+                let _ = reply.send(self.save_raw_file(params));
             }
             Order::SetLaunch(params, reply) => {
                 let _ = reply.send(self.set_launch(params));

@@ -139,14 +139,25 @@ pub struct Methods {
     /// Turn RCON on or off and set its password, in `Game.ini`: only while the server's files may
     /// be written (decision 2).
     pub set_rcon: Method<SetRconParams, RconSet>,
-    /// Save Home's Essentials (`conan-config.md`, A7 openings): each written now while the server's
-    /// files may be written, otherwise queued with its base for the next stop.
+    /// Save settings, any the Settings screen or Home shows (`conan-config.md`, A7 openings): each
+    /// written now while the server's files may be written, otherwise queued with its base for the
+    /// next stop. Max players, Mosaic's own, is written now.
     pub set_settings: Method<SetSettingsParams, SettingsSet>,
     /// End a queued setting edit: keep yours (written, only while the files may be written) or the
     /// file's (the edit dropped). The answer to a conflict.
     pub resolve_setting: Method<ResolveSettingParams, SettingResolved>,
-    /// The ports and max players, Mosaic's own: written now, used from the next start.
+    /// The ports, Mosaic's own: written now, used from the next start.
     pub set_launch: Method<SetLaunchParams, LaunchSet>,
+    /// The Settings screen (`conan-settings-screen.md`): one tab's settings, or a search across them,
+    /// each with its label, description, control and facts; and every tab's count. Read when asked.
+    pub settings_sheet: Method<SettingsSheetParams, SettingsSheet>,
+    /// One of the four inis as text, for the raw view (`conan-config.md`, the amendment of
+    /// 2026-11-18): passwords masked, with the edits queued for its keys.
+    pub raw_file: Method<RawFileParams, RawFile>,
+    /// Save the raw view: the text shown and the text as edited, compared key by key into the
+    /// edits a field makes, each written now or queued as `set_settings` does. Anything that isn't
+    /// a key's value, a key added or a key taken out is refused, naming the line.
+    pub save_raw_file: Method<SaveRawFileParams, SettingsSet>,
     /// The next piece of a log for the Logs screen (`logbook`): the server's own, or SteamCMD's.
     /// Read off the watch. Only the files the Overwatch names.
     pub read_log: Method<ReadLogParams, LogPiece>,
@@ -206,16 +217,16 @@ pub struct SetSettingsParams {
 #[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct SettingChange {
-    pub setting: crate::waybill::Setting,
+    pub setting: crate::articles::Setting,
     pub value: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct SettingsSet {
-    pub written: Vec<crate::waybill::Setting>,
+    pub written: Vec<crate::articles::Setting>,
     /// Queued for the next stop: the server runs and owns its files.
-    pub queued: Vec<crate::waybill::Setting>,
+    pub queued: Vec<crate::articles::Setting>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -230,14 +241,14 @@ pub enum SettingKeep {
 #[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct ResolveSettingParams {
-    pub setting: crate::waybill::Setting,
+    pub setting: crate::articles::Setting,
     pub keep: SettingKeep,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct SettingResolved {
-    pub setting: crate::waybill::Setting,
+    pub setting: crate::articles::Setting,
     pub kept: SettingKeep,
 }
 
@@ -247,8 +258,6 @@ pub struct SettingResolved {
 pub struct SetLaunchParams {
     pub game_port: u16,
     pub query_port: u16,
-    /// Null: the server's own default, and nothing passed.
-    pub max_players: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -256,16 +265,82 @@ pub struct SetLaunchParams {
 pub struct LaunchSet {
     pub game_port: u16,
     pub query_port: u16,
-    pub max_players: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingsSheetParams {
+    pub tab: crate::articles::Tab,
+    /// Words to find in every tab's labels and keys; null or blank: the tab's settings.
+    pub find: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SettingsSheet {
+    pub rows: Vec<SheetRow>,
+    /// How many settings each tab holds, in the tabs' order.
+    pub counts: Vec<TabCount>,
+    /// Whether a save now is written or queued for the next stop.
+    pub applies: EditApplies,
+    /// Why the files, the queued edits or Mosaic's own settings can't be read, in words.
+    pub problem: Option<String>,
+    /// A search found more than it carries.
+    pub more: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct TabCount {
+    pub tab: crate::articles::Tab,
+    pub count: u32,
+}
+
+/// One setting on the Settings screen: what it is, then what it holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SheetRow {
+    pub label: String,
+    pub help: Option<String>,
+    pub tab: crate::articles::Tab,
+    pub group: Option<String>,
+    /// The key as its file names it (`PlayerXPRateMultiplier`), or `-MaxPlayers`.
+    pub key: String,
+    /// Where it's kept: an ini's name, or Mosaic's `settings.json`.
+    pub file: String,
+    pub control: Control,
+    pub facts: SettingFacts,
+}
+
+/// How the window draws a setting: what it may hold is the Overwatch's to check.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum Control {
+    Text,
+    Secret,
+    Switch,
+    Whole { min: i64, max: i64 },
+    Decimal,
+    Choice { options: Vec<Choice> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Choice {
+    pub value: String,
+    /// The original's label: "1 — North America", "Full".
+    pub label: String,
 }
 
 /// Home's Essentials, as the server's files hold them: never a secret's value (`CLAUDE.md` §8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct EssentialsFacts {
-    pub fields: Vec<SettingFacts>,
-    /// From Mosaic's own settings; null: the server's default.
-    pub max_players: Option<u32>,
+    /// Home's settings as the Settings screen draws them (`articles::HOME`): Home holds no copy
+    /// of a label, a list or a value of its own.
+    pub rows: Vec<SheetRow>,
     /// Whether a save now is written or queued for the next stop.
     pub applies: EditApplies,
     /// Why the queued edits or the settings can't be read or settled, in words.
@@ -278,7 +353,7 @@ pub struct EssentialsFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct SettingFacts {
-    pub setting: crate::waybill::Setting,
+    pub setting: crate::articles::Setting,
     /// As the file holds it; null for a secret, or when it's absent or empty.
     pub value: Option<String>,
     /// The file holds a value (for a secret, all that's shown).
@@ -292,8 +367,10 @@ pub struct SettingFacts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct PendingSetting {
-    /// The value queued; null for a secret.
+    /// The value queued; null for a secret, or when it takes the key out.
     pub value: Option<String>,
+    /// The edit takes the key out of its file (the raw view).
+    pub removal: bool,
     pub queued_at: String,
 }
 
@@ -301,9 +378,50 @@ pub struct PendingSetting {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct SettingConflict {
-    /// What the file holds; null for a secret.
+    /// What the file holds; null for a secret, or when it holds nothing.
     pub file: Option<String>,
     pub yours: Option<String>,
+    /// Yours takes the key out.
+    pub removal: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RawFileParams {
+    /// One of the four: `ServerSettings.ini`, `Engine.ini`, `Game.ini`, `Input.ini`; null: the first.
+    pub file: Option<String>,
+}
+
+/// One ini as the raw view shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct RawFile {
+    pub file: String,
+    /// The four the raw view shows, in order.
+    pub files: Vec<String>,
+    /// Where it is, for the user to find it.
+    pub path: String,
+    /// The file's text, every set password's value replaced by `mask`.
+    pub text: String,
+    pub mask: String,
+    /// The edits queued for this file's keys, each as the Settings screen draws it.
+    pub queued: Vec<SheetRow>,
+    /// Whether a save now is written or queued for the next stop.
+    pub applies: EditApplies,
+    /// Why the queued edits can't be read or settled, in words.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct SaveRawFileParams {
+    pub file: String,
+    /// The text `raw_file` gave, as shown.
+    pub sent: String,
+    /// The text as edited.
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
@@ -542,6 +660,9 @@ pub const METHODS: Methods = Methods {
     set_settings: Method::NEW,
     resolve_setting: Method::NEW,
     set_launch: Method::NEW,
+    settings_sheet: Method::NEW,
+    raw_file: Method::NEW,
+    save_raw_file: Method::NEW,
     read_log: Method::NEW,
 };
 
@@ -719,6 +840,12 @@ pub mod code {
     pub const NO_SETTING_EDIT: &str = "no_setting_edit";
     /// A setting queued for this stop and its file disagree: keep yours or the file's first.
     pub const SETTINGS_CONFLICT: &str = "settings_conflict";
+    /// A raw save holds a change no key edit expresses; `line` names it (from 1) when it's there.
+    pub const RAW_LINE_REFUSED: &str = "raw_line_refused";
+    /// An edited key's line in the file isn't what was shown: read the file again.
+    pub const RAW_FILE_CHANGED: &str = "raw_file_changed";
+    /// Not one of the four inis, or one too large for the raw view.
+    pub const RAW_FILE_REFUSED: &str = "raw_file_refused";
     /// There's no Game.ini yet: the server writes it at its first start.
     pub const RCON_NO_GAME_INI: &str = "rcon_no_game_ini";
     /// A start's warning: RCON's settings can't be read, so its port wasn't checked.
@@ -1951,7 +2078,7 @@ impl Snapshot {
             reach: ReachFacts::unread(),
             stall: None,
             rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0, sheet: Vec::new() },
-            essentials: EssentialsFacts { fields: Vec::new(), max_players: None, applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
+            essentials: EssentialsFacts { rows: Vec::new(), applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
             mod_list: ModListFacts {
                 lines: Vec::new(),
                 base: None,
@@ -2070,6 +2197,18 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "set_launch" => {
             let params = METHODS.set_launch.params(method, params)?;
             METHODS.set_launch.result(method, orders.set_launch(params).await?)
+        }
+        "settings_sheet" => {
+            let params = METHODS.settings_sheet.params(method, params)?;
+            METHODS.settings_sheet.result(method, orders.settings_sheet(params).await?)
+        }
+        "raw_file" => {
+            let params = METHODS.raw_file.params(method, params)?;
+            METHODS.raw_file.result(method, orders.raw_file(params).await?)
+        }
+        "save_raw_file" => {
+            let params = METHODS.save_raw_file.params(method, params)?;
+            METHODS.save_raw_file.result(method, orders.save_raw_file(params).await?)
         }
         "read_log" => {
             // The watchkeeper names the file; it's read here, off the watch.
@@ -2222,7 +2361,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 36);
+        assert_eq!(names.len(), 39);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

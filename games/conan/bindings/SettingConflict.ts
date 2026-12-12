@@ -5,6 +5,10 @@
  */
 export type SettingConflict = { 
 /**
- * What the file holds; null for a secret.
+ * What the file holds; null for a secret, or when it holds nothing.
  */
-file: string | null, yours: string | null, };
+file: string | null, yours: string | null, 
+/**
+ * Yours takes the key out.
+ */
+removal: boolean, };
