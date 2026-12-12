@@ -995,3 +995,18 @@ export const rawEdit = style({
   selectors: { "&::selection": { background: vars.accent.accentGlow, color: vars.accent.onAccentGlow } },
 });
 export const rawBar = style({ flex: "0 0 auto", display: "flex", alignItems: "center", gap: "12px", padding: "11px 18px", borderTop: `1px solid ${vars.surface.border}` });
+
+// ---- An hours grid (A7.2c; the original's `ScheduleField.svelte` at `pz-frozen`, and the user's
+// ---- screenshot of 2026-12-02): its label with "weekly · server-local time", then a framed table of
+// ---- Day, Active, Start, End
+
+export const hoursBlock = style({ padding: "9px 12px", borderRadius: vars.shape.radiusSm, selectors: { "&:hover": { background: vars.surface.bg2 } } });
+export const hoursLabel = style({ fontSize: "13.5px", fontWeight: 550, color: vars.text.text, marginBottom: "8px" });
+export const hoursNote = style({ marginLeft: "9px", fontSize: "11px", fontWeight: 400, fontFamily: vars.font.mono, color: vars.text.textFaint });
+export const hoursTable = style({ display: "inline-flex", flexDirection: "column", gap: "3px", background: vars.surface.bg, border: `1px solid ${vars.surface.border}`, borderRadius: "9px", padding: "10px 12px" });
+export const hoursRow = style({ display: "grid", gridTemplateColumns: "96px 52px 140px 140px 16px", alignItems: "center", gap: "10px" });
+export const hoursHead = style({ fontSize: "11px", textTransform: "uppercase", letterSpacing: ".06em", color: vars.text.textFaint, paddingBottom: "3px" });
+export const hoursDay = style({ fontSize: "13px", fontWeight: 550, color: vars.text.text });
+/** A day whose Active switch is off: its name faint, its times dimmed, as the original's. */
+export const hoursOff = style({ opacity: 0.55 });
+export const hoursStandings = style({ display: "flex", flexDirection: "column", gap: "6px", marginTop: "8px" });

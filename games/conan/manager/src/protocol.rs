@@ -311,6 +311,22 @@ pub struct SheetRow {
     pub file: String,
     pub control: Control,
     pub facts: SettingFacts,
+    /// Its place in one of the two hours grids (A7.2c); the window draws a grid's cells as its table.
+    pub cell: Option<GridCell>,
+}
+
+/// A setting that is one cell of an hours grid.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct GridCell {
+    /// `pvp_hours` or `raid_hours`.
+    pub grid: String,
+    /// The grid's label and description, the original's.
+    pub grid_label: String,
+    pub grid_help: String,
+    /// As the keys name it: `Monday`.
+    pub day: String,
+    pub column: crate::articles::HoursColumn,
 }
 
 /// How the window draws a setting: what it may hold is the Overwatch's to check.
@@ -324,6 +340,8 @@ pub enum Control {
     Whole { min: i64, max: i64 },
     Decimal,
     Choice { options: Vec<Choice> },
+    /// A time of day: its value is shown and typed as `HH:MM`.
+    Clock,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]

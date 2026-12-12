@@ -621,3 +621,14 @@ user was shown on 2026-12-02:
    made on any screen is the same queued edit.
 7. **The raw view shows files up to 24 KB:** a save carries the file twice inside the conduit's 64 KiB.
    The install's largest, `ServerSettings.ini`, is 8.3 KB.
+
+## Amendment — user decisions, 2026-12-11: the hours grids (step A7.2c)
+
+Decided in `conan-settings-screen.md` (amendment of 2026-12-11), drawn here: each of the PVP tab's two
+schedules sits under its Restrict switch as the original's: its label with "weekly · server-local
+time", then a framed table of Day, Active, Start and End. A day whose Active switch is off is dimmed.
+Each cell is its own setting (`pvp_hours.monday.start`), with the screen's one Save and drafts; a
+day with an unsaved cell carries "●", and a cell's queued edit or conflict is listed under the table.
+Times come from the Overwatch as `HH:MM` and are typed in the system's own time box (12-hour where
+Windows uses it, as in the screenshot); the Overwatch writes them packed (`1600`). A search finding
+some cells draws them as a table of the days found. The side pane names the grid and the cell's key.

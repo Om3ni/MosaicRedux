@@ -166,6 +166,18 @@ async fn the_settings_screen_reads_every_tab_and_saves_any_setting_by_its_kind()
     assert_eq!(fs::read_to_string(config(&stage.root, "ServerSettings.ini")).expect("ServerSettings.ini"), settings, "0.5 is the server's 0.50000006 (R2 class B): nothing written for it");
     let now = snapshot(&mut client).await;
     settle(&mut client, now, |seen| field(seen, "max_players")["value"] == json!("12")).await;
+
+    // The hours grids (A7.2c): a cell is a key, its time typed HH:MM and written packed.
+    let pvp = client.call("settings_sheet", json!({"tab": "pvp", "find": null})).await.expect("pvp");
+    assert_eq!(pvp["counts"][3], json!({"tab": "pvp", "count": 10}), "each grid counts once");
+    let start = row(&pvp, "pvp_hours.monday.start");
+    assert_eq!((start["control"].clone(), start["cell"]["column"].clone(), start["cell"]["day"].clone()), (json!({"kind": "clock"}), json!("start"), json!("Monday")));
+    assert_eq!(client.call("set_settings", json!({"changes": [{"setting": "pvp_hours.monday.end", "value": "24:00"}]})).await.expect_err("not a time").code, "setting_invalid");
+    client.call("set_settings", json!({"changes": [{"setting": "pvp_hours.monday.start", "value": "16:00"}, {"setting": "pvp_hours.monday.active", "value": "True"}]})).await.expect("hours");
+    let file = fs::read_to_string(config(&stage.root, "ServerSettings.ini")).expect("ServerSettings.ini");
+    assert!(file.contains("PVPTimeMondayStart=1600\r\n") && file.contains("PVPEnabledMonday=True\r\n"), "{file}");
+    let pvp = client.call("settings_sheet", json!({"tab": "pvp", "find": null})).await.expect("pvp");
+    assert_eq!(row(&pvp, "pvp_hours.monday.start")["facts"]["value"], json!("16:00"), "shown as a time, never the packed number");
     drop(overwatch);
 }
 

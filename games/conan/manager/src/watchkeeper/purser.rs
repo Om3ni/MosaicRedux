@@ -18,7 +18,7 @@ use crate::calendar::Ticks;
 use crate::charter::{self, Key};
 use crate::collation;
 use crate::protocol::{
-    Choice, Control, EditApplies, EssentialsFacts, LaunchSet, PendingSetting, RawFile, RawFileParams, ResolveSettingParams, SaveRawFileParams, SetLaunchParams, SetSettingsParams,
+    Choice, Control, GridCell, EditApplies, EssentialsFacts, LaunchSet, PendingSetting, RawFile, RawFileParams, ResolveSettingParams, SaveRawFileParams, SetLaunchParams, SetSettingsParams,
     SettingConflict, SettingFacts, SettingKeep, SettingResolved, SettingsSet, SettingsSheet, SettingsSheetParams, SheetRow, TabCount, code,
 };
 use crate::standing_orders::{self, Ports};
@@ -43,9 +43,14 @@ fn too_large(file: &str) -> WireError {
     WireError::new(code::RAW_FILE_REFUSED, format!("{file} is over {} KB: too large for the raw view", RAW_MOST / 1024))
 }
 
-/// A value as the snapshot or the sheet may show it: never a secret's (`CLAUDE.md` §8).
+/// A value as the snapshot or the sheet may show it: never a secret's (`CLAUDE.md` §8); a time as
+/// `HH:MM`, never its packed number.
 fn shown(kind: Kind, value: Option<String>) -> Option<String> {
-    if kind == Kind::Secret { None } else { value }
+    match kind {
+        Kind::Secret => None,
+        Kind::Clock => value.map(|value| articles::clock_shown(&value)),
+        _ => value,
+    }
 }
 
 /// The inis, each read once for one answer: its text, or why it can't be read.
@@ -301,6 +306,13 @@ impl Watchkeeper {
             file: found.file_name().to_string(),
             control: control(found.kind),
             facts: Self::facts(texts, found, bill, max_players),
+            cell: found.cell.map(|cell| GridCell {
+                grid: cell.grid.id.to_string(),
+                grid_label: cell.grid.label.to_string(),
+                grid_help: cell.grid.help.to_string(),
+                day: cell.day.to_string(),
+                column: cell.column,
+            }),
         }
     }
 
@@ -332,7 +344,7 @@ impl Watchkeeper {
             }
         };
         let tabs: Vec<(Tab, Vec<Found>)> = Tab::ALL.iter().map(|&tab| (tab, articles::of_tab(tab, &server_settings))).collect();
-        let counts = tabs.iter().map(|(tab, found)| TabCount { tab: *tab, count: u32::try_from(found.len()).unwrap_or(u32::MAX) }).collect();
+        let counts = tabs.iter().map(|(tab, found)| TabCount { tab: *tab, count: u32::try_from(articles::count(found)).unwrap_or(u32::MAX) }).collect();
         let wanted = params.find.as_deref().map(str::trim).filter(|find| !find.is_empty()).map(str::to_lowercase);
         let chosen: Vec<&Found> = match &wanted {
             None => tabs.iter().filter(|(tab, _)| *tab == params.tab).flat_map(|(_, found)| found).collect(),
@@ -412,6 +424,7 @@ fn control(kind: Kind) -> Control {
         Kind::Decimal => Control::Decimal,
         Kind::Choice(list) => Control::Choice { options: list.iter().map(|(value, label)| Choice { value: (*value).to_string(), label: (*label).to_string() }).collect() },
         Kind::Raw => Control::Text,
+        Kind::Clock => Control::Clock,
     }
 }
 

@@ -158,3 +158,23 @@ catalogue show Region's labels with their number ("1 — North America") and the
 only ("None", "Proximity", "Hidden"). Following the user's decision that the original's facts stand, the
 labels are now its own, word for word. Its search matched a setting's label and key, not its description;
 Mosaic's now does the same.
+
+## Amendment — user decisions, 2026-12-11: the hours grids (step A7.2c)
+
+The user: "I wouldn't change any of your calls on this. They are the ones I would make."
+
+1. **Decision 6 corrected: a time is HH×100+MM, not seconds.** Decision 6 took "seconds past midnight"
+   from a comment in the original's Rust (`state.rs`, `read_schedule`), which only passes the number
+   through. The original's grid editor, which wrote the file, packs a 24-hour clock as `HH*100+MM`,
+   with its note "verified in-game: 16:00 → 1600, 23:00 → 2300" (`src/lib/components/ScheduleField.svelte`
+   at `pz-frozen`). The user's established facts stand (decision of 2026-12-01), so HHMM it is. *Verify*
+   on the next live run the user approves: one day's hours set in the in-game panel, the key read.
+   The DSL install holds every hours key at 0, so it can't tell.
+2. **Each cell is its own key**, saved as every other setting is: the same Save, drafts, waybill and
+   conflict, so an in-game change meets a queued edit on that cell only. The original wrote each
+   grid as one block.
+3. **A time is 00:00 to 23:59;** anything else is refused at the Overwatch. An end before its start
+   (a window over midnight) is kept as typed: how the server reads it is *verify*.
+4. **The shape is the user's screenshot of the original (2026-12-02):** each grid under its Restrict
+   switch, "weekly · server-local time", a framed table of Day, Active, Start, End, times as "12:00 AM";
+   the two grids count as one setting each, so PVP counts 10.

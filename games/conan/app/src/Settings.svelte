@@ -53,6 +53,7 @@
   import type { Snapshot } from "../../bindings/Snapshot";
   import type { Tab } from "../../bindings/Tab";
   import { Drafts } from "./drafts.svelte.ts";
+  import HoursGrid from "./HoursGrid.svelte";
   import { Keyring } from "./keyring.svelte.ts";
   import RawFiles from "./RawFiles.svelte";
   import RestartOffer from "./RestartOffer.svelte";
@@ -147,14 +148,23 @@
   });
   void ask();
 
-  /** The rows under their headings: a tab's groups, or, for a search, each tab and group found. */
+  /** What a heading holds: a setting's row, or an hours grid's cells drawn as one table. */
+  type Item = { row: SheetRow } | { grid: string; rows: SheetRow[] };
+
+  /** The rows under their headings: a tab's groups, or, for a search, each tab and group found. An
+   * hours grid's cells, which come together, are gathered into one item. */
   const grouped = $derived.by(() => {
-    const out: { heading: string; rows: SheetRow[] }[] = [];
+    const out: { heading: string; items: Item[] }[] = [];
     for (const row of sheet?.rows ?? []) {
       const heading = searching ? `${TAB_GLYPHS[row.tab]} ${[TAB_NAMES[row.tab], row.group].filter(Boolean).join(" › ")}` : (row.group ?? "");
-      const last = out.at(-1);
-      if (last && last.heading === heading) last.rows.push(row);
-      else out.push({ heading, rows: [row] });
+      let group = out.at(-1);
+      if (!group || group.heading !== heading) {
+        group = { heading, items: [] };
+        out.push(group);
+      }
+      const last = group.items.at(-1);
+      if (row.cell && last && "grid" in last && last.grid === row.cell.grid) last.rows.push(row);
+      else group.items.push(row.cell ? { grid: row.cell.grid, rows: [row] } : { row });
     }
     return out;
   });
@@ -225,15 +235,29 @@
         {/if}
         {#each grouped as group, at (`${group.heading}-${at}`)}
           {#if group.heading !== ""}<h3 class={sheetGroup}>{group.heading}</h3>{/if}
-          {#each group.rows as row (row.facts.setting)}
-            <!-- svelte-ignore a11y_no_static_element_interactions -->
-            <div class={sheetRow} onmouseenter={() => (chosen = row)} onfocusin={() => (chosen = row)}>
-              <div>
-                <div class={sheetLabel}>{row.label}</div>
-                <div class={sheetKey}>{row.key}</div>
+          {#each group.items as item ("grid" in item ? item.grid : item.row.facts.setting)}
+            {#if "grid" in item}
+              <HoursGrid
+                {client}
+                rows={item.rows}
+                {drafts}
+                {keyring}
+                disabled={!allowed || saving}
+                applies={sheet?.applies ?? "at_next_stop"}
+                settled={() => void ask()}
+                choose={(row) => (chosen = row)}
+              />
+            {:else}
+              {@const row = item.row}
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div class={sheetRow} onmouseenter={() => (chosen = row)} onfocusin={() => (chosen = row)}>
+                <div>
+                  <div class={sheetLabel}>{row.label}</div>
+                  <div class={sheetKey}>{row.key}</div>
+                </div>
+                <div class={sheetControl}>{@render control(row)}</div>
               </div>
-              <div class={sheetControl}>{@render control(row)}</div>
-            </div>
+            {/if}
           {/each}
         {/each}
         {#if sheet?.more}<p class={hint}>More settings match than are shown: narrow the search.</p>{/if}
@@ -241,7 +265,7 @@
 
       <aside class={sheetPane}>
         {#if chosen}
-          <h3 class={sheetPaneTitle}>{chosen.label}</h3>
+          <h3 class={sheetPaneTitle}>{chosen.cell?.grid_label ?? chosen.label}</h3>
           <div class={sheetKey}>{chosen.key}</div>
           <p class={sheetPaneHelp}>{chosen.help ?? "No description: this key isn't in Mosaic's catalogue, so it's shown by its name."}</p>
           <div class={sheetPaneMeta}><b class={sheetPaneMetaName}>Category:</b> {[TAB_NAMES[chosen.tab], chosen.group].filter(Boolean).join(" · ")}</div>

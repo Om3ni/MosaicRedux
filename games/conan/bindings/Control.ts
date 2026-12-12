@@ -4,4 +4,4 @@ import type { Choice } from "./Choice";
 /**
  * How the window draws a setting: what it may hold is the Overwatch's to check.
  */
-export type Control = { "kind": "text" } | { "kind": "secret" } | { "kind": "switch" } | { "kind": "whole", min: number, max: number, } | { "kind": "decimal" } | { "kind": "choice", options: Array<Choice>, };
+export type Control = { "kind": "text" } | { "kind": "secret" } | { "kind": "switch" } | { "kind": "whole", min: number, max: number, } | { "kind": "decimal" } | { "kind": "choice", options: Array<Choice>, } | { "kind": "clock" };

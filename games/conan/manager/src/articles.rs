@@ -10,6 +10,11 @@
 //! taken from the value the file holds (R2: a decimal point makes it a float; `True`/`False` a
 //! switch; anything else is compared by its bytes).
 //!
+//! The original's two weekly schedules (PvP combat hours, raiding hours) are drawn as grids (A7.2c),
+//! each of their 21 keys its own setting, saved as any other is: a day's Active switch, and its
+//! Start and End times, written as a 24-hour clock packed as HH×100+MM (`1600` is 16:00;
+//! `conan-settings-screen.md`, amendment of 2026-12-11).
+//!
 //! Every other key of the four files is a setting too, for the raw view (A7.2b): `ini:` and its file,
 //! section and name (`ini:Engine.ini[Core.System]Paths#3`, with the line's place when its section
 //! repeats it), typed the same way. One key, one name: a key the catalogue or the Other tab names is
@@ -83,6 +88,8 @@ pub enum Kind {
     /// A key of the Other tab that is neither a switch nor seen with a decimal point: any one line,
     /// compared by its bytes.
     Raw,
+    /// A time of day, 00:00 to 23:59, written as HH×100+MM; shown and typed as `HH:MM`.
+    Clock,
 }
 
 /// Where a setting is kept.
@@ -115,6 +122,113 @@ pub struct Found {
     pub group: Option<&'static str>,
     pub kind: Kind,
     pub place: OwnedPlace,
+    /// Where it sits in one of the two hours grids, if it does.
+    pub cell: Option<Cell>,
+}
+
+/// One of the original's two weekly schedules (A7.2c): a day's Active switch is
+/// `<active><Day>`, its times `<time><Day>Start` and `<time><Day>End`.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Hours {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    /// The article the grid is drawn under: its Restrict switch.
+    pub after: &'static str,
+    time: &'static str,
+    active: &'static str,
+}
+
+/// The original's two, word for word (`src-tauri/src/games/conan.rs` at `pz-frozen`).
+pub const HOURS: [Hours; 2] = [
+    Hours {
+        id: "pvp_hours",
+        label: "PvP combat hours",
+        help: "Per-day window when PvP combat is allowed. Applies when ‘Restrict PvP to set hours’ is on. Times are the server's local 24-hour clock.",
+        after: "restrict_pvp_time",
+        time: "PVPTime",
+        active: "PVPEnabled",
+    },
+    Hours {
+        id: "raid_hours",
+        label: "Raiding (building damage) hours",
+        help: "Per-day window when player structures can be damaged. Applies when ‘Restrict raid hours’ is on.",
+        after: "restrict_raid_time",
+        time: "PVPBuildingDamageTime",
+        active: "PVPBuildingDamageEnabled",
+    },
+];
+
+/// The days as the keys name them, Monday first, as the original's grid.
+pub const DAYS: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+/// Which column of a grid a cell is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum HoursColumn {
+    Active,
+    Start,
+    End,
+}
+
+impl HoursColumn {
+    const ALL: [HoursColumn; 3] = [HoursColumn::Active, HoursColumn::Start, HoursColumn::End];
+
+    fn word(self) -> &'static str {
+        match self {
+            HoursColumn::Active => "active",
+            HoursColumn::Start => "start",
+            HoursColumn::End => "end",
+        }
+    }
+}
+
+/// One cell of an hours grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cell {
+    pub grid: &'static Hours,
+    pub day: &'static str,
+    pub column: HoursColumn,
+}
+
+impl Cell {
+    /// The key it is in `[ServerSettings]`.
+    pub fn key(&self) -> String {
+        match self.column {
+            HoursColumn::Active => format!("{}{}", self.grid.active, self.day),
+            HoursColumn::Start => format!("{}{}Start", self.grid.time, self.day),
+            HoursColumn::End => format!("{}{}End", self.grid.time, self.day),
+        }
+    }
+
+    /// Its setting: `pvp_hours.monday.start`.
+    fn id(&self) -> String {
+        format!("{}.{}.{}", self.grid.id, self.day.to_ascii_lowercase(), self.column.word())
+    }
+
+    fn found(self) -> Found {
+        Found {
+            setting: Setting(self.id()),
+            label: format!("{} · {} {}", self.grid.label, self.day, self.column.word()),
+            help: Some(self.grid.help),
+            tab: Some(Tab::Pvp),
+            group: Some("Time restrictions"),
+            kind: if self.column == HoursColumn::Active { Kind::Switch } else { Kind::Clock },
+            place: OwnedPlace::Ini { file: SETTINGS, section: SECTION.to_string(), name: self.key(), at: 0 },
+            cell: Some(self),
+        }
+    }
+}
+
+/// Every cell of `grid`, day by day, Active, Start, End.
+fn cells(grid: &'static Hours) -> impl Iterator<Item = Cell> {
+    DAYS.iter().flat_map(move |day| HoursColumn::ALL.iter().map(move |column| Cell { grid, day, column: *column }))
+}
+
+/// The cell that keeps `[ServerSettings]`'s key `name`, if any.
+fn cell_for_key(name: &str) -> Option<Cell> {
+    HOURS.iter().flat_map(cells).find(|cell| cell.key().eq_ignore_ascii_case(name))
 }
 
 /// A place that may name a key the catalogue doesn't, which isn't static.
@@ -214,7 +328,7 @@ const fn a(id: &'static str, label: &'static str, help: &'static str, tab: Tab, 
 use Kind::{Decimal, Switch, Whole};
 use Tab::{Administration, Building, Combat, Crafting, General, Progression, Pvp, Survival};
 
-/// The original's 64, in its order (the PvP and raid hours, its two schedules, come with A7.2c),
+/// The original's 64, in its order, less its two schedules (`HOURS`, drawn as grids),
 /// then Home's RCON three.
 #[rustfmt::skip]
 pub const ARTICLES: &[Article] = &[
@@ -309,12 +423,12 @@ fn found(article: &Article) -> Found {
         Place::Ini(key) => OwnedPlace::Ini { file: key.file, section: key.section.to_string(), name: key.name.to_string(), at: 0 },
         Place::MaxPlayers => OwnedPlace::MaxPlayers,
     };
-    Found { setting: Setting::named(article.id), label: article.label.into(), help: (!article.help.is_empty()).then_some(article.help), tab: article.tab, group: (!article.group.is_empty()).then_some(article.group), kind: article.kind, place }
+    Found { setting: Setting::named(article.id), label: article.label.into(), help: (!article.help.is_empty()).then_some(article.help), tab: article.tab, group: (!article.group.is_empty()).then_some(article.group), kind: article.kind, place, cell: None }
 }
 
-/// The catalogued article that keeps `ServerSettings.ini`'s key `name`, if any.
-fn article_for_key(name: &str) -> Option<&'static Article> {
-    ARTICLES.iter().find(|article| matches!(article.place, Place::Ini(key) if key.file == SETTINGS && key.name.eq_ignore_ascii_case(name)))
+/// Whether the catalogue names `ServerSettings.ini`'s key `name`: an article's, or a grid's cell.
+fn catalogued(name: &str) -> bool {
+    ARTICLES.iter().any(|article| matches!(article.place, Place::Ini(key) if key.file == SETTINGS && key.name.eq_ignore_ascii_case(name))) || cell_for_key(name).is_some()
 }
 
 /// The catalogued article that keeps this key, if any.
@@ -353,6 +467,7 @@ fn other(name: &str, held: Option<&str>) -> Found {
         group: None,
         kind: kind_held(name, held),
         place: OwnedPlace::Ini { file: SETTINGS, section: SECTION.to_string(), name: name.to_string(), at: 0 },
+        cell: None,
     }
 }
 
@@ -368,6 +483,7 @@ fn raw(file: &'static str, section: &str, name: &str, at: usize, held: Option<&s
         group: None,
         kind: kind_held(name, held),
         place: OwnedPlace::Ini { file, section: section.to_string(), name: name.to_string(), at },
+        cell: None,
     }
 }
 
@@ -378,8 +494,13 @@ pub fn canonical(file: &'static str, section: &str, name: &str, at: usize, held:
         if let Some(article) = article_at(file, section, name) {
             return found(article);
         }
-        if file == SETTINGS && section.eq_ignore_ascii_case(SECTION) && !not_a_field(name) {
-            return other(name, held);
+        if file == SETTINGS && section.eq_ignore_ascii_case(SECTION) {
+            if let Some(cell) = cell_for_key(name) {
+                return cell.found();
+            }
+            if !not_a_field(name) {
+                return other(name, held);
+            }
         }
     }
     raw(file, section, name, at, held)
@@ -403,7 +524,7 @@ fn raw_place(id: &str) -> Option<(&'static str, &str, &str, usize)> {
 /// named other than its one name (`canonical`).
 pub fn find(setting: &Setting, mut text_of: impl FnMut(&'static str) -> Option<String>) -> Option<Found> {
     if let Some(name) = setting.0.strip_prefix(OTHER) {
-        if name.is_empty() || not_a_field(name) || article_for_key(name).is_some() {
+        if name.is_empty() || not_a_field(name) || catalogued(name) {
             return None;
         }
         let text = text_of(SETTINGS)?;
@@ -420,6 +541,9 @@ pub fn find(setting: &Setting, mut text_of: impl FnMut(&'static str) -> Option<S
         let found = canonical(file, section, name, at, held.as_deref());
         return (found.setting == *setting).then_some(found);
     }
+    if let Some(cell) = HOURS.iter().flat_map(cells).find(|cell| cell.id() == setting.0) {
+        return Some(cell.found());
+    }
     ARTICLES.iter().find(|article| article.id == setting.0).map(found)
 }
 
@@ -427,9 +551,23 @@ pub fn find(setting: &Setting, mut text_of: impl FnMut(&'static str) -> Option<S
 /// `server_settings` that isn't catalogued and is a field.
 pub fn of_tab(tab: Tab, server_settings: &str) -> Vec<Found> {
     if tab == Tab::Other {
-        return charter::entries(server_settings, SECTION).into_iter().filter(|(name, _)| !not_a_field(name) && article_for_key(name).is_none()).map(|(name, held)| other(name, Some(held))).collect();
+        return charter::entries(server_settings, SECTION).into_iter().filter(|(name, _)| !not_a_field(name) && !catalogued(name)).map(|(name, held)| other(name, Some(held))).collect();
     }
-    ARTICLES.iter().filter(|article| article.tab == Some(tab)).map(found).collect()
+    let mut out = Vec::new();
+    for article in ARTICLES.iter().filter(|article| article.tab == Some(tab)) {
+        out.push(found(article));
+        // A grid under its Restrict switch, as the original draws it.
+        for grid in HOURS.iter().filter(|grid| grid.after == article.id) {
+            out.extend(cells(grid).map(Cell::found));
+        }
+    }
+    out
+}
+
+/// How many settings `found` holds as the tabs count them: each grid once, as the original's.
+pub fn count(found: &[Found]) -> usize {
+    let grids = HOURS.iter().filter(|grid| found.iter().any(|found| found.cell.is_some_and(|cell| cell.grid.id == grid.id))).count();
+    found.iter().filter(|found| found.cell.is_none()).count() + grids
 }
 
 /// A key name in words, as §5 shows the keys it has no label for: `ElderThingSpawnRate` →
@@ -482,6 +620,7 @@ impl Kind {
                 Some((number, _)) => Ok((*number).to_string()),
                 None => Err(format!("one of {}", list.iter().map(|(number, name)| format!("{number} ({name})")).collect::<Vec<_>>().join(", "))),
             },
+            Kind::Clock => clock(value).map(|packed| packed.to_string()).ok_or_else(|| "a time from 00:00 to 23:59".into()),
             Kind::Text | Kind::Secret | Kind::Raw => Ok(value.to_string()),
         }
     }
@@ -493,10 +632,32 @@ impl Kind {
         let (a, b) = (a.unwrap_or_default(), b.unwrap_or_default());
         match self {
             Kind::Switch => a.eq_ignore_ascii_case(b),
-            Kind::Port | Kind::Whole { .. } | Kind::Choice(_) => a.parse::<i64>().ok().zip(b.parse::<i64>().ok()).map_or(a == b, |(a, b)| a == b),
+            Kind::Port | Kind::Whole { .. } | Kind::Choice(_) | Kind::Clock => a.parse::<i64>().ok().zip(b.parse::<i64>().ok()).map_or(a == b, |(a, b)| a == b),
             Kind::Decimal => floats_same(a, b),
             Kind::Text | Kind::Secret | Kind::Raw => a == b,
         }
+    }
+}
+
+/// A time typed as `HH:MM`, or written as HH×100+MM, as the server's packed number; None when it
+/// isn't a time of day.
+fn clock(value: &str) -> Option<u32> {
+    let (hours, minutes) = match value.split_once(':') {
+        Some((hours, minutes)) if minutes.len() == 2 => (hours.parse::<u32>().ok()?, minutes.parse::<u32>().ok()?),
+        Some(_) => return None,
+        None => {
+            let packed = value.parse::<u32>().ok()?;
+            (packed / 100, packed % 100)
+        }
+    };
+    (hours < 24 && minutes < 60).then_some(hours * 100 + minutes)
+}
+
+/// A packed time as `HH:MM`, for the window; a value that isn't one, as it is.
+pub fn clock_shown(value: &str) -> String {
+    match clock(value.trim()) {
+        Some(packed) if !value.contains(':') => format!("{:02}:{:02}", packed / 100, packed % 100),
+        _ => value.to_string(),
     }
 }
 
@@ -523,6 +684,8 @@ mod tests {
         assert_eq!(tabbed.len(), 62, "the original's 64 less its two schedules (A7.2c)");
         let counts: Vec<usize> = Tab::ALL[..8].iter().map(|tab| ARTICLES.iter().filter(|article| article.tab == Some(*tab)).count()).collect();
         assert_eq!(counts, vec![9, 10, 8, 8, 5, 7, 6, 9], "the original's tab counts, PVP less its two schedules");
+        let shown: Vec<usize> = Tab::ALL[..8].iter().map(|tab| count(&of_tab(*tab, ""))).collect();
+        assert_eq!(shown, vec![9, 10, 8, 10, 5, 7, 6, 9], "the original's counts, each schedule once");
         for (at, article) in ARTICLES.iter().enumerate() {
             assert!(ARTICLES[at + 1..].iter().all(|other| other.id != article.id), "{} twice", article.id);
             if let Place::Ini(key) = article.place {
@@ -565,6 +728,31 @@ mod tests {
         assert_eq!(find(&Setting::named("ini:Engine.ini[OnlineSubsystem]ServerName"), text), None, "a key the catalogue names isn't named raw");
         assert_eq!(find(&Setting::named("ini:Other.ini[A]B"), text), None, "only the four files");
         assert_eq!(canonical(SETTINGS, "[ServerSettings]", "ServerPassword", 0, Some("x")).kind, Kind::Secret, "a password anywhere is a secret");
+    }
+
+    #[test]
+    fn the_hours_grids_are_drawn_under_their_switches_a_key_a_cell() {
+        let pvp: Vec<String> = of_tab(Tab::Pvp, "").into_iter().map(|found| found.setting.0).collect();
+        let at = pvp.iter().position(|id| id == "restrict_pvp_time").expect("switch");
+        assert_eq!(&pvp[at + 1..at + 4], ["pvp_hours.monday.active", "pvp_hours.monday.start", "pvp_hours.monday.end"]);
+        assert_eq!(pvp[at + 22], "restrict_raid_time");
+        let cell = find(&Setting::named("raid_hours.sunday.end"), |_| None).expect("cell");
+        assert_eq!((cell.key_name(), cell.kind), ("PVPBuildingDamageTimeSundayEnd".to_string(), Kind::Clock));
+        assert_eq!(canonical(SETTINGS, SECTION, "PVPEnabledFriday", 0, Some("False")).setting, Setting::named("pvp_hours.friday.active"), "the raw view names a cell by it");
+        assert!(of_tab(Tab::Other, "[ServerSettings]\r\nPVPTimeMondayStart=0\r\n").is_empty(), "never on Other");
+        assert_eq!(find(&Setting::named("other:PVPTimeMondayStart"), |_| Some(String::new())), None);
+    }
+
+    #[test]
+    fn a_time_is_hh_mm_written_packed() {
+        assert_eq!(Kind::Clock.checked("16:00"), Ok("1600".into()));
+        assert_eq!(Kind::Clock.checked("00:30"), Ok("30".into()));
+        assert_eq!(Kind::Clock.checked("2300"), Ok("2300".into()), "the raw view's packed number");
+        for refused in ["24:00", "12:60", "2400", "1275", "12:5", "noon", "-100"] {
+            assert!(Kind::Clock.checked(refused).is_err(), "{refused}");
+        }
+        assert_eq!((clock_shown("0"), clock_shown("1600"), clock_shown("2500")), ("00:00".to_string(), "16:00".to_string(), "2500".to_string()), "a value that isn't a time is shown as it is");
+        assert!(Kind::Clock.same(Some("0930"), Some("930")));
     }
 
     #[test]

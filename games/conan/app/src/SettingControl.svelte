@@ -58,6 +58,9 @@
       <IconButton icon="copy" label={`Copy the ${name}`} disabled={!row.facts.set} onclick={() => void keyring.copy(which, name)} />
     {/if}
   </div>
+{:else if control.kind === "clock"}
+  <!-- A time of day as the Overwatch shows it, HH:MM; the box draws it in the system's own clock. -->
+  <input class={[formInput, numberWidth]} type="time" aria-label={row.label} {disabled} {value} onchange={(event) => drafts.edit(row, event.currentTarget.value)} />
 {:else}
   <input
     class={[formInput, control.kind === "text" ? textWidth : numberWidth]}
