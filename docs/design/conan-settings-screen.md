@@ -178,3 +178,8 @@ The user: "I wouldn't change any of your calls on this. They are the ones I woul
 4. **The shape is the user's screenshot of the original (2026-12-02):** each grid under its Restrict
    switch, "weekly · server-local time", a framed table of Day, Active, Start, End, times as "12:00 AM";
    the two grids count as one setting each, so PVP counts 10.
+
+## Update — 2026-12-22: the live check is done
+
+- **The conflict:** passed. `PlayerXPRateMultiplier` queued `3` with base `2`; the user set `0.5` in the panel; at the stop Mosaic left `0.5` in the file and held the conflict (journal `setting_conflict`). It waited on its row only, so the user asked for a notice (`ui-spec.md`, amendment of 2026-12-22).
+- **Class B with `0.3`:** `0.3` came back `0.3` through a full run; class B is still unseen (`docs/evidence/conan-float-0-3-2026-12-22.md`).
