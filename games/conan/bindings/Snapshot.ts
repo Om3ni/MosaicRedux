@@ -127,4 +127,9 @@ build: BuildFacts,
  * The managed run held Stalled, and whether the window should ask about a scuttle; null
  * while it isn't Stalled.
  */
-stall: StallFacts | null, rcon: RconFacts, essentials: EssentialsFacts, can: Can, };
+stall: StallFacts | null, rcon: RconFacts, essentials: EssentialsFacts, 
+/**
+ * Queued setting edits the server's own change met at the stop, each waiting for the user to
+ * keep one value: the window's rail calls the Settings screen to them.
+ */
+setting_conflicts: number, can: Can, };

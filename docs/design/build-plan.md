@@ -609,3 +609,25 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment — user decision, 2026-12-21: step A11 is cut
+
+The user's PC upgrade lets him cook and upload from the Dev Kit itself, so Mosaic needs no deploy
+tab: "We can cut Deploy out." (user, 2026-12-21). **Milestone A now ends at A10** (the Dev Kit
+launch, the cook guard, the build-identity panel). The step table of 2026-11-18 above stays as
+history.
+
+What follows from the cut:
+- **A11 and slice 9.4 are not built.** Decisions 10, 14 and 25 (`conan-dev-workflow.md`) lose
+  the step that carried them; the external-tool path 9.4 once named is not restored either.
+- **What waited only for A11 lapses:** the `conan-recovery.md` amendment for Mosaic's cook and
+  push, and the choice of Steam library for the upload helper (`conan-lifecycle.md`, amendment
+  of 2026-11-18, item 7).
+- **The client toggle and the DSL client test (decision 35)** were sequenced behind A11 (item 3
+  of the 2026-11-18 amendment). **Decided (user, 2026-12-21): both are dropped**, not parked:
+  "Honestly, we dont even need that anymore."
+- **The user's stated end goal** (2026-12-21, not yet scoped): the launcher's core functionality,
+  reachable securely and natively from a phone as a PWA. That is remote access, which `CLAUDE.md`
+  §8 says comes with authentication; it needs its own design before any slice.
+- **A10's cook guard stays.** A cook started in the Dev Kit still writes the mod files a server
+  may be using, so the guard is a process fact about the Dev Kit, whoever starts the cook.

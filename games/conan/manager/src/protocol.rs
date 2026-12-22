@@ -288,6 +288,8 @@ pub struct SettingsSheet {
     pub problem: Option<String>,
     /// A search found more than it carries.
     pub more: bool,
+    /// Conflicts waiting on keys no tab holds: the Raw files view's.
+    pub raw_conflicts: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -295,6 +297,8 @@ pub struct SettingsSheet {
 pub struct TabCount {
     pub tab: crate::articles::Tab,
     pub count: u32,
+    /// How many of its settings hold a conflict waiting for the user.
+    pub conflicts: u32,
 }
 
 /// One setting on the Settings screen: what it is, then what it holds.
@@ -1044,6 +1048,9 @@ pub struct Snapshot {
     pub stall: Option<StallFacts>,
     pub rcon: RconFacts,
     pub essentials: EssentialsFacts,
+    /// Queued setting edits the server's own change met at the stop, each waiting for the user to
+    /// keep one value: the window's rail calls the Settings screen to them.
+    pub setting_conflicts: u32,
     pub can: Can,
 }
 
@@ -2097,6 +2104,7 @@ impl Snapshot {
             stall: None,
             rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0, sheet: Vec::new() },
             essentials: EssentialsFacts { rows: Vec::new(), applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
+            setting_conflicts: 0,
             mod_list: ModListFacts {
                 lines: Vec::new(),
                 base: None,

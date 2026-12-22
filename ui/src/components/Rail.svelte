@@ -15,6 +15,8 @@
     unavailable?: string;
     /** A count at its top right: the changes waiting on that screen, as the Overwatch counts them. */
     badge?: number;
+    /** A decision waiting on that screen, in words: the entry blinks until it's made. */
+    alert?: string;
   };
 
   /** An action at the rail's foot: it does something; it's never a screen. */
@@ -31,7 +33,7 @@
 </script>
 
 <script lang="ts">
-  import { rail, railAction, railBadge, railIcon, railItem, railItemCurrent, railLabel, spacer } from "../theme/base.css.ts";
+  import { rail, railAction, railBadge, railIcon, railItem, railItemAlert, railItemCurrent, railLabel, spacer } from "../theme/base.css.ts";
   import Icon from "./Icon.svelte";
 
   type Props = { entries: RailEntry[]; current: string; onselect: (id: string) => void; actions?: RailAction[] };
@@ -43,9 +45,9 @@
   {#each entries as entry (entry.id)}
     <button
       type="button"
-      class={[railItem, entry.id === current && railItemCurrent]}
+      class={[railItem, entry.id === current && railItemCurrent, entry.alert !== undefined && railItemAlert]}
       disabled={entry.unavailable !== undefined}
-      title={entry.unavailable}
+      title={entry.unavailable ?? entry.alert}
       aria-current={entry.id === current ? "page" : undefined}
       onclick={() => onselect(entry.id)}
     >

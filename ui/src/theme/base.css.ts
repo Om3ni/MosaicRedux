@@ -1010,3 +1010,16 @@ export const hoursDay = style({ fontSize: "13px", fontWeight: 550, color: vars.t
 /** A day whose Active switch is off: its name faint, its times dimmed, as the original's. */
 export const hoursOff = style({ opacity: 0.55 });
 export const hoursStandings = style({ display: "flex", flexDirection: "column", gap: "6px", marginTop: "8px" });
+
+// ---- A decision waiting (the user's request of 2026-12-22): the rail entry of the screen that holds it
+// ---- blinks, then the tab inside it, until the user decides. Steady under reduced motion.
+
+const beckon = keyframes({ "0%, 100%": { background: vars.warn.glow, color: vars.warn.onGlow }, "50%": { background: "transparent" } });
+const beckoning = {
+  animation: `${beckon} 1.2s ease-in-out infinite`,
+  "@media": { "(prefers-reduced-motion: reduce)": { animation: "none", background: vars.warn.glow, color: vars.warn.onGlow } },
+} as const;
+/** A rail entry whose screen holds a decision waiting for the user. */
+export const railItemAlert = style(beckoning);
+/** A Settings tab holding a conflict waiting for the user. */
+export const sheetTabAlert = style({ ...beckoning, borderRadius: vars.shape.radiusSm });

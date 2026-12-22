@@ -1327,6 +1327,7 @@ impl Watchkeeper {
         let troubles: Vec<String> = failures.iter().chain(&orphan_problems).cloned().collect();
         let rcon = self.rcon_facts();
         let essentials = self.essentials_facts();
+        let setting_conflicts = self.setting_conflicts();
         let mut capabilities = self.capabilities(&troubles);
         capabilities.extend(self.rcon_capability(&rcon));
         let report = self.report_facts();
@@ -1362,6 +1363,7 @@ impl Watchkeeper {
             snapshot.stall = stall;
             snapshot.rcon = rcon;
             snapshot.essentials = essentials;
+            snapshot.setting_conflicts = setting_conflicts;
         });
     }
 

@@ -119,12 +119,16 @@ async fn while_running_edits_wait_for_the_stop_and_a_change_the_server_made_asks
     assert_eq!(field(&stopped, "pvp")["pending"], Value::Null, "the edit whose base still held was written");
     assert!(!fs::read_to_string(config(&stage.root, "ServerSettings.ini")).expect("ServerSettings.ini").contains("MaxNudity"), "taken out at the stop");
     assert_eq!(client.call("start", Value::Null).await.expect_err("conflict").code, "settings_conflict", "no start until it's chosen");
+    assert_eq!(stopped["setting_conflicts"], json!(1), "the rail is called to it");
+    let general = client.call("settings_sheet", json!({"tab": "general", "find": null})).await.expect("sheet");
+    assert_eq!((general["counts"][0]["tab"].clone(), general["counts"][0]["conflicts"].clone(), general["raw_conflicts"].clone()), (json!("general"), json!(1), json!(0)), "and the tab that holds it");
 
     client.call("resolve_setting", json!({"setting": "server_name", "keep": "yours"})).await.expect("keep mine");
     assert!(fs::read_to_string(config(&stage.root, "Engine.ini")).expect("Engine.ini").contains("ServerName=Queued name"));
     let now = snapshot(&mut client).await;
     let clear = settle(&mut client, now, |seen| field(seen, "server_name")["conflict"].is_null()).await;
     assert_eq!(clear["can"]["start"]["allowed"], json!(true));
+    assert_eq!(clear["setting_conflicts"], json!(0));
     drop(overwatch);
 }
 
@@ -141,7 +145,7 @@ async fn the_settings_screen_reads_every_tab_and_saves_any_setting_by_its_kind()
     settle(&mut client, first, state_is("stopped")).await;
 
     let general = client.call("settings_sheet", json!({"tab": "general", "find": null})).await.expect("general");
-    assert_eq!(general["counts"][0], json!({"tab": "general", "count": 9}));
+    assert_eq!(general["counts"][0], json!({"tab": "general", "count": 9, "conflicts": 0}));
     let nudity = row(&general, "max_nudity");
     assert_eq!((nudity["label"].clone(), nudity["key"].clone(), nudity["facts"]["value"].clone()), (json!("Maximum nudity"), json!("MaxNudity"), json!("0")));
     assert_eq!(nudity["control"]["options"][2], json!({"value": "2", "label": "Full"}));
@@ -169,7 +173,7 @@ async fn the_settings_screen_reads_every_tab_and_saves_any_setting_by_its_kind()
 
     // The hours grids (A7.2c): a cell is a key, its time typed HH:MM and written packed.
     let pvp = client.call("settings_sheet", json!({"tab": "pvp", "find": null})).await.expect("pvp");
-    assert_eq!(pvp["counts"][3], json!({"tab": "pvp", "count": 10}), "each grid counts once");
+    assert_eq!(pvp["counts"][3], json!({"tab": "pvp", "count": 10, "conflicts": 0}), "each grid counts once");
     let start = row(&pvp, "pvp_hours.monday.start");
     assert_eq!((start["control"].clone(), start["cell"]["column"].clone(), start["cell"]["day"].clone()), (json!({"kind": "clock"}), json!("start"), json!("Monday")));
     assert_eq!(client.call("set_settings", json!({"changes": [{"setting": "pvp_hours.monday.end", "value": "24:00"}]})).await.expect_err("not a time").code, "setting_invalid");

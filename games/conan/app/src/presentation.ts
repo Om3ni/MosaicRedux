@@ -120,3 +120,9 @@ export function underWayWords(snapshot: Pick<Snapshot, "stop" | "start" | "resta
   }
   return words;
 }
+
+/** What a count of conflicts waiting asks of the user, for a blinking entry's hover; none when none. */
+export function conflictWords(conflicts: number): string | undefined {
+  if (conflicts <= 0) return undefined;
+  return conflicts === 1 ? "1 setting needs a decision: keep your queued value or the file's" : `${conflicts} settings need a decision: keep your queued value or the file's`;
+}

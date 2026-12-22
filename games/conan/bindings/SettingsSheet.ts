@@ -19,4 +19,8 @@ problem: string | null,
 /**
  * A search found more than it carries.
  */
-more: boolean, };
+more: boolean, 
+/**
+ * Conflicts waiting on keys no tab holds: the Raw files view's.
+ */
+raw_conflicts: number, };

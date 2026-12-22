@@ -152,7 +152,7 @@ and all of that still stands true. Including region values."**
 The live check (§6) is now **a real conflict on `PlayerXPRateMultiplier`** and **class B with
 `0.3`**; the list names and the schedule encoding come from the original.
 
-**Correction, 2026-12-02 (engineer; for the user's approval).** Item 3's "shown as 'number — name'" was the
+**Correction, 2026-12-02 (engineer; approved by the user 2026-12-12).** Item 3's "shown as 'number — name'" was the
 engineer's wording, not the original's: the user's screenshots of the original (2026-12-02) and its
 catalogue show Region's labels with their number ("1 — North America") and the other three lists by name
 only ("None", "Proximity", "Hidden"). Following the user's decision that the original's facts stand, the

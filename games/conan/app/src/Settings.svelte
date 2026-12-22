@@ -39,6 +39,7 @@
     sheetTab,
     sheetTabCount,
     sheetTabGlyph,
+    sheetTabAlert,
     sheetTabOn,
     sheetTabRaw,
     sheetTabRawOn,
@@ -55,6 +56,7 @@
   import { Drafts } from "./drafts.svelte.ts";
   import HoursGrid from "./HoursGrid.svelte";
   import { Keyring } from "./keyring.svelte.ts";
+  import { conflictWords } from "./presentation.ts";
   import RawFiles from "./RawFiles.svelte";
   import RestartOffer from "./RestartOffer.svelte";
   import SettingControl from "./SettingControl.svelte";
@@ -214,11 +216,16 @@
 
   <nav class={sheetTabs} aria-label="Setting tabs">
     {#each sheet?.counts ?? [] as count (count.tab)}
-      <button type="button" class={[sheetTab, !raw && !searching && tab === count.tab && sheetTabOn]} onclick={() => show(count.tab)}>
+      <button
+        type="button"
+        class={[sheetTab, !raw && !searching && tab === count.tab && sheetTabOn, count.conflicts > 0 && sheetTabAlert]}
+        title={conflictWords(count.conflicts)}
+        onclick={() => show(count.tab)}
+      >
         <span class={sheetTabGlyph} aria-hidden="true">{TAB_GLYPHS[count.tab]}</span>{TAB_NAMES[count.tab]}<span class={sheetTabCount}>{count.count}</span>
       </button>
     {/each}
-    <button type="button" class={[sheetTab, sheetTabRaw, raw && sheetTabRawOn]} onclick={() => (raw = true)}>
+    <button type="button" class={[sheetTab, sheetTabRaw, raw && sheetTabRawOn, (sheet?.raw_conflicts ?? 0) > 0 && sheetTabAlert]} title={conflictWords(sheet?.raw_conflicts ?? 0)} onclick={() => (raw = true)}>
       <span class={sheetTabGlyph} aria-hidden="true">📄</span>Raw files
     </button>
   </nav>

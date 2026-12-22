@@ -632,3 +632,12 @@ day with an unsaved cell carries "●", and a cell's queued edit or conflict is 
 Times come from the Overwatch as `HH:MM` and are typed in the system's own time box (12-hour where
 Windows uses it, as in the screenshot); the Overwatch writes them packed (`1600`). A search finding
 some cells draws them as a table of the days found. The side pane names the grid and the cell's key.
+
+## Amendment — user decision, 2026-12-22: a waiting conflict blinks
+
+When a queued setting edit meets the server's own change at the stop, nothing used to point at it:
+the conflict waited on its row only. The user asked that it blink: **the rail's Settings entry
+blinks** in the `warn` tone while any conflict waits (the snapshot's `setting_conflicts`), and
+**inside Settings, the tab that holds it blinks** (`TabCount.conflicts`; the Raw files tab for a key
+no tab holds, `raw_conflicts`). Each names the decision on hover. It stops once the user keeps one
+value. Under reduced motion the highlight is steady.

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
-import { branchWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords } from "../src/presentation.ts";
+import { branchWords, conflictWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords } from "../src/presentation.ts";
 
 const STATES: readonly State[] = ["unknown", "stopped", "starting", "updating", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
@@ -71,4 +71,10 @@ test("an update check is said as the Overwatch reports it, never up to date unle
   assert.equal(updateWords({ ...base, checked_at: "t", check_problem: "no answer" }, at), "check failed at t: no answer");
   assert.equal(updateWords({ ...base, checked_at: "t", latest: "26672347" }, at), "up to date (checked at t)");
   assert.equal(updateWords({ ...base, checked_at: "t", latest: "26700000", update_found: true }, at), "update found: 26700000 (checked at t)");
+});
+
+test("a waiting conflict is named on hover, and nothing blinks without one", () => {
+  assert.equal(conflictWords(0), undefined);
+  assert.equal(conflictWords(1), "1 setting needs a decision: keep your queued value or the file's");
+  assert.equal(conflictWords(3), "3 settings need a decision: keep your queued value or the file's");
 });

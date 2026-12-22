@@ -344,7 +344,10 @@ impl Watchkeeper {
             }
         };
         let tabs: Vec<(Tab, Vec<Found>)> = Tab::ALL.iter().map(|&tab| (tab, articles::of_tab(tab, &server_settings))).collect();
-        let counts = tabs.iter().map(|(tab, found)| TabCount { tab: *tab, count: u32::try_from(articles::count(found)).unwrap_or(u32::MAX) }).collect();
+        let waiting = Self::conflict_tabs(&mut texts, &bill);
+        let conflicts_in = |tab: Option<Tab>| u32::try_from(waiting.iter().filter(|held| **held == tab).count()).unwrap_or(u32::MAX);
+        let counts = tabs.iter().map(|(tab, found)| TabCount { tab: *tab, count: u32::try_from(articles::count(found)).unwrap_or(u32::MAX), conflicts: conflicts_in(Some(*tab)) }).collect();
+        let raw_conflicts = conflicts_in(None);
         let wanted = params.find.as_deref().map(str::trim).filter(|find| !find.is_empty()).map(str::to_lowercase);
         let chosen: Vec<&Found> = match &wanted {
             None => tabs.iter().filter(|(tab, _)| *tab == params.tab).flat_map(|(_, found)| found).collect(),
@@ -352,7 +355,19 @@ impl Watchkeeper {
         };
         let more = chosen.len() > MOST_FOUND;
         let rows = chosen.into_iter().take(MOST_FOUND).map(|found| Self::row(&mut texts, found, &bill, max_players)).collect();
-        SettingsSheet { rows, counts, applies, problem, more }
+        SettingsSheet { rows, counts, applies, problem, more, raw_conflicts }
+    }
+
+    /// The tab of each queued edit holding a conflict; None for a key no tab holds (the raw view's).
+    fn conflict_tabs(texts: &mut Texts<'_>, bill: &Waybill) -> Vec<Option<Tab>> {
+        bill.edits.iter().filter(|edit| edit.conflict.is_some()).map(|edit| texts.find(&edit.setting).and_then(|found| found.tab)).collect()
+    }
+
+    /// How many queued edits hold a conflict, for the snapshot. An unreadable waybill counts none:
+    /// its problem is reported on the settings facts.
+    pub(super) fn setting_conflicts(&self) -> u32 {
+        let (_, bill, _, _) = self.settings_state();
+        u32::try_from(bill.edits.iter().filter(|edit| edit.conflict.is_some()).count()).unwrap_or(u32::MAX)
     }
 
     /// The raw view: one ini as text, its passwords masked, with the edits queued for its keys.

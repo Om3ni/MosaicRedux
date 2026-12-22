@@ -44,7 +44,7 @@
   import Controls from "./Controls.svelte";
   import Home from "./Home.svelte";
   import Mods from "./Mods.svelte";
-  import { capabilityLook, exitPhrase, stateLook } from "./presentation.ts";
+  import { capabilityLook, conflictWords, exitPhrase, stateLook } from "./presentation.ts";
   import Logs from "./Logs.svelte";
   import Rcon from "./Rcon.svelte";
   import Restore from "./Restore.svelte";
@@ -89,7 +89,8 @@
     { id: "saves", label: "Saves", icon: "saves", unavailable: NOT_BUILT },
     { id: "logs", label: "Logs", icon: "logs" },
     { id: "rcon", label: "RCON", icon: "rcon" },
-    { id: "settings", label: "Settings", icon: "settings" },
+    // Blinks while a queued edit met the server's own change at the stop and waits for a choice.
+    { id: "settings", label: "Settings", icon: "settings", alert: conflictWords(snapshot?.setting_conflicts ?? 0) },
     { id: "deploy", label: "Deploy", icon: "deploy", unavailable: NOT_BUILT },
   ]);
   /** The process the scuttle confirm names, fixed when it opens. */
