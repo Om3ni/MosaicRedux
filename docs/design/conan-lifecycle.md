@@ -660,3 +660,19 @@ supersedes item 1 of the Scuttle amendment of 2026-11-18 where it keeps Force, a
    would kill a healthy server mid-save, and the hacker on a Running server is never Stalled.
 6. **The opt-in automatic policy** ("stalled + not answering the query port", Phase 10) is
    unchanged, and when it comes it scuttles.
+
+## Amendment — user decision, 2026-12-22: exit code 777003 is a clean exit's
+
+Since 2026-12-12 every clean stop of the DSL test install's server (build CL 2203659) has ended with
+exit code 777003, after `Log file closed` and with no `-wal`/`-shm` left
+(`docs/evidence/conan-exit-code-777003-2026-12-22.md`). Mosaic classed each `stopped_unverified`,
+`exit_code_nonzero`, and took no after-stop snapshot. The user decided (2026-12-22) that such a stop
+counts as verified.
+
+1. **777003 joins 0 as a clean exit's code** (`reckoning.rs`, `CLEAN_EXIT_CODES`). It counts only with
+   the rest of the clean sequence (§4.5): `Log file closed`, the process gone, no `-wal`/`-shm`, and a
+   sound assay. Without them the class is what it was with code 0: `exit_unclean`, `wal_left_behind`,
+   `world_in_use`, or a crash when nobody asked.
+2. **No other code is admitted.** A new one is evidence first, then a decision like this one.
+3. *Verify:* where 777003 is set. Admitting a single observed number, not "any non-zero code after
+   a clean log", keeps a real crash's code from ever reading as clean.

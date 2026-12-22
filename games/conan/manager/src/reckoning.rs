@@ -208,6 +208,12 @@ impl Exit {
 const EXIT_UNCLEAN: &str = "exit_unclean";
 const EXIT_CODE_NONZERO: &str = "exit_code_nonzero";
 
+/// The exit codes a clean exit has been seen with: 0, and 777003, which every clean stop of
+/// build CL 2203659 ended with after `Log file closed` (`docs/evidence/conan-exit-code-777003-2026-12-22.md`;
+/// `conan-lifecycle.md`, amendment of 2026-12-22). Either still needs the rest of the clean
+/// sequence; any other code is never clean.
+const CLEAN_EXIT_CODES: [u32; 2] = [0, 777_003];
+
 /// What the reckoning asks of the ledger.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Change {
@@ -460,11 +466,11 @@ fn owns(seen: &Sighting, port: Option<u16>) -> bool {
 /// - a confirmed force ends unverified, `forced`; pending force is unconfirmed
 /// - a prepared stop is unconfirmed, unless the run's log shows its exit requested after the
 ///   stop's mark: then it was delivered, and is classed as a posted one
-/// - a recorded stop is never Crashed: non-zero code or no `Log file closed` is unverified
+/// - a recorded stop is never Crashed: a code not in `CLEAN_EXIT_CODES` or no `Log file closed` is unverified
 /// - nor is an exit the run's log shows requested outside Mosaic: it died while stopping, as
 ///   someone had asked, and isn't restarted (`conan-recovery.md`, amendment of 2026-11-08, an
 ///   exit requested outside Mosaic)
-/// - with no stop and no exit requested, a non-zero exit code is a crash, whatever the log
+/// - with no stop and no exit requested, a code not in `CLEAN_EXIT_CODES` is a crash, whatever the log
 ///   and the world say.
 ///
 /// `wal` is None when it can't be known (the world may be open, `Census::world_occupied`). A
@@ -501,7 +507,7 @@ pub fn classify_exit(run: &RecordedRun, stop: Option<&StopRecord>, said: Option<
     if stop.is_some_and(|stop| !stop.posted && !exit_requested_since(stop, said)) {
         return exit(ExitClass::StoppedUnverified, Some("stop_delivery_unconfirmed"));
     }
-    if exit_code.is_some_and(|code| code != 0) {
+    if exit_code.is_some_and(|code| !CLEAN_EXIT_CODES.contains(&code)) {
         return exit(died, Some(EXIT_CODE_NONZERO));
     }
     let Some(said) = said else {
@@ -932,6 +938,8 @@ mod tests {
         assert_eq!(class(Some(CLOSED), dirty, Some(1)), crashed);
         assert_eq!(class(None, clean, Some(1)), crashed);
         assert_eq!(class(Some(CLOSED), clean, Some(0)), (ExitClass::StoppedOutsideMosaic, None));
+        assert_eq!(class(Some(CLOSED), clean, Some(777_003)), (ExitClass::StoppedOutsideMosaic, None));
+        assert_eq!(class(Some(READY), clean, Some(777_003)), (ExitClass::Crashed, None), "777003, but no close");
         assert_eq!(class(Some(READY), clean, Some(0)), (ExitClass::Crashed, None), "code 0, but no close");
     }
 
@@ -947,6 +955,12 @@ mod tests {
         // The clean sequence: proposed verified, pending the assay.
         assert_eq!(class(&asked, Some(CLOSED), clean, None), (ExitClass::StoppedByMosaic, None, false));
         assert_eq!(class(&asked, Some(CLOSED), clean, Some(0)), (ExitClass::StoppedByMosaic, None, false));
+        // 777003 is the code a clean stop has ended with since 2026-12-12: clean with the rest of
+        // the sequence, and nothing without it.
+        assert_eq!(class(&asked, Some(CLOSED), clean, Some(777_003)), (ExitClass::StoppedByMosaic, None, false));
+        assert_eq!(class(&asked, Some(CLOSED), dirty, Some(777_003)), (ExitClass::StoppedUnverified, Some("wal_left_behind"), false));
+        assert_eq!(class(&asked, Some(READY), clean, Some(777_003)), (ExitClass::StoppedUnverified, Some("exit_unclean"), true));
+        assert_eq!(class(&asked, Some(CLOSED), clean, Some(777_004)), (ExitClass::StoppedUnverified, Some("exit_code_nonzero"), true), "no other code");
         // It died on the way out: unverified, and a crash record is due.
         let unverified = ExitClass::StoppedUnverified;
         assert_eq!(class(&asked, Some(READY), clean, None), (unverified, Some("exit_unclean"), true));
