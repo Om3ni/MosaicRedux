@@ -117,6 +117,7 @@ enum Order {
     RawFile(crate::protocol::RawFileParams, Reply<crate::protocol::RawFile>),
     SaveRawFile(crate::protocol::SaveRawFileParams, Reply<crate::protocol::SettingsSet>),
     LogPath(crate::protocol::LogSource, Reply<(PathBuf, bool)>),
+    Saved(Reply<PathBuf>),
     /// Wakes it to see the stop flag, or to hear what the signalman has said.
     Wake,
 }
@@ -283,6 +284,11 @@ impl Orders {
     /// Which file a log source is now, and whether what writes it runs.
     pub async fn log_path(&self, source: crate::protocol::LogSource) -> std::result::Result<(PathBuf, bool), WireError> {
         self.ask(|reply| Order::LogPath(source, reply)).await
+    }
+
+    /// The server's `ConanSandbox\Saved` folder, for what a mod keeps there (`scuttlebutt`).
+    pub async fn saved(&self) -> std::result::Result<PathBuf, WireError> {
+        self.ask(Order::Saved).await
     }
 
     /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
@@ -1757,6 +1763,9 @@ impl Watchkeeper {
             }
             Order::LogPath(source, reply) => {
                 let _ = reply.send(Ok(self.log_path(source)));
+            }
+            Order::Saved(reply) => {
+                let _ = reply.send(Ok(self.install.saved()));
             }
             Order::Wake => {}
         }

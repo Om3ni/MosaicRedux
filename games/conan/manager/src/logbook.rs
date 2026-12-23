@@ -39,8 +39,24 @@ pub struct Piece {
     pub more: bool,
 }
 
+/// How a reader reads: how far back from the end a first read starts, and the most text a piece
+/// takes from the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Reach {
+    pub back: u64,
+    pub piece: u64,
+}
+
+/// The Logs screen's console: the last 160 KB, then on, 40 KB at most a piece.
+pub const CONSOLE: Reach = Reach { back: FIRST_READ, piece: PIECE };
+
 /// The next piece of `path` after `from`; None when there's no such file (yet).
 pub fn read(path: &Path, from: Option<&Place>) -> Result<Option<Piece>> {
+    read_with(path, from, CONSOLE)
+}
+
+/// The next piece of `path` after `from`, read as `reach` says; None when there's no such file (yet).
+pub fn read_with(path: &Path, from: Option<&Place>, reach: Reach) -> Result<Option<Piece>> {
     let failed = |doing: &str, error: std::io::Error| Error::file(Code::DataFolder, doing, path, &error);
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -54,10 +70,10 @@ pub fn read(path: &Path, from: Option<&Place>) -> Result<Option<Piece>> {
     let size = meta.len();
     let (start, restarted) = match from {
         Some(place) if place.file == identity && place.offset <= size => (place.offset, false),
-        Some(_) => (size.saturating_sub(FIRST_READ), true),
-        None => (size.saturating_sub(FIRST_READ), false),
+        Some(_) => (size.saturating_sub(reach.back), true),
+        None => (size.saturating_sub(reach.back), false),
     };
-    let take = (size - start).min(PIECE);
+    let take = (size - start).min(reach.piece);
     file.seek(SeekFrom::Start(start)).map_err(|error| failed("seek in", error))?;
     let mut bytes = Vec::new();
     (&mut file).take(take).read_to_end(&mut bytes).map_err(|error| failed("read", error))?;
@@ -83,10 +99,11 @@ pub fn read(path: &Path, from: Option<&Place>) -> Result<Option<Piece>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> std::path::PathBuf {
+    /// A fresh folder for one test, and the log's path in it.
+    pub(crate) fn scratch(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("mosaic-logbook-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("dir");

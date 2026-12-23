@@ -206,7 +206,11 @@ impl Watchkeeper {
     /// the install's SteamCMD's own console log.
     pub(super) fn log_path(&self, source: crate::protocol::LogSource) -> (std::path::PathBuf, bool) {
         match source {
-            crate::protocol::LogSource::Server => match (&self.tail, &self.watched) {
+            crate::protocol::LogSource::Server
+            | crate::protocol::LogSource::Errors
+            | crate::protocol::LogSource::Players
+            | crate::protocol::LogSource::Chat
+            | crate::protocol::LogSource::Mods => match (&self.tail, &self.watched) {
                 (Some(tail), Some(_)) => (tail.path().to_path_buf(), true),
                 _ => (self.install.logs().join("ConanSandbox.log"), false),
             },

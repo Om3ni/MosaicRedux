@@ -162,9 +162,12 @@ pub struct Methods {
     /// edits a field makes, each written now or queued as `set_settings` does. Anything that isn't
     /// a key's value, a key added or a key taken out is refused, naming the line.
     pub save_raw_file: Method<SaveRawFileParams, SettingsSet>,
-    /// The next piece of a log for the Logs screen (`logbook`): the server's own, or SteamCMD's.
-    /// Read off the watch. Only the files the Overwatch names.
+    /// The next piece of a log for the Logs screen (`logbook`): the server's own, a filtered view
+    /// of it (`sieve`), or SteamCMD's. Read off the watch. Only the files the Overwatch names.
     pub read_log: Method<ReadLogParams, LogPiece>,
+    /// What's been said in ToT Chat, which the server never logs (`scuttlebutt`): read from ToT's
+    /// own file, off the watch.
+    pub tot_chat: Method<NoParams, TotChat>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -173,8 +176,50 @@ pub struct Methods {
 pub enum LogSource {
     /// The run's `ConanSandbox.log`, or the last run's while none runs.
     Server,
+    /// The same log's errors, from its start (`sieve`).
+    Errors,
+    /// The same log's joins and leaves, from its start.
+    Players,
+    /// The same log's game chat, from its start. ToT Chat is `tot_chat`.
+    Chat,
+    /// The same log's mod mounting and checks, from its start.
+    Mods,
     /// The install's SteamCMD's `logs\console_log.txt`.
     Steamcmd,
+}
+
+/// What ToT Chat holds (`scuttlebutt`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum TotChat {
+    /// No ToT Chat cache on this install: ToT isn't loaded, or hasn't written yet.
+    Absent,
+    /// The cache folder written last.
+    Read { folder: String, channels: Vec<TotChannel> },
+    /// A file is there but couldn't be read, and why: never shown as no chat.
+    Unreadable { file: String, why: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct TotChannel {
+    /// ToT's channel number, as its file names it.
+    pub channel: String,
+    /// When ToT last wrote it. ToT keeps no time for a message.
+    pub written_at: String,
+    /// The newest messages, oldest first.
+    pub messages: Vec<TotMessage>,
+    /// Older messages in the file, not sent.
+    pub earlier: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct TotMessage {
+    /// Who said it; null for ToT's own notices ("<name> joined the server").
+    pub from: Option<String>,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -691,6 +736,7 @@ pub const METHODS: Methods = Methods {
     raw_file: Method::NEW,
     save_raw_file: Method::NEW,
     read_log: Method::NEW,
+    tot_chat: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -2298,7 +2344,17 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
             let (path, live) = orders.log_path(params.source).await?;
             let from = params.from.map(|place| crate::logbook::Place { file: place.file, offset: place.offset });
             let shown = path.display().to_string();
-            let read = tokio::task::spawn_blocking(move || crate::logbook::read(&path, from.as_ref()))
+            let view = match params.source {
+                LogSource::Server | LogSource::Steamcmd => None,
+                LogSource::Errors => Some(crate::sieve::View::Errors),
+                LogSource::Players => Some(crate::sieve::View::Players),
+                LogSource::Chat => Some(crate::sieve::View::Chat),
+                LogSource::Mods => Some(crate::sieve::View::Mods),
+            };
+            let read = tokio::task::spawn_blocking(move || match view {
+                Some(view) => crate::sieve::read(&path, from.as_ref(), view),
+                None => crate::logbook::read(&path, from.as_ref()),
+            })
                 .await
                 .map_err(|error| Error::new(conduit_code::INTERNAL, format!("The log couldn't be read: {error}")))?
                 .map_err(|error| error.wire().clone())?;
@@ -2307,6 +2363,14 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
                 None => LogPiece { path: shown, text: String::new(), place: None, restarted: false, more: false, live },
             };
             METHODS.read_log.result(method, piece)
+        }
+        "tot_chat" => {
+            METHODS.tot_chat.params(method, params)?;
+            let saved = orders.saved().await?;
+            let heard = tokio::task::spawn_blocking(move || crate::scuttlebutt::hear(&saved))
+                .await
+                .map_err(|error| Error::new(conduit_code::INTERNAL, format!("ToT Chat couldn't be read: {error}")))?;
+            METHODS.tot_chat.result(method, tot_chat(heard))
         }
         "search_workshop" => {
             // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
@@ -2402,6 +2466,30 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
     }
 }
 
+
+/// ToT Chat as the window gets it.
+fn tot_chat(heard: crate::scuttlebutt::Heard) -> TotChat {
+    use crate::scuttlebutt::Heard;
+    match heard {
+        Heard::Absent => TotChat::Absent,
+        Heard::Unreadable { file, why } => TotChat::Unreadable { file: file.display().to_string(), why },
+        Heard::Read(chat) => TotChat::Read {
+            folder: chat.folder.display().to_string(),
+            channels: chat
+                .channels
+                .into_iter()
+                .map(|channel| TotChannel {
+                    channel: channel.channel.to_string(),
+                    written_at: crate::calendar::Ticks::from(channel.written).to_string(),
+                    messages: channel.messages.into_iter().map(|message| TotMessage { from: message.from, text: message.text }).collect(),
+                    // invariant: the messages came from one file read whole, far fewer than u32::MAX.
+                    earlier: u32::try_from(channel.earlier).unwrap_or(u32::MAX),
+                })
+                .collect(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2447,7 +2535,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 40);
+        assert_eq!(names.len(), 41);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

@@ -41,7 +41,8 @@ Usage: DLO status --install <folder>
        DLO set-setting --install <folder> --setting <name> (--value <text> | --value-file <file>)
        DLO resolve-setting --install <folder> --setting <name> --keep (yours | file)
        DLO set-launch --install <folder> --game-port <n> --query-port <n>
-       DLO read-log --install <folder> --source (server | steamcmd)
+       DLO read-log --install <folder> --source (server | errors | players | chat | mods | steamcmd)
+       DLO tot-chat --install <folder>
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
@@ -136,7 +137,11 @@ Usage: DLO status --install <folder>
               End a queued setting: keep yours (only while stopped) or the file's,
               the answer to a conflict. Requires serve.
   read-log    Print the end of the server's console log or SteamCMD's, as the Logs
-              screen first shows it (about 160 KB, in pieces). Requires serve.
+              screen first shows it (about 160 KB, in pieces); or a view of the server
+              log from its start: errors, players (joins and leaves), chat, mods.
+              Requires serve.
+  tot-chat    Print what's been said in ToT Chat, from ToT's own file, oldest first
+              (ToT keeps no times). Requires serve.
   set-launch  The game and query ports, Mosaic's own settings: used from the next
               start. Max players is a setting (set-setting). Requires serve.
   set-rcon    Turn RCON on or off in Game.ini, while the server is stopped. A new
@@ -186,6 +191,7 @@ pub enum Command {
     ResolveSetting { install: PathBuf, setting: String, keep: String },
     SetLaunch { install: PathBuf, game_port: u16, query_port: u16 },
     ReadLog { install: PathBuf, source: String },
+    TotChat { install: PathBuf },
     SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
 }
@@ -290,9 +296,15 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
         }
         Some(word) if word == "read-log" => {
             let given = HoldArguments::parse("read-log", args, &["--source"], &[])?;
-            let source = given.values.get("--source").cloned().filter(|source| source == "server" || source == "steamcmd").ok_or_else(|| usage("read-log needs --source server or --source steamcmd"))?;
+            let source = given
+                .values
+                .get("--source")
+                .cloned()
+                .filter(|source| ["server", "errors", "players", "chat", "mods", "steamcmd"].contains(&source.as_str()))
+                .ok_or_else(|| usage("read-log needs --source server, errors, players, chat, mods or steamcmd"))?;
             Ok(Command::ReadLog { install: given.install, source })
         }
+        Some(word) if word == "tot-chat" => Ok(Command::TotChat { install: install_argument("tot-chat", args)? }),
         Some(word) if word == "set-launch" => {
             let given = HoldArguments::parse("set-launch", args, &["--game-port", "--query-port"], &[])?;
             let number = |name: &str| -> Result<Option<u64>> {
@@ -536,6 +548,32 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         Command::ResolveModList { install, keep } => {
             print_json(&ask(&install, "resolve_mod_list", json!({"keep": keep}))?)?;
             Ok(ExitCode::SUCCESS)
+        }
+        Command::TotChat { install } => {
+            let chat = ask(&install, "tot_chat", json!({}))?;
+            match chat["kind"].as_str() {
+                Some("read") => {
+                    for channel in chat["channels"].as_array().into_iter().flatten() {
+                        println!("Channel {} (written {}, {} older not shown)", channel["channel"].as_str().unwrap_or_default(), channel["written_at"].as_str().unwrap_or_default(), channel["earlier"]);
+                        for message in channel["messages"].as_array().into_iter().flatten() {
+                            match message["from"].as_str() {
+                                Some(from) => println!("{from}: {}", message["text"].as_str().unwrap_or_default()),
+                                None => println!("· {}", message["text"].as_str().unwrap_or_default()),
+                            }
+                        }
+                    }
+                    eprintln!("{}", chat["folder"].as_str().unwrap_or_default());
+                    Ok(ExitCode::SUCCESS)
+                }
+                Some("absent") => {
+                    eprintln!("ToT Chat has written nothing on this install.");
+                    Ok(ExitCode::SUCCESS)
+                }
+                _ => {
+                    eprintln!("ToT Chat's file can't be read: {} ({})", chat["why"].as_str().unwrap_or_default(), chat["file"].as_str().unwrap_or_default());
+                    Ok(ExitCode::FAILURE)
+                }
+            }
         }
         Command::SearchWorkshop { install, text, page } => {
             print_json(&ask(&install, "search_workshop", json!({"text": text, "page": page}))?)?;

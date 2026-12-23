@@ -56,6 +56,7 @@ import type { Snapshot } from "./Snapshot";
 import type { StartRequested } from "./StartRequested";
 import type { SteamKeyKept } from "./SteamKeyKept";
 import type { StopRequested } from "./StopRequested";
+import type { TotChat } from "./TotChat";
 import type { UpdateCheckRequested } from "./UpdateCheckRequested";
 import type { UpdateRequested } from "./UpdateRequested";
 import type { WipeParams } from "./WipeParams";
@@ -278,7 +279,12 @@ raw_file: Method<RawFileParams, RawFile>,
  */
 save_raw_file: Method<SaveRawFileParams, SettingsSet>, 
 /**
- * The next piece of a log for the Logs screen (`logbook`): the server's own, or SteamCMD's.
- * Read off the watch. Only the files the Overwatch names.
+ * The next piece of a log for the Logs screen (`logbook`): the server's own, a filtered view
+ * of it (`sieve`), or SteamCMD's. Read off the watch. Only the files the Overwatch names.
  */
-read_log: Method<ReadLogParams, LogPiece>, };
+read_log: Method<ReadLogParams, LogPiece>, 
+/**
+ * What's been said in ToT Chat, which the server never logs (`scuttlebutt`): read from ToT's
+ * own file, off the watch.
+ */
+tot_chat: Method<NoParams, TotChat>, };

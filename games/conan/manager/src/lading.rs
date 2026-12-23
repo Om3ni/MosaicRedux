@@ -12,6 +12,8 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
+use crate::cursor::{Cursor, EndsEarly};
+
 /// Unreal's pak footer magic.
 const MAGIC: u32 = 0x5A6F_12E1;
 /// Where the magic sits, counted from the end, in versions 11 and 12 (finding 1): magic, version,
@@ -90,55 +92,32 @@ fn within((offset, length): (u64, u64), size: u64, what: &str) -> Result<(), Unr
     Ok(())
 }
 
-/// A little-endian reader over a slice that refuses to run past its end.
-struct Cursor<'a> {
-    bytes: &'a [u8],
-    at: usize,
-    what: &'static str,
+impl From<EndsEarly> for Unreadable {
+    fn from(short: EndsEarly) -> Unreadable {
+        Unreadable(format!("its {} ends early", short.what))
+    }
 }
 
-impl<'a> Cursor<'a> {
-    fn new(bytes: &'a [u8], what: &'static str) -> Cursor<'a> {
-        Cursor { bytes, at: 0, what }
-    }
-
-    fn take(&mut self, n: usize) -> Result<&'a [u8], Unreadable> {
-        let end = self.at.checked_add(n).filter(|end| *end <= self.bytes.len()).ok_or_else(|| Unreadable(format!("its {} ends early", self.what)))?;
-        let taken = &self.bytes[self.at..end];
-        self.at = end;
-        Ok(taken)
-    }
-
-    fn array<const N: usize>(&mut self) -> Result<[u8; N], Unreadable> {
-        let mut out = [0; N];
-        out.copy_from_slice(self.take(N)?);
-        Ok(out)
-    }
-
-    fn i32(&mut self) -> Result<i32, Unreadable> {
-        Ok(i32::from_le_bytes(self.array()?))
-    }
-
-    fn u32(&mut self) -> Result<u32, Unreadable> {
-        Ok(u32::from_le_bytes(self.array()?))
-    }
-
-    fn u64(&mut self) -> Result<u64, Unreadable> {
-        Ok(u64::from_le_bytes(self.array()?))
-    }
-
+/// What a pak reads beyond the shared cursor's numbers.
+trait PakCursor {
     /// An offset or a size, which a pak stores signed.
-    fn length(&mut self) -> Result<u64, Unreadable> {
-        let value = i64::from_le_bytes(self.array()?);
-        u64::try_from(value).map_err(|_| Unreadable(format!("its {} holds a negative offset or size", self.what)))
-    }
+    fn length(&mut self) -> Result<u64, Unreadable>;
 
     /// Unreal's FString: a signed length (negative for UTF-16), then the text, a trailing NUL
     /// allowed.
+    fn string(&mut self) -> Result<String, Unreadable>;
+}
+
+impl PakCursor for Cursor<'_> {
+    fn length(&mut self) -> Result<u64, Unreadable> {
+        let value = i64::from_le_bytes(self.array()?);
+        u64::try_from(value).map_err(|_| Unreadable(format!("its {} holds a negative offset or size", self.what())))
+    }
+
     fn string(&mut self) -> Result<String, Unreadable> {
         let length = self.i32()?;
         if !(-MOST_NAME..=MOST_NAME).contains(&length) {
-            return refuse(format!("its {} holds a name of {length} characters", self.what));
+            return refuse(format!("its {} holds a name of {length} characters", self.what()));
         }
         let text = if length >= 0 {
             String::from_utf8_lossy(self.take(length.unsigned_abs() as usize)?).into_owned()
@@ -230,7 +209,7 @@ fn decode_entry(encoded: &[u8], location: usize) -> Result<Entry, Unreadable> {
         return refuse("its modinfo.json is encrypted");
     }
     let wide = |flag: u32| (bits >> flag) & 1 == 0;
-    let mut number = |wide: bool| -> Result<u64, Unreadable> { if wide { cursor.u64() } else { cursor.u32().map(u64::from) } };
+    let mut number = |wide: bool| -> Result<u64, Unreadable> { Ok(if wide { cursor.u64()? } else { u64::from(cursor.u32()?) }) };
     let offset = number(wide(31))?;
     let uncompressed = number(wide(30))?;
     if uncompressed > MOST_MODINFO {

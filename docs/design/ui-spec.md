@@ -641,3 +641,21 @@ blinks** in the `warn` tone while any conflict waits (the snapshot's `setting_co
 **inside Settings, the tab that holds it blinks** (`TabCount.conflicts`; the Raw files tab for a key
 no tab holds, `raw_conflicts`). Each names the decision on hover. It stops once the user keeps one
 value. Under reduced motion the highlight is steady.
+
+
+## Amendment — user direction, 2026-12-23: the Logs screen's filtered views and ToT Chat
+
+The user, comparing Funcom's launcher: "their logging tabs kinda kick our own asses", and "Common
+sense shows us what we need to change and expand"; then for ToT Chat, "Point it towards ToT's chat
+with a clear separation". The lines each view keeps are from `docs/evidence/conan-log-views-2026-12-23.md`.
+
+1. **The pill gains Errors, Players, Chat and Mods** between Server console and SteamCMD. Each is a
+   view of the same server log, filtered in the Overwatch (`sieve`), read **from the start of the
+   run's log**, not its last 160 KB.
+2. **Chat shows two panes, titled apart:** Game chat, from the server log (local and global look the
+   same there), and **ToT Chat**, read from ToT's own save file (`scuttlebutt`, the `tot_chat`
+   method), oldest first and **without times**, which ToT doesn't keep. A ToT file that can't be
+   read says so and why; it's never shown as an empty chat. **Only what's said to everyone is shown,
+   never a private message** (the user: "Only Global and Local though, never private messages"):
+   a ToT message with a recipient is dropped in the Overwatch.
+3. The journal as a log tab and the status bar facts are later pieces.
