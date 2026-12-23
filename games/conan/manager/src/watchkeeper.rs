@@ -101,6 +101,7 @@ enum Order {
     CheckUpdates(Reply<UpdateCheckRequested>),
     AddWorkshopMod(AddWorkshopModParams, Reply<WorkshopModAdded>),
     ModPicture(crate::protocol::ModPictureParams, Reply<crate::protocol::ModPicture>),
+    ModLines(crate::protocol::ModLinesParams, Reply<crate::protocol::ModLinesPage>),
     SetSteamKey(crate::protocol::SetSteamKeyParams, Reply<crate::protocol::SteamKeyKept>),
     ForgetSteamKey(Reply<crate::protocol::SteamKeyKept>),
     SteamKey(Reply<String>),
@@ -221,6 +222,10 @@ impl Orders {
 
     pub async fn mod_picture(&self, params: crate::protocol::ModPictureParams) -> std::result::Result<crate::protocol::ModPicture, WireError> {
         self.ask(|reply| Order::ModPicture(params, reply)).await
+    }
+
+    pub async fn mod_lines(&self, params: crate::protocol::ModLinesParams) -> std::result::Result<crate::protocol::ModLinesPage, WireError> {
+        self.ask(|reply| Order::ModLines(params, reply)).await
     }
 
     pub async fn set_steam_key(&self, params: crate::protocol::SetSteamKeyParams) -> std::result::Result<crate::protocol::SteamKeyKept, WireError> {
@@ -1333,8 +1338,9 @@ impl Watchkeeper {
         let report = self.report_facts();
         let metrics = self.metrics_facts();
         self.refresh_ladings();
-        let mod_list = self.mod_list_facts();
-        let reach = self.reach_facts(&mod_list);
+        let lines = self.mod_lines_read();
+        let mod_list = self.mod_list_facts(&lines);
+        let reach = self.reach_facts(&lines);
         let build = self.build_facts();
         let stall = self.stall_facts();
         self.bulletin.revise(|snapshot| {
@@ -1689,6 +1695,9 @@ impl Watchkeeper {
             }
             Order::ModPicture(params, reply) => {
                 let _ = reply.send(self.mod_picture(params));
+            }
+            Order::ModLines(params, reply) => {
+                let _ = reply.send(self.mod_lines(&params));
             }
             Order::SetSteamKey(params, reply) => {
                 // The key itself is never journaled: only that one was kept.

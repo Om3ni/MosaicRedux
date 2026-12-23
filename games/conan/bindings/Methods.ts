@@ -13,6 +13,8 @@ import type { Discarded } from "./Discarded";
 import type { LaunchSet } from "./LaunchSet";
 import type { LedgerAdopted } from "./LedgerAdopted";
 import type { LogPiece } from "./LogPiece";
+import type { ModLinesPage } from "./ModLinesPage";
+import type { ModLinesParams } from "./ModLinesParams";
 import type { ModListEditDiscarded } from "./ModListEditDiscarded";
 import type { ModListResolved } from "./ModListResolved";
 import type { ModListSet } from "./ModListSet";
@@ -199,6 +201,12 @@ add_workshop_mod: Method<AddWorkshopModParams, WorkshopModAdded>,
  * line on the list or queued, and only that one file (user, 2026-11-20).
  */
 mod_picture: Method<ModPictureParams, ModPicture>, 
+/**
+ * One page of a mod list's lines, each described as the Mods screen shows it: the file's,
+ * the queued edit's or a conflict's (amendment of 2026-12-23). Pages are bounded in bytes,
+ * so a list of any length crosses the conduit's message limit in parts.
+ */
+mod_lines: Method<ModLinesParams, ModLinesPage>, 
 /**
  * Keep the user's own Steam Web API key, for searching the Workshop (`conan-mods.md`,
  * amendment of 2026-11-20). A secret: never echoed back, logged or put in a snapshot.

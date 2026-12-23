@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::Watchkeeper;
 use crate::calendar::Ticks;
-use crate::protocol::{BuildFacts, MetricsFacts, ModListFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StallFacts, StatusFacts};
+use crate::protocol::{BuildFacts, MetricsFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StallFacts, StatusFacts};
 use crate::reckoning::Verdict;
 
 /// How often the server is asked who is on, and the machine's addresses and the mod list re-read.
@@ -132,7 +132,7 @@ impl Watchkeeper {
 
     /// How players reach the server and the mods it runs. The addresses are re-read every
     /// `ASK_EVERY`; the mods are the snapshot's own mod list (`outfitting`), summed up.
-    pub(super) fn reach_facts(&mut self, mod_list: &ModListFacts) -> ReachFacts {
+    pub(super) fn reach_facts(&mut self, mod_list: &super::outfitting::ModLines) -> ReachFacts {
         let now = Ticks::now();
         let fresh = self.lookout.reach.as_ref().is_some_and(|(at, _)| now.0.saturating_sub(at.0) < ASK_EVERY.as_secs() * TICKS_PER_SECOND);
         if !fresh {
@@ -149,12 +149,16 @@ impl Watchkeeper {
         reach.game_port = announced_game.or(set.map(|ports| ports.game));
         reach.ports_differ = set.is_some_and(|ports| announced_game.is_some_and(|game| game != ports.game) || announced_query.is_some_and(|query| query != ports.query));
         reach.settings_ports = set;
-        let mounted = self.tail.as_ref().filter(|_| self.watched.is_some()).map(|tail| tail.mounted().to_vec());
-        reach.mods = ModsFacts {
-            listed: mod_list.base.as_ref().map(|_| mod_list.lines.len() as u32),
-            mounted,
-            not_mounted: mod_list.lines.iter().filter(|line| line.mounted == Some(false)).map(|line| line.path.clone()).collect(),
-            problem: mod_list.problem.clone(),
+        let counted = |length: usize| u32::try_from(length).unwrap_or(u32::MAX);
+        let mounted = self.tail.as_ref().filter(|_| self.watched.is_some()).map(|tail| counted(tail.mounted().len()));
+        reach.mods = match &mod_list.file {
+            Ok((_, lines)) => ModsFacts {
+                listed: Some(counted(lines.len())),
+                mounted,
+                not_mounted: counted(lines.iter().filter(|line| line.mounted == Some(false)).count()),
+                problem: None,
+            },
+            Err(error) => ModsFacts { listed: None, mounted, not_mounted: 0, problem: Some(error.message.clone()) },
         };
         reach
     }
@@ -174,7 +178,7 @@ impl Watchkeeper {
         // Found as a start's update stage would find it: a newer build, or a Workshop line whose
         // content differs or is missing (`refit::decide`).
         let update_found = last.is_some_and(|checked| {
-            let lines = super::quartermaster::workshop_lines(&self.install).unwrap_or_default();
+            let lines = super::quartermaster::workshop_wanted(&self.install, &self.quarters).unwrap_or_default();
             let items = crate::papers::workshop(&self.install).unwrap_or_default();
             matches!(crate::refit::decide(installed.as_ref(), &lines, &items, &checked.survey), crate::refit::Decision::Run(plan) if plan.found)
         });

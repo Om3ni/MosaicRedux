@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { ModLineFacts } from "../../bindings/ModLineFacts";
-import type { ModListFacts } from "../../bindings/ModListFacts";
-import { applyTyped, moveTo, shownLines, typedPosition, without } from "../src/outfit.ts";
+import type { ModLinesPage } from "../../bindings/ModLinesPage";
+import { applyTyped, moveTo, readPages, shownLines, typedPosition, without } from "../src/outfit.ts";
 
 const list = ["A", "B", "C", "D", "E"];
 
@@ -38,8 +38,27 @@ test("several typed positions apply in row order, the rest keeping theirs", () =
 const line = (path: string): ModLineFacts => ({ path, name: path, picture: null, gone_from_workshop: false, local_picture: false, workshop_id: null, packed_workshop_id: null, packed_problem: null, twin: false, problem: null, mounted: null });
 
 test("the list edited is the queued one when there is one, else the file's", () => {
-  const facts: ModListFacts = { lines: [line("file")], base: "b", problem: null, applies: "at_next_stop", pending: null, pending_problem: null, downloading: null, waiting: [], download_problem: null, steam_key: false };
-  assert.deepEqual(shownLines(facts), [line("file")]);
-  const queued = { ...facts, pending: { lines: [line("queued")], queued_at: "t", conflict: null } };
-  assert.deepEqual(shownLines(queued), [line("queued")]);
+  const read = { revision: "r", file: [line("file")], queued: null, conflict: null };
+  assert.deepEqual(shownLines(read), [line("file")]);
+  assert.deepEqual(shownLines({ ...read, queued: [line("queued")] }), [line("queued")]);
+});
+
+/** A list served in pages of two, at revision `revision(from)`. */
+const served = (paths: string[], revision: (from: number) => string = () => "r") => async (from: number): Promise<ModLinesPage> => {
+  const next = from + 2 < paths.length ? from + 2 : null;
+  return { revision: revision(from), lines: paths.slice(from, from + 2).map(line), total: paths.length, next };
+};
+
+test("a list is read page by page, in order, once (amendment of 2026-12-23)", async () => {
+  assert.deepEqual(await readPages(served(["a", "b", "c", "d", "e"])), { revision: "r", lines: ["a", "b", "c", "d", "e"].map(line) });
+  assert.deepEqual(await readPages(served([])), { revision: "r", lines: [] });
+});
+
+test("pages from two revisions, or a refused page, read as nothing yet, never a mixed list", async () => {
+  assert.equal(await readPages(served(["a", "b", "c"], (from) => (from === 0 ? "r1" : "r2"))), undefined);
+  assert.equal(await readPages(async () => undefined), undefined);
+});
+
+test("a page that doesn't move on is a defect, never a loop", async () => {
+  await assert.rejects(readPages(async () => ({ revision: "r", lines: [], total: 3, next: 0 })));
 });

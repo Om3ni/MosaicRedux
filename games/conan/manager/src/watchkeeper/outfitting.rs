@@ -18,8 +18,8 @@ use crate::ledger::RestartStage;
 use crate::modlist::{self, Kind, Listing, Refusal, Settling};
 use crate::os::file;
 use crate::protocol::{
-    EditApplies, ModLineFacts, ModListEditDiscarded, ModListFacts, ModListKeep, ModListResolved, ModListSet, PendingModList, ResolveModListParams,
-    SetModListParams, code,
+    EditApplies, ModLineFacts, ModLineList, ModLinesPage, ModLinesParams, ModListEditDiscarded, ModListFacts, ModListKeep, ModListResolved,
+    ModListSet, PendingModList, ResolveModListParams, SetModListParams, code,
 };
 use crate::reckoning::Verdict;
 
@@ -230,8 +230,9 @@ impl Watchkeeper {
 
     /// The mod list for the snapshot: the file's lines, whether each resolves and, for a run
     /// that's Running, whether it mounted; the queued edit; what an edit now would do.
-    pub(super) fn mod_list_facts(&self) -> ModListFacts {
-        let applies = if self.may_write_server_files().is_ok() { EditApplies::Now } else { EditApplies::AtNextStop };
+    /// Every line `mod_lines` can answer, described once: the file's, the queued edit's and a
+    /// conflict's. The snapshot sums it up; `mod_lines` pages through it.
+    pub(super) fn mod_lines_read(&self) -> ModLines {
         let mounted: Option<Vec<String>> = self
             .tail
             .as_ref()
@@ -248,44 +249,117 @@ impl Watchkeeper {
             let seen = Seen { mounted: mounted.as_deref(), published: &published, ladings: &self.ladings, workshop_lines: &on_list };
             paths.iter().map(|path| line_facts(path, &seen)).collect::<Vec<_>>()
         };
-        let (pending, pending_problem) = match docket::read(&self.quarters) {
+        let (queued, queued_problem) = match docket::read(&self.quarters) {
             Ok(queued) => (
-                queued.map(|queued| PendingModList { lines: described(&queued.paths), queued_at: queued.queued_at, conflict: queued.conflict.as_deref().map(described) }),
+                queued.map(|queued| Queued { at: queued.queued_at, lines: described(&queued.paths), conflict: queued.conflict.as_deref().map(described) }),
                 self.docket_problem.clone(),
             ),
             Err(error) => (None, Some(error.to_string())),
         };
+        let file = modlist::listing(&self.install).map(|listing| {
+            let paths: Vec<PathBuf> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
+            (listing.base, described(&paths))
+        }).map_err(|error| error.wire().clone());
+        // Every fact a page carries goes into the revision, so a window never keeps lines the
+        // Overwatch would now describe differently.
+        let revision = modlist::base_of(format!("{file:?}{queued:?}").as_bytes());
+        ModLines { file, queued, queued_problem, revision }
+    }
+
+    /// The snapshot's summary of the mod list: counts, never the lines (amendment of 2026-12-23).
+    pub(super) fn mod_list_facts(&self, read: &ModLines) -> ModListFacts {
+        let applies = if self.may_write_server_files().is_ok() { EditApplies::Now } else { EditApplies::AtNextStop };
         let downloading = match &self.ledger {
             crate::ledger::Read::Fine(ledger) => ledger.fetch.as_ref().map(|fetch| fetch.id.clone()),
             _ => None,
         };
         let (waiting, waiting_problem) = match docket::workshop_adds(&self.quarters) {
-            Ok(ids) => (ids, None),
-            Err(error) => (Vec::new(), Some(error.to_string())),
+            Ok(ids) => (count(ids.len()), None),
+            Err(error) => (0, Some(error.to_string())),
         };
-        let download_problem = self.fetch_problem.clone().or(waiting_problem);
-        let steam_key = matches!(crate::steam_key::read(&self.quarters), Ok(Some(_)));
-        let listing = match modlist::listing(&self.install) {
-            Ok(listing) => listing,
-            Err(error) => {
-                return ModListFacts {
-                    lines: Vec::new(),
-                    base: None,
-                    problem: Some(error.to_string()),
-                    applies,
-                    pending,
-                    pending_problem,
-                    downloading,
-                    waiting,
-                    download_problem,
-                    steam_key,
-                };
+        let (lines, base, problem) = match &read.file {
+            Ok((base, lines)) => (count(lines.len()), Some(base.clone()), None),
+            Err(error) => (0, None, Some(error.message.clone())),
+        };
+        ModListFacts {
+            lines,
+            revision: read.revision.clone(),
+            base,
+            problem,
+            applies,
+            pending: read.queued.as_ref().map(|queued| PendingModList {
+                lines: count(queued.lines.len()),
+                queued_at: queued.at.clone(),
+                conflict: queued.conflict.as_ref().map(|conflict| count(conflict.len())),
+            }),
+            pending_problem: read.queued_problem.clone(),
+            downloading,
+            waiting,
+            download_problem: self.fetch_problem.clone().or(waiting_problem),
+            steam_key: matches!(crate::steam_key::read(&self.quarters), Ok(Some(_))),
+        }
+    }
+
+    /// One page of a list's lines, read as the snapshot was.
+    pub(super) fn mod_lines(&self, params: &ModLinesParams) -> Answer<ModLinesPage> {
+        let read = self.mod_lines_read();
+        let lines = match (params.list, &read.file, &read.queued) {
+            (ModLineList::File, Ok((_, lines)), _) => lines,
+            (ModLineList::File, Err(error), _) => return Err(error.clone()),
+            (ModLineList::Queued, _, Some(queued)) => &queued.lines,
+            (ModLineList::Conflict, _, Some(Queued { conflict: Some(conflict), .. })) => conflict,
+            (ModLineList::Queued | ModLineList::Conflict, _, _) => {
+                return Err(WireError::new(code::NO_MODLIST_EDIT, "No queued mod-list edit, or no conflict, to read"));
             }
         };
-        let file: Vec<PathBuf> = listing.entries.iter().map(|entry| entry.path.clone()).collect();
-        let lines = described(&file);
-        ModListFacts { lines, base: Some(listing.base), problem: None, applies, pending, pending_problem, downloading, waiting, download_problem, steam_key }
+        Ok(page(lines, params.from, &read.revision))
     }
+}
+
+/// What `mod_lines_read` found.
+pub(super) struct ModLines {
+    /// The file's base and lines, or why it can't be read (never read as empty).
+    pub(super) file: std::result::Result<(String, Vec<ModLineFacts>), WireError>,
+    pub(super) queued: Option<Queued>,
+    /// Why the docket can't be read, when it can't.
+    pub(super) queued_problem: Option<String>,
+    pub(super) revision: String,
+}
+
+#[derive(Debug)]
+pub(super) struct Queued {
+    at: String,
+    lines: Vec<ModLineFacts>,
+    conflict: Option<Vec<ModLineFacts>>,
+}
+
+/// A page's budget: well inside the conduit's 64 KiB (`mosaic_core::conduit::MAX_MESSAGE_BYTES`),
+/// with room for the reply's envelope.
+const PAGE_BYTES: usize = 40 * 1024;
+
+/// The lines from `from` that fit `PAGE_BYTES`, at least one, so every page moves on.
+fn page(lines: &[ModLineFacts], from: u32, revision: &str) -> ModLinesPage {
+    let start = (from as usize).min(lines.len());
+    let mut taken = Vec::new();
+    let mut bytes = 0;
+    for line in &lines[start..] {
+        // invariant: a line is strings, bools and options of them, which always encode; were one
+        // ever refused, its Debug text stands in for its size, never zero.
+        let size = serde_json::to_vec(line).map_or_else(|_| format!("{line:?}").len(), |encoded| encoded.len()) + 1;
+        if !taken.is_empty() && bytes + size > PAGE_BYTES {
+            break;
+        }
+        bytes += size;
+        taken.push(line.clone());
+    }
+    let end = start + taken.len();
+    ModLinesPage { revision: revision.to_string(), total: count(lines.len()), next: (end < lines.len()).then(|| count(end)), lines: taken }
+}
+
+/// A list's length as the protocol counts it.
+fn count(length: usize) -> u32 {
+    // invariant: a mod list is lines of a text file the server reads; it never nears four billion.
+    u32::try_from(length).unwrap_or(u32::MAX)
 }
 
 /// What a line is described against.

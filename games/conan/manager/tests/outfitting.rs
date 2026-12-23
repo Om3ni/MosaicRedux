@@ -49,6 +49,21 @@ fn paths(lines: &Value) -> Vec<String> {
     lines.as_array().expect("lines").iter().map(|line| line["path"].as_str().expect("path").to_string()).collect()
 }
 
+/// Every line of a list, page by page, as the Mods screen reads them (amendment of 2026-12-23):
+/// `file`, `queued` or `conflict`.
+async fn lines_of(client: &mut Client, list: &str) -> Value {
+    let mut lines = Vec::new();
+    let mut from = 0;
+    loop {
+        let page = client.call("mod_lines", json!({"list": list, "from": from})).await.expect("a page");
+        lines.extend(page["lines"].as_array().expect("lines").iter().cloned());
+        match page["next"].as_u64() {
+            Some(next) => from = next,
+            None => return Value::Array(lines),
+        }
+    }
+}
+
 async fn set(client: &mut Client, base: &Value, paths: &[&str]) -> Result<Value, String> {
     client.call("set_mod_list", json!({"base": base, "paths": paths})).await.map_err(|error| error.code)
 }
@@ -68,10 +83,13 @@ async fn while_stopped_an_edit_is_written_at_once_from_its_base_and_the_old_file
     assert_eq!(fs::read_to_string(modlist(&root)).expect("modlist"), format!("{a}\r\n{b}\r\n"));
 
     let now = snapshot(&mut client).await;
-    let listed = settle(&mut client, now, |seen| seen["mod_list"]["lines"].as_array().is_some_and(|lines| lines.len() == 2)).await;
-    assert_eq!(listed["mod_list"]["lines"][0]["name"], json!("Alpha"));
-    assert_eq!(listed["mod_list"]["lines"][0]["workshop_id"], Value::Null);
-    assert_eq!(listed["mod_list"]["lines"][0]["problem"], Value::Null);
+    let listed = settle(&mut client, now, |seen| seen["mod_list"]["lines"] == json!(2)).await;
+    let lines = lines_of(&mut client, "file").await;
+    assert_eq!(lines[0]["name"], json!("Alpha"));
+    assert_eq!(lines[0]["workshop_id"], Value::Null);
+    assert_eq!(lines[0]["problem"], Value::Null);
+    assert_ne!(listed["mod_list"]["revision"], stopped["mod_list"]["revision"], "a new list is a new revision");
+    assert_eq!(client.call("mod_lines", json!({"list": "queued", "from": 0})).await.expect_err("none queued").code, "no_modlist_edit");
 
     // An edit made from a base the file no longer holds changes nothing.
     assert_eq!(set(&mut client, &json!("absent"), &[&b]).await, Err("modlist_changed".into()));
@@ -117,9 +135,12 @@ async fn while_running_an_edit_waits_for_the_stop_and_is_written_after_it() {
     assert_eq!(queued, json!({"written": false, "kept": null}));
     let now = snapshot(&mut client).await;
     let pending = settle(&mut client, now, |seen| !seen["mod_list"]["pending"].is_null()).await;
-    assert_eq!(paths(&pending["mod_list"]["pending"]["lines"]), vec![second.clone(), first.clone()]);
-    assert_eq!(pending["mod_list"]["pending"]["lines"][0]["name"], json!("Second"));
+    assert_eq!(pending["mod_list"]["pending"]["lines"], json!(2));
+    let queued_lines = lines_of(&mut client, "queued").await;
+    assert_eq!(paths(&queued_lines), vec![second.clone(), first.clone()]);
+    assert_eq!(queued_lines[0]["name"], json!("Second"));
     assert_eq!(pending["mod_list"]["pending"]["conflict"], Value::Null);
+    assert_eq!(paths(&lines_of(&mut client, "file").await), vec![first.clone()], "the file's own lines, as they are");
     assert_eq!(fs::read(modlist(&stage.root)).expect("modlist"), before, "never written while the server runs");
 
     client.call("stop", Value::Null).await.expect("stop");
@@ -143,7 +164,8 @@ async fn a_file_changed_by_hand_meanwhile_is_a_conflict_that_refuses_a_start_unt
     client.call("stop", Value::Null).await.expect("stop");
     let now = snapshot(&mut client).await;
     let conflict = settle(&mut client, now, |seen| seen["state"] == json!("stopped") && !seen["mod_list"]["pending"]["conflict"].is_null()).await;
-    assert_eq!(paths(&conflict["mod_list"]["pending"]["conflict"]), vec![by_hand.clone()]);
+    assert_eq!(conflict["mod_list"]["pending"]["conflict"], json!(1));
+    assert_eq!(paths(&lines_of(&mut client, "conflict").await), vec![by_hand.clone()]);
     assert_eq!(fs::read_to_string(modlist(&stage.root)).expect("modlist"), format!("{by_hand}\r\n"), "never resolved silently");
     assert_eq!(client.call("start", Value::Null).await.expect_err("refused").code, "modlist_conflict");
 
@@ -166,7 +188,8 @@ async fn a_queued_edit_can_be_discarded_and_survives_an_overwatch_restart() {
     let overwatch = Overwatch::start_at(stage.root.clone());
     let (mut client, first_seen) = connect(&overwatch).await;
     let seen = settle(&mut client, first_seen, |seen| !seen["mod_list"]["pending"].is_null()).await;
-    assert_eq!(paths(&seen["mod_list"]["pending"]["lines"]), vec![second.clone()], "the docket is on disk");
+    assert_eq!(seen["mod_list"]["pending"]["lines"], json!(1));
+    assert_eq!(paths(&lines_of(&mut client, "queued").await), vec![second.clone()], "the docket is on disk");
     let discarded = client.call("discard_mod_list_edit", Value::Null).await.expect("discarded");
     assert_eq!(discarded, json!({"paths": [second]}));
     assert_eq!(client.call("discard_mod_list_edit", Value::Null).await.expect_err("nothing").code, "no_modlist_edit");
@@ -225,8 +248,10 @@ async fn a_cook_s_picture_is_sent_as_a_miniature_that_fits_one_message() {
     let overwatch = Overwatch::start_at(root.clone());
     let (mut client, first) = connect(&overwatch).await;
     let stopped = settle(&mut client, first, state_is("stopped")).await;
-    assert_eq!(stopped["mod_list"]["lines"][0]["local_picture"], json!(true));
-    assert_eq!(stopped["mod_list"]["lines"][1]["local_picture"], json!(true), "however large, it's offered");
+    assert_eq!(stopped["mod_list"]["lines"], json!(3));
+    let lines = lines_of(&mut client, "file").await;
+    assert_eq!(lines[0]["local_picture"], json!(true));
+    assert_eq!(lines[1]["local_picture"], json!(true), "however large, it's offered");
     let picture = client.call("mod_picture", json!({ "line": small })).await.expect("small");
     assert!(picture["data_url"].as_str().expect("url").starts_with("data:image/png;base64,iVBORw0KGgo"));
     let picture = client.call("mod_picture", json!({ "line": large })).await.expect("a miniature of the large one");
@@ -260,8 +285,8 @@ async fn a_local_pak_is_named_by_its_packed_modinfo_and_stays_local() {
     fs::write(modlist(&root), format!("{}\r\n{torn}\r\n{}\r\n", laden.display(), workshop.display())).expect("modlist");
     let overwatch = Overwatch::start_at(root.clone());
     let (mut client, first) = connect(&overwatch).await;
-    let stopped = settle(&mut client, first, state_is("stopped")).await;
-    let lines = &stopped["mod_list"]["lines"];
+    settle(&mut client, first, state_is("stopped")).await;
+    let lines = &lines_of(&mut client, "file").await;
     assert_eq!((lines[0]["name"].clone(), lines[0]["packed_workshop_id"].clone(), lines[0]["workshop_id"].clone()), (json!("Fixture Mod 1.0"), json!("3721090132"), Value::Null), "{}", lines[0]);
     assert_eq!(lines[0]["twin"], json!(true), "the same item is on the list from the Workshop");
     assert_eq!(lines[0]["packed_problem"], Value::Null);
@@ -270,4 +295,41 @@ async fn a_local_pak_is_named_by_its_packed_modinfo_and_stays_local() {
     assert_eq!((lines[2]["workshop_id"].clone(), lines[2]["twin"].clone()), (json!("3721090132"), json!(false)), "the Workshop line itself is left as it is");
     drop(overwatch);
     remove_install(&root);
+}
+
+#[tokio::test]
+async fn a_long_list_crosses_in_pages_and_the_snapshot_stays_small() {
+    // 2026-12-23: 67 Workshop mods put the snapshot over the conduit's 64 KiB, and every client
+    // lost the Overwatch. Lines with long paths, well past that, in one list.
+    let root = scratch_install("outfit-long");
+    let folder = root.join("cooks").join("a-folder-name-long-enough-that-two-hundred-lines-of-it-outgrow-one-message");
+    fs::create_dir_all(&folder).expect("cooks");
+    let wanted: Vec<String> = (0..200)
+        .map(|n| {
+            let path = folder.join(format!("A_Mod_With_A_Long_File_Name_Number_{n:03}.pak"));
+            fs::write(&path, b"pak").expect("pak");
+            path.display().to_string()
+        })
+        .collect();
+    fs::create_dir_all(root.join(r"ConanSandbox\Mods")).expect("Mods");
+    fs::write(modlist(&root), wanted.iter().map(|path| format!("{path}\r\n")).collect::<String>()).expect("modlist");
+    let overwatch = Overwatch::start_at(root.clone());
+    let (mut client, first) = connect(&overwatch).await;
+    let stopped = settle(&mut client, first, state_is("stopped")).await;
+    assert_eq!(stopped["mod_list"]["lines"], json!(200));
+    assert!(serde_json::to_vec(&stopped).expect("json").len() < 32 * 1024, "the snapshot doesn't grow with the list");
+
+    let page = client.call("mod_lines", json!({"list": "file", "from": 0})).await.expect("first page");
+    let next = page["next"].as_u64().expect("more than one page");
+    assert!(next > 0 && next < 200, "{next}");
+    assert_eq!((page["total"].clone(), page["revision"].clone()), (json!(200), stopped["mod_list"]["revision"].clone()));
+    assert_eq!(paths(&lines_of(&mut client, "file").await), wanted, "every line, in order, once");
+    let past = client.call("mod_lines", json!({"list": "file", "from": 500})).await.expect("past the end");
+    assert_eq!((page_len(&past), past["next"].clone()), (0, Value::Null));
+    drop(overwatch);
+    remove_install(&root);
+}
+
+fn page_len(page: &Value) -> usize {
+    page["lines"].as_array().expect("lines").len()
 }

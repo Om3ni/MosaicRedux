@@ -65,14 +65,9 @@ impl Watchkeeper {
                     let Some(checked) = self.last_check().filter(|checked| checked.at.0 >= asked.0 && !self.check_running()) else { return Ok(()) };
                     let survey = checked.survey.clone();
                     let installed = crate::papers::server(&self.install).ok().flatten();
-                    // The list's Workshop lines, and the mods asked for while the server ran:
-                    // those are downloaded here too, and their lines added before the spawn.
-                    let mut lines = super::quartermaster::workshop_lines(&self.install).unwrap_or_default();
-                    for waiting in crate::docket::workshop_adds(&self.quarters).unwrap_or_default() {
-                        if !lines.contains(&waiting) {
-                            lines.push(waiting);
-                        }
-                    }
+                    // The list's Workshop lines, and the mods added while they couldn't be
+                    // downloaded: those are downloaded here too, and their lines added before the spawn.
+                    let lines = super::quartermaster::workshop_wanted(&self.install, &self.quarters).unwrap_or_default();
                     let items = crate::papers::workshop(&self.install).unwrap_or_default();
                     match refit::decide(installed.as_ref(), &lines, &items, &survey) {
                         Decision::CheckFailed(why) => {

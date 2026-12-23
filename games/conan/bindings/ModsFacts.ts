@@ -9,10 +9,12 @@ export type ModsFacts = {
  */
 listed: number | null, 
 /**
- * The `.pak` files the current run mounted; null with no run, or before its mods mounted.
+ * How many `.pak` files the current run mounted; null with no run, or before its mods
+ * mounted.
  */
-mounted: Array<string> | null, 
+mounted: number | null, 
 /**
- * Listed but not mounted by a run that's Running: the mods that failed to load.
+ * How many lines a run that's Running didn't mount: the mods that failed to load. Which
+ * ones, `mod_lines` says, line by line (`mounted`).
  */
-not_mounted: Array<string>, problem: string | null, };
+not_mounted: number, problem: string | null, };

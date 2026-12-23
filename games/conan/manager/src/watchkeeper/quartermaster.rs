@@ -63,7 +63,7 @@ impl Watchkeeper {
         // Then the items the Local lines' paks name, for their pictures only (step A4.4 opening,
         // item 3): `refit::decide` plans downloads for the Workshop lines alone.
         let packed = self.packed_workshop_ids();
-        let lines = workshop_lines(&self.install).map(|mut ids| {
+        let lines = workshop_wanted(&self.install, &self.quarters).map(|mut ids| {
             for id in packed {
                 if !ids.contains(&id) {
                     ids.push(id);
@@ -135,6 +135,24 @@ impl Watchkeeper {
     }
 }
 
+/// The Workshop items a start downloads: `modlist.txt`'s lines, then the mods added while they
+/// couldn't be downloaded (`docket::workshop_adds`), each once. The update check asks Steam about
+/// exactly these, so a waiting mod is never reported as one Steam doesn't have.
+pub(super) fn workshop_wanted(install: &crate::install::Install, quarters: &crate::quarters::Quarters) -> std::result::Result<Vec<String>, String> {
+    let lines = workshop_lines(install)?;
+    let waiting = crate::docket::workshop_adds(quarters).map_err(|error| error.message().to_string())?;
+    Ok(with_waiting(lines, waiting))
+}
+
+fn with_waiting(mut ids: Vec<String>, waiting: Vec<String>) -> Vec<String> {
+    for id in waiting {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    ids
+}
+
 /// The Workshop ids of `modlist.txt`'s lines, in order.
 pub(super) fn workshop_lines(install: &crate::install::Install) -> std::result::Result<Vec<String>, String> {
     let listing = crate::modlist::listing(install).map_err(|error| error.message().to_string())?;
@@ -171,4 +189,18 @@ fn server_latest(quarters: &crate::quarters::Quarters, branch: crate::standing_o
         output.and_then(|output| steamcmd::latest_build(&output, branch))
     });
     latest.map_err(|error| error.message().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mod_added_while_it_couldn_t_download_is_asked_about_after_the_list_once() {
+        let ids = |list: &[&str]| list.iter().map(|id| (*id).to_string()).collect::<Vec<_>>();
+        // 2026-12-23: 29 waiting mods were left out of the check, so the start warned "Steam has
+        // no Workshop item" for each and downloaded none of them.
+        assert_eq!(with_waiting(ids(&["1", "2"]), ids(&["3", "2", "4"])), ids(&["1", "2", "3", "4"]));
+        assert_eq!(with_waiting(ids(&[]), ids(&["3"])), ids(&["3"]));
+    }
 }

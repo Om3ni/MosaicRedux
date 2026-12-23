@@ -21,7 +21,8 @@
   import type { Methods } from "../../bindings/Methods";
   import type { ModLineFacts } from "../../bindings/ModLineFacts";
   import type { Snapshot } from "../../bindings/Snapshot";
-  import { applyTyped, moveTo, shownLines, typedPosition, without } from "./outfit.ts";
+  import type { ModLineList } from "../../bindings/ModLineList";
+  import { applyTyped, type LinesRead, moveTo, readPages, shownLines, typedPosition, without } from "./outfit.ts";
   import WorkshopSearch from "./WorkshopSearch.svelte";
   import { choose, openWorkshopPage, showModFile } from "./transport.ts";
 
@@ -37,10 +38,31 @@
   let asText = $state<string | undefined>();
 
   const list = $derived(snapshot.mod_list);
-  const lines = $derived(shownLines(list));
-  const conflict = $derived(list.pending?.conflict ?? null);
-  /** Editing waits for a readable file, and for a conflict to be chosen. */
-  const editable = $derived(list.base !== null && conflict === null && !sending);
+  /** The lines, asked for whenever the snapshot's revision moves (amendment of 2026-12-23). */
+  let read = $state<LinesRead | undefined>();
+  $effect(() => {
+    void readAt(list.revision, list.base !== null, list.pending !== null, list.pending?.conflict != null);
+  });
+
+  async function readAt(revision: string, file: boolean, queued: boolean, conflicted: boolean) {
+    const of = async (which: ModLineList) => {
+      const got = await readPages((from) => run(() => client.call("mod_lines", { list: which, from })));
+      return got?.revision === revision ? got.lines : undefined;
+    };
+    const fileLines = file ? await of("file") : [];
+    const queuedLines = queued ? await of("queued") : null;
+    const conflictLines = conflicted ? await of("conflict") : null;
+    // A list read at another revision is dropped: the snapshot's newer one asks again.
+    if (fileLines === undefined || queuedLines === undefined || conflictLines === undefined || list.revision !== revision) return;
+    read = { revision, file: fileLines, queued: queuedLines, conflict: conflictLines };
+  }
+
+  /** Read at the revision the snapshot shows now; until then, nothing is shown or edited. */
+  const current = $derived(read?.revision === list.revision ? read : undefined);
+  const lines = $derived(current ? shownLines(current) : []);
+  const conflict = $derived(current?.conflict ?? null);
+  /** Editing waits for a readable file, its lines as they are now, and a conflict to be chosen. */
+  const editable = $derived(list.base !== null && current !== undefined && list.pending?.conflict == null && !sending);
   const appliesWords = $derived(list.applies === "now" ? "changes are written to modlist.txt at once" : "changes apply at the next stop");
 
   function tagsOf(line: ModLineFacts): TagItem[] {
@@ -157,7 +179,7 @@
         modlist.txt was edited while your changes waited for the stop, so they weren't written. Keep yours, written over the file's, or keep the file's and
         drop yours. The server won't start until you choose.
       </p>
-      <p class={hint}>Yours: {list.pending?.lines.map((line) => line.name).join(", ") || "no mods"}</p>
+      <p class={hint}>Yours: {current?.queued?.map((line) => line.name).join(", ") || "no mods"}</p>
       <p class={hint}>The file's: {conflict.map((line) => line.name).join(", ") || "no mods"}</p>
       {#snippet foot()}
         <div class={buttonGroup}>
@@ -190,7 +212,7 @@
   <Panel
     title="Mod list"
     opentitle={editable ? { title: "Edit the list as text: type, copy or paste its paths", onopen: () => (asText = paths(lines).join("\n")) } : undefined}
-    badge={String(lines.length)}
+    badge={String(list.pending?.lines ?? list.lines)}
     flush
   >
     {#snippet aside()}
@@ -208,7 +230,7 @@
         </div>
       </div>
     {/if}
-    <Roll items={list.base === null ? [] : lines} key={(line) => line.path} reading="Reading the mod list…" empty="No mods: the server boots without any.">
+    <Roll items={list.base === null ? [] : current ? lines : undefined} key={(line) => line.path} reading="Reading the mod list…" empty="No mods: the server boots without any.">
       {#snippet entry(line)}
         {@const row = lines.indexOf(line)}
         <div
@@ -289,10 +311,10 @@
   </Panel>
   </div>
 
-  {#if list.downloading || list.waiting.length > 0 || list.download_problem}
+  {#if list.downloading || list.waiting > 0 || list.download_problem}
     <Panel title="Workshop downloads">
       {#if list.downloading}<p class={hint}>Downloading Workshop item {list.downloading}… its line is added once it's there.</p>{/if}
-      {#if list.waiting.length > 0}<p class={hint}>Waiting for the next start: {list.waiting.map((id) => `Workshop item ${id}`).join(", ")}.</p>{/if}
+      {#if list.waiting > 0}<p class={hint}>{list.waiting === 1 ? "1 Workshop mod waits" : `${list.waiting} Workshop mods wait`} for the next start: downloaded and added then.</p>{/if}
       {#if list.download_problem}<p class={hint}>The last Workshop download: {list.download_problem}</p>{/if}
     </Panel>
   {/if}

@@ -116,6 +116,10 @@ pub struct Methods {
     /// A Local line's picture, its mod's `preview.png` in the Dev Kit, as a data URL: only for a
     /// line on the list or queued, and only that one file (user, 2026-11-20).
     pub mod_picture: Method<ModPictureParams, ModPicture>,
+    /// One page of a mod list's lines, each described as the Mods screen shows it: the file's,
+    /// the queued edit's or a conflict's (amendment of 2026-12-23). Pages are bounded in bytes,
+    /// so a list of any length crosses the conduit's message limit in parts.
+    pub mod_lines: Method<ModLinesParams, ModLinesPage>,
     /// Keep the user's own Steam Web API key, for searching the Workshop (`conan-mods.md`,
     /// amendment of 2026-11-20). A secret: never echoed back, logged or put in a snapshot.
     pub set_steam_key: Method<SetSteamKeyParams, SteamKeyKept>,
@@ -671,6 +675,7 @@ pub const METHODS: Methods = Methods {
     check_updates: Method::NEW,
     add_workshop_mod: Method::NEW,
     mod_picture: Method::NEW,
+    mod_lines: Method::NEW,
     set_steam_key: Method::NEW,
     forget_steam_key: Method::NEW,
     search_workshop: Method::NEW,
@@ -1149,7 +1154,7 @@ impl ReachFacts {
             game_port: None,
             settings_ports: None,
             ports_differ: false,
-            mods: ModsFacts { listed: None, mounted: None, not_mounted: Vec::new(), problem: None },
+            mods: ModsFacts { listed: None, mounted: None, not_mounted: 0, problem: None },
         }
     }
 }
@@ -1160,10 +1165,12 @@ impl ReachFacts {
 pub struct ModsFacts {
     /// How many lines the list holds; null when it can't be read (`problem` says why); 0 with no list.
     pub listed: Option<u32>,
-    /// The `.pak` files the current run mounted; null with no run, or before its mods mounted.
-    pub mounted: Option<Vec<String>>,
-    /// Listed but not mounted by a run that's Running: the mods that failed to load.
-    pub not_mounted: Vec<String>,
+    /// How many `.pak` files the current run mounted; null with no run, or before its mods
+    /// mounted.
+    pub mounted: Option<u32>,
+    /// How many lines a run that's Running didn't mount: the mods that failed to load. Which
+    /// ones, `mod_lines` says, line by line (`mounted`).
+    pub not_mounted: u32,
     pub problem: Option<String>,
 }
 
@@ -1225,8 +1232,14 @@ pub struct UpdateCheckRequested {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct ModListFacts {
-    /// The lines `modlist.txt` holds, in order; empty with no file.
-    pub lines: Vec<ModLineFacts>,
+    /// How many lines `modlist.txt` holds; 0 with no file. The lines themselves are asked for
+    /// with `mod_lines`, so the snapshot stays the same size however many mods there are
+    /// (amendment of 2026-12-23).
+    pub lines: u32,
+    /// Changes whenever anything `mod_lines` would answer changes: the file's lines, the queued
+    /// edit or its conflict, or any line's facts (a name read, a mount seen). A window asks for
+    /// the lines again when it changes.
+    pub revision: String,
     /// The file's base, for an edit made from these lines; null when it can't be read
     /// (`problem` says why), and then no edit is taken.
     pub base: Option<String>,
@@ -1238,8 +1251,9 @@ pub struct ModListFacts {
     pub pending_problem: Option<String>,
     /// A Workshop mod downloading now for the list (the state Updating), by id.
     pub downloading: Option<String>,
-    /// Workshop mods asked for while the server ran: added at the next start.
-    pub waiting: Vec<String>,
+    /// How many Workshop mods wait for the next start, asked for while they couldn't be
+    /// downloaded; they're downloaded and added then.
+    pub waiting: u32,
     /// What the last Workshop download couldn't do.
     pub download_problem: Option<String>,
     /// A Steam Web API key is kept, so the Workshop can be searched. Never the key itself.
@@ -1288,16 +1302,53 @@ pub struct ModLineFacts {
     pub mounted: Option<bool>,
 }
 
-/// The edit queued for the next stop.
+/// The edit queued for the next stop. Its lines, and a conflict's, are asked for with
+/// `mod_lines`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[ts(export, export_to = "games/conan/bindings/")]
 pub struct PendingModList {
-    /// The lines queued, each as the file's lines are described.
-    pub lines: Vec<ModLineFacts>,
+    /// How many lines are queued.
+    pub lines: u32,
     pub queued_at: String,
-    /// The file's lines when it turned out to hold something other than the edit's base: the
-    /// user chooses (`resolve_mod_list`). Null while there's no conflict.
-    pub conflict: Option<Vec<ModLineFacts>>,
+    /// How many lines the file held when it turned out to hold something other than the edit's
+    /// base: the user chooses (`resolve_mod_list`). Null while there's no conflict.
+    pub conflict: Option<u32>,
+}
+
+/// Which list `mod_lines` reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub enum ModLineList {
+    /// `modlist.txt` as it is.
+    File,
+    /// The edit queued for the next stop.
+    Queued,
+    /// The file's lines that a queued edit conflicts with.
+    Conflict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModLinesParams {
+    pub list: ModLineList,
+    /// The first line wanted, counted from 0: 0, then each page's `next`.
+    pub from: u32,
+}
+
+/// One page of a mod list's lines, as many as fit well inside one message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ModLinesPage {
+    /// The snapshot's `mod_list.revision` these lines were read at. Pages read at different
+    /// revisions don't belong together: start again from 0.
+    pub revision: String,
+    pub lines: Vec<ModLineFacts>,
+    /// How many lines the list holds.
+    pub total: u32,
+    /// Where the next page starts; null on the last.
+    pub next: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
@@ -2106,14 +2157,15 @@ impl Snapshot {
             essentials: EssentialsFacts { rows: Vec::new(), applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
             setting_conflicts: 0,
             mod_list: ModListFacts {
-                lines: Vec::new(),
+                lines: 0,
+                revision: String::new(),
                 base: None,
                 problem: None,
                 applies: EditApplies::AtNextStop,
                 pending: None,
                 pending_problem: None,
                 downloading: None,
-                waiting: Vec::new(),
+                waiting: 0,
                 download_problem: None,
                 steam_key: false,
             },
@@ -2272,6 +2324,10 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
             let NoParams {} = METHODS.forget_steam_key.params(method, params)?;
             METHODS.forget_steam_key.result(method, orders.forget_steam_key().await?)
         }
+        "mod_lines" => {
+            let params = METHODS.mod_lines.params(method, params)?;
+            METHODS.mod_lines.result(method, orders.mod_lines(params).await?)
+        }
         "mod_picture" => {
             let params = METHODS.mod_picture.params(method, params)?;
             METHODS.mod_picture.result(method, orders.mod_picture(params).await?)
@@ -2387,7 +2443,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 39);
+        assert_eq!(names.len(), 40);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

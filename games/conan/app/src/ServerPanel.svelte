@@ -39,7 +39,7 @@
   const mods = $derived.by(() => {
     const { listed, not_mounted: notMounted, problem } = reach.mods;
     if (listed === null) return problem ?? "the mod list can't be read";
-    return notMounted.length > 0 && running ? `${listed} (${notMounted.length} not mounted)` : String(listed);
+    return notMounted > 0 && running ? `${listed} (${notMounted} not mounted)` : String(listed);
   });
   const build = $derived.by(() => {
     const facts = snapshot.build;

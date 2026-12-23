@@ -337,3 +337,29 @@ Four gaps the user found in the Mods screen, the same night.
    the search bar still doesn't work"). The box searched the link's own words, which match no mod;
    the Overwatch now takes the id out of a Steam link (`workshop::id_in`, the same parser as
    `add_workshop_mod`) and searches for that, as a typed id already was.
+
+## Amendment — user decision, 2026-12-23: the snapshot carries the mod list's counts, not its lines
+
+**Why.** Switching the DSL test install to the live server's 70 mods put the snapshot over the
+conduit's 64 KiB message limit at 67 lines: every line went out with its path, name and picture
+link, and the queued edit repeated them. The Overwatch refused to send it, and the window and the
+command line both lost it (`mosaic_core::conduit::MAX_MESSAGE_BYTES`; the switchboard's refusal,
+`TODO.md`'s 64 KiB lines). The user chose to take the lines out of the snapshot over raising the
+limit ("Yes, go ahead", 2026-12-23), noting that a phone watching Home needs only the summary.
+
+1. **The snapshot's `mod_list` is a summary:** how many lines the file holds, the base, a
+   `revision`, what an edit does now, the queued edit's line count and time and its conflict's
+   line count, the download in progress, how many mods wait for the next start, and the problems.
+   Its size no longer depends on how many mods there are. Home's `reach.mods` carries counts too
+   (`mounted`, `not_mounted`).
+2. **The lines are asked for with `mod_lines`:** `{list: file | queued | conflict, from}`, answered
+   in pages bounded at 40 KiB, each with the revision it was read at, the total and where the next
+   page starts. Every page holds at least one line, so every read moves on. A queued or conflict
+   list that doesn't exist is `no_modlist_edit`; an unreadable file is its read error, never an
+   empty list (`CLAUDE.md` §4). Operators only: an observer still asks only for status.
+3. **The revision** is a hash of everything `mod_lines` would answer: every list's lines and every
+   line's facts (a name read from the Workshop, a mount seen). The window asks again whenever it
+   changes, and keeps a read only when all its pages share the snapshot's current revision. Until
+   then the list shows as being read, and nothing on it can be edited.
+4. **Edits are unchanged:** `set_mod_list` still takes the base, so an edit made from lines read at
+   an older base is refused as `modlist_changed`, as before.
