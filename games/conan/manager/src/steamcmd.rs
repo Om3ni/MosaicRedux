@@ -29,6 +29,33 @@ pub fn program(quarters: &Quarters) -> PathBuf {
     quarters.path("steamcmd").join("steamcmd.exe")
 }
 
+/// Whether any process runs from this install's own SteamCMD folder, found by its program's
+/// final path, never its name. "The SteamCMD Mosaic started has exited" isn't "SteamCMD is done":
+/// one that updates itself carries the work on in another process
+/// (`docs/evidence/conan-steamcmd-relaunch-2026-12-23.md`). The whole folder counts, since an
+/// update renames `steamcmd.exe` while it runs. A process named `steamcmd.exe` that can't be
+/// inspected counts as running: unknown is never idle.
+pub fn running(quarters: &Quarters) -> Result<bool> {
+    let folder = quarters.path("steamcmd");
+    match std::fs::metadata(&folder) {
+        Ok(_) => {}
+        // No folder, nothing can run from it.
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(Error::file(Code::DataFolder, "read", &folder, &error)),
+    }
+    let folder = crate::os::path::final_path(&folder)?;
+    let observed: Vec<_> = crate::os::process::list()?.into_iter().filter_map(crate::census::observe).collect();
+    Ok(runs_from(&folder, &observed))
+}
+
+/// The rule of `running`, apart from the machine.
+fn runs_from<H>(folder: &Path, observed: &[crate::census::Observed<H>]) -> bool {
+    observed.iter().any(|seen| match seen {
+        crate::census::Observed::Located { image, .. } => image.starts_with(folder),
+        crate::census::Observed::Blind(blind) => blind.image_name.eq_ignore_ascii_case("steamcmd.exe"),
+    })
+}
+
 /// The install's SteamCMD, once it's there and Windows trusts its signature as Valve's.
 pub fn ready(quarters: &Quarters) -> Result<PathBuf> {
     let program = program(quarters);
@@ -218,6 +245,23 @@ mod tests {
     use super::*;
 
     const OUTPUT: &str = include_str!("../tests/fixtures/appinfo-443030.txt");
+
+    #[test]
+    fn steamcmd_runs_while_any_process_runs_from_its_folder_or_one_by_its_name_can_t_be_seen() {
+        use crate::census::{Blind, Observed};
+        use crate::identity::CreationTime;
+        let folder = Path::new(r"C:\Quarters\abc\steamcmd");
+        let at = |image: &str| Observed::Located { pid: 7, parent: 1, image: PathBuf::from(image), created: CreationTime::from_filetime(1), handle: () };
+        let blind = |name: &str| Observed::Blind(Blind { pid: 8, image_name: name.into(), reason: Error::new(Code::DataFolder, "denied") });
+        // 2026-12-22: the SteamCMD Mosaic started exited in 3 s; another carried the download on.
+        assert!(runs_from(folder, &[at(r"C:\Quarters\abc\steamcmd\steamcmd.exe")]));
+        assert!(runs_from(folder, &[at(r"C:\Quarters\abc\steamcmd\steamcmd.exe.old")]), "renamed by its own update");
+        assert!(runs_from(folder, &[at(r"C:\Quarters\abc\steamcmd\bin\steamservice.exe")]));
+        assert!(runs_from(folder, &[blind("SteamCMD.exe")]), "unknown is never idle");
+        assert!(!runs_from(folder, &[at(r"C:\Quarters\other\steamcmd\steamcmd.exe")]), "another install's SteamCMD is its own");
+        assert!(!runs_from(folder, &[at(r"C:\Quarters\abc\steamcmd-old\steamcmd.exe"), blind("explorer.exe")]));
+        assert!(!runs_from::<()>(folder, &[]));
+    }
 
     #[test]
     fn the_latest_build_of_each_branch_is_read_from_steamcmd_s_output() {

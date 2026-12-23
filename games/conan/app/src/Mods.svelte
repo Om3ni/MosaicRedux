@@ -157,7 +157,7 @@
     sending = false;
     if (!added) return;
     const name = added.title ?? `Workshop item ${added.id}`;
-    toasts.say("ok", added.downloading ? `${name}: downloading, added once it's there` : added.written ? `${name} added` : `${name}: added at the next start`);
+    toasts.say("ok", added.downloading ? `${name}: downloading, added once it's there` : added.written ? `${name} added` : added.after_download ? `${name}: downloaded once SteamCMD is done with this install` : `${name}: added at the next start`);
   }
 
   /** A link dropped from Steam's Workshop pages: the drop's link, as the browser hands it over. */
@@ -314,7 +314,7 @@
   {#if list.downloading || list.waiting > 0 || list.download_problem}
     <Panel title="Workshop downloads">
       {#if list.downloading}<p class={hint}>Downloading Workshop item {list.downloading}… its line is added once it's there.</p>{/if}
-      {#if list.waiting > 0}<p class={hint}>{list.waiting === 1 ? "1 Workshop mod waits" : `${list.waiting} Workshop mods wait`} for the next start: downloaded and added then.</p>{/if}
+      {#if list.waiting > 0}<p class={hint}>{list.waiting === 1 ? "1 Workshop mod waits" : `${list.waiting} Workshop mods wait`}: each is downloaded once the server is stopped and SteamCMD is free, or at the next start.</p>{/if}
       {#if list.download_problem}<p class={hint}>The last Workshop download: {list.download_problem}</p>{/if}
     </Panel>
   {/if}

@@ -363,3 +363,30 @@ limit ("Yes, go ahead", 2026-12-23), noting that a phone watching Home needs onl
    then the list shows as being read, and nothing on it can be edited.
 4. **Edits are unchanged:** `set_mod_list` still takes the base, so an edit made from lines read at
    an older base is refused as `modlist_changed`, as before.
+
+## Amendment — user decision, 2026-12-23: SteamCMD is running while anything runs from its folder; a waiting mod follows the download
+
+**Why.** On the day SteamCMD updated itself, the SteamCMD process Mosaic started exited after 3 s
+while another carried its download on for 78 s more. Mosaic took the exit as "done", ran four
+more SteamCMDs against the same install, and one item's record was lost from Steam's
+`appworkshop_440900.acf` (`docs/evidence/conan-steamcmd-relaunch-2026-12-23.md`). Mods added in a
+row were also sent to the next start while the server was stopped, only because a download was
+running. The user approved both fixes ("yes", 2026-12-23).
+
+1. **SteamCMD runs while any process runs from the install's own SteamCMD folder,** found by its
+   final path (`steamcmd::running`), never its name; the whole folder, since an update renames
+   `steamcmd.exe`. A process named `steamcmd.exe` that can't be inspected counts as running, and
+   so does a scan that fails. Each install has its own SteamCMD, so no install waits on another's.
+2. **A download is over only when the one launched has exited and nothing runs from that
+   folder:** a Workshop add's download (`settle_fetch`) and a start's or an update's stage alike,
+   including one an Overwatch restart lost.
+3. **A start's update never launches a second SteamCMD:** while one runs from the folder, it waits,
+   journaled once as `steamcmd_waited`. Nothing here waits on a clock; it looks again at each look.
+4. **A mod added while SteamCMD is busy with a stopped install waits for it**
+   (`after_download: true` in the reply; journal `workshop_mod_queued` with `until` and `why`),
+   instead of being refused or sent to the next start.
+5. **Waiting mods are downloaded one by one whenever the install is free:** stopped, with no
+   restart, operation or check under way and nothing running from SteamCMD's folder
+   (`fetch_waiting`, at each look). That includes mods added while the server ran, once it has
+   stopped. A failed download stops the chain and is shown as the download's problem; a later
+   successful download clears it. The rest still go with the next start's update, as before.

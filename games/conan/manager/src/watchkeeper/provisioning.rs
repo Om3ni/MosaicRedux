@@ -3,8 +3,10 @@
 //! Steam can't be reached. Already downloaded: its line is added as any edit is. Not yet, while
 //! the server is stopped: the install's own SteamCMD downloads it now (one at a time, detached,
 //! on record before it runs), and its line is written once the item's manifest shows the
-//! content Steam named. Not yet, while the server runs: it waits for the next start's update
-//! stage (`refitting`), which downloads it and adds its line before the spawn.
+//! content Steam named. While SteamCMD is already busy with the install, it waits, and is
+//! downloaded as soon as nothing runs from the install's SteamCMD folder (amendment of
+//! 2026-12-23). Not yet, while the server runs: it waits for the next start's update stage
+//! (`refitting`), which downloads it and adds its line before the spawn.
 
 use mosaic_core::conduit::Error as WireError;
 use serde_json::json;
@@ -44,17 +46,22 @@ impl Watchkeeper {
             let mut paths: Vec<String> = listing.entries.iter().map(|entry| entry.path.display().to_string()).collect();
             paths.push(pak.display().to_string());
             let set = self.set_mod_list(crate::protocol::SetModListParams { base: listing.base, paths })?;
-            return Ok(WorkshopModAdded { id, title: item.title, downloading: false, written: set.written });
+            return Ok(WorkshopModAdded { id, title: item.title, downloading: false, written: set.written, after_download: false });
         }
-        if self.may_write_server_files().is_err() {
+        // SteamCMD busy with a stopped install: a download on record, a check, or a SteamCMD
+        // carrying on after updating itself. The mod waits for it, and follows it.
+        let blocked = self.may_write_server_files().err();
+        let busy = match blocked {
+            Some(why) => why == code::STEAMCMD_BUSY,
+            None => self.check_running() || self.steamcmd_running(),
+        };
+        if blocked.is_some() || busy {
             let mut waiting = waiting;
             waiting.push(id.clone());
             docket::keep_workshop_adds(&self.quarters, &waiting).map_err(|error| error.wire().clone())?;
-            self.record("workshop_mod_queued", json!({"id": id, "title": item.title}));
-            return Ok(WorkshopModAdded { id, title: item.title, downloading: false, written: false });
-        }
-        if self.check_running() {
-            return Err(WireError::new(code::STEAMCMD_BUSY, "SteamCMD is checking for updates; add the mod again once it's done"));
+            let until = if busy { "steamcmd_done" } else { "next_start" };
+            self.record("workshop_mod_queued", json!({"id": id, "title": item.title, "until": until, "why": blocked.unwrap_or(code::STEAMCMD_BUSY)}));
+            return Ok(WorkshopModAdded { id, title: item.title, downloading: false, written: false, after_download: busy });
         }
         let fetch = Fetch { op_id: new_op_id("fetch"), requested_at: Ticks::now().to_string(), id: id.clone(), content, title: item.title.clone(), steamcmd: None };
         // On record before SteamCMD exists (§4.6).
@@ -73,7 +80,7 @@ impl Watchkeeper {
                     return Err(error.wire().clone());
                 }
                 self.record("workshop_mod_downloading", json!({"id": id, "title": item.title, "pid": identity.pid}));
-                Ok(WorkshopModAdded { id, title: item.title, downloading: true, written: false })
+                Ok(WorkshopModAdded { id, title: item.title, downloading: true, written: false, after_download: false })
             }
             Err(error) => {
                 let _ = self.keep(current);
@@ -88,7 +95,10 @@ impl Watchkeeper {
         let Ok(ledger) = ledger_fine(&self.ledger) else { return };
         let ledger = ledger.clone();
         let Some(fetch) = ledger.fetch.as_deref().cloned() else { return };
-        if fetch.steamcmd.as_ref().is_some_and(super::refitting::alive) {
+        // Done only once nothing runs from the install's SteamCMD folder: the one launched may
+        // have exited while another carries its download on
+        // (`docs/evidence/conan-steamcmd-relaunch-2026-12-23.md`).
+        if fetch.steamcmd.as_ref().is_some_and(super::refitting::alive) || self.steamcmd_running() {
             return;
         }
         let installed = crate::papers::workshop(&self.install).ok().and_then(|items| items.into_iter().find(|item| item.id == fetch.id));
@@ -106,11 +116,45 @@ impl Watchkeeper {
             _ => Err(WireError::new(code::UPDATE_FAILED, format!("Workshop item {} didn't download as Steam named it", fetch.id))),
         };
         match outcome {
-            Ok(pak) => self.record("workshop_mod_added", json!({"id": fetch.id, "title": fetch.title, "path": pak.display().to_string()})),
+            Ok(pak) => {
+                self.fetch_problem = None;
+                self.record("workshop_mod_added", json!({"id": fetch.id, "title": fetch.title, "path": pak.display().to_string()}));
+            }
             Err(error) => {
                 self.fetch_problem = Some(format!("{}: {}", fetch.title.as_deref().unwrap_or(&fetch.id), error.message));
                 self.record("workshop_mod_failed", json!({"id": fetch.id, "code": error.code, "message": error.message}));
             }
+        }
+    }
+
+    /// At each look: the next mod waiting while the install is free (stopped, no restart, no
+    /// operation, no check, nothing running from SteamCMD's folder) is downloaded now, as if it had
+    /// just been added (amendment of 2026-12-23). A failed download stops the chain, said as the
+    /// download's problem; the rest wait for the next start, or for the next mod added.
+    pub(super) fn fetch_waiting(&mut self) {
+        if self.fetch_problem.is_some() || self.may_touch_world(None).is_err() || self.check_running() {
+            return;
+        }
+        // An unreadable list is said in the snapshot (`download_problem`), and nothing is fetched.
+        let Ok(waiting) = docket::workshop_adds(&self.quarters) else { return };
+        let Some((next, rest)) = waiting.split_first() else { return };
+        if self.steamcmd_running() {
+            return;
+        }
+        // Off the list first, so the add takes it as new; put back if the add fails.
+        if let Err(error) = docket::keep_workshop_adds(&self.quarters, rest) {
+            self.memoir.note(format!("watchkeeper: a waiting Workshop mod couldn't be taken off its list: {error}"));
+            return;
+        }
+        let id = next.clone();
+        if let Err(error) = self.add_workshop_mod(AddWorkshopModParams { link: id.clone() }) {
+            let mut back = vec![id.clone()];
+            back.extend(docket::workshop_adds(&self.quarters).unwrap_or_default());
+            if let Err(kept) = docket::keep_workshop_adds(&self.quarters, &back) {
+                self.memoir.note(format!("watchkeeper: Workshop item {id} couldn't be put back on the waiting list: {kept}"));
+            }
+            self.fetch_problem = Some(format!("Workshop item {id}: {}", error.message));
+            self.record("workshop_mod_failed", json!({"id": id, "code": error.code, "message": error.message}));
         }
     }
 }

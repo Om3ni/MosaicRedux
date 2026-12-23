@@ -139,7 +139,7 @@ pub fn world_occupied(install: &Install) -> Result<bool> {
 
 /// One process. Whatever stops it being inspected makes it blind rather than failing the
 /// whole census: one unreadable process mustn't hide the others. None: it exited first.
-fn observe(listed: Listed) -> Option<Observed<Process>> {
+pub(crate) fn observe(listed: Listed) -> Option<Observed<Process>> {
     let blind = |reason: Error| Some(Observed::Blind(Blind { pid: listed.pid, image_name: listed.image_name.clone(), reason }));
     let process = match process::open(listed.pid) {
         Ok(Opened::Open(process)) => process,

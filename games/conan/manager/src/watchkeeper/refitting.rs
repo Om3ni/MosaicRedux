@@ -25,6 +25,9 @@ pub(super) struct Refitting {
     asked: Ticks,
     /// The SteamCMD it launched, watched by its handle until it exits.
     steamcmd: Option<Process>,
+    /// It waited for a SteamCMD already running from the install before launching its own: said
+    /// once in the journal.
+    waited: bool,
 }
 
 /// A start in its update stage.
@@ -35,9 +38,24 @@ fn pre_spawn(stage: StartStage) -> bool {
 impl Watchkeeper {
     /// Begins the update stage of the start `op_id`, just recorded as `checking`.
     pub(super) fn begin_refit(&mut self, op_id: &str) -> std::result::Result<(), WireError> {
-        self.refitting = Some(Refitting { op_id: op_id.to_string(), asked: Ticks::now(), steamcmd: None });
-        self.check_updates()?;
-        Ok(())
+        self.refitting = Some(Refitting { op_id: op_id.to_string(), asked: Ticks::now(), steamcmd: None, waited: false });
+        match self.check_updates() {
+            // A SteamCMD still running from the install: the check begins once it's done
+            // (`drive`, the Checking stage).
+            Err(error) if error.code == code::STEAMCMD_BUSY => {
+                self.wait_for_steamcmd(op_id);
+                Ok(())
+            }
+            other => other.map(|_| ()),
+        }
+    }
+
+    /// Said once per start: it waits for a SteamCMD already running from the install.
+    fn wait_for_steamcmd(&mut self, op_id: &str) {
+        if let Some(refitting) = self.refitting.as_mut().filter(|refitting| !refitting.waited) {
+            refitting.waited = true;
+            self.record("steamcmd_waited", json!({"op_id": op_id, "why": "a SteamCMD is already running from this install"}));
+        }
     }
 
     /// At each look: the start's update stage moved on as far as its facts allow.
@@ -62,6 +80,15 @@ impl Watchkeeper {
             match operation.stage {
                 StartStage::Checking => {
                     let asked = self.refitting.as_ref().map_or(Ticks(0), |refitting| refitting.asked);
+                    // A check that couldn't begin for a busy SteamCMD begins once it's done.
+                    if !self.check_running() && self.last_check().is_none_or(|checked| checked.at.0 < asked.0) {
+                        match self.check_updates() {
+                            Ok(_) => {}
+                            Err(error) if error.code == code::STEAMCMD_BUSY => return Ok(()),
+                            Err(error) => return self.refit_failed(ledger, &operation, error),
+                        }
+                        return Ok(());
+                    }
                     let Some(checked) = self.last_check().filter(|checked| checked.at.0 >= asked.0 && !self.check_running()) else { return Ok(()) };
                     let survey = checked.survey.clone();
                     let installed = crate::papers::server(&self.install).ok().flatten();
@@ -112,6 +139,13 @@ impl Watchkeeper {
                 StartStage::Updating => {
                     let Some(plan) = refit.plan.clone() else { return self.refit_spawn(ledger, operation) };
                     if refit.steamcmd.is_none() {
+                        // One SteamCMD per install: one still running from it, such as a check's
+                        // or one carrying an earlier download on after updating itself, finishes
+                        // first (`docs/evidence/conan-steamcmd-relaunch-2026-12-23.md`).
+                        if self.steamcmd_running() {
+                            self.wait_for_steamcmd(&operation.op_id);
+                            return Ok(());
+                        }
                         match self.launch_steamcmd(&plan) {
                             Ok((identity, process)) => {
                                 refit.steamcmd = Some(identity.clone());
@@ -135,7 +169,9 @@ impl Watchkeeper {
                         Some(process) => process.has_exited().unwrap_or(false),
                         None => refit.steamcmd.as_ref().is_some_and(|identity| !alive(identity)),
                     };
-                    if !exited {
+                    // The one launched has exited; SteamCMD is done only once nothing runs from
+                    // its folder (it may have carried on in another process).
+                    if !exited || self.steamcmd_running() {
                         return Ok(());
                     }
                     operation.stage = StartStage::Verifying;
@@ -168,7 +204,7 @@ impl Watchkeeper {
         let refit = operation.refit.as_deref().cloned().unwrap_or_default();
         if operation.stage == StartStage::Updating
             && let Some(identity) = &refit.steamcmd
-            && alive(identity)
+            && (alive(identity) || self.steamcmd_running())
         {
             return Ok(());
         }
@@ -359,6 +395,21 @@ impl Watchkeeper {
 /// Whether the recorded SteamCMD is still the same running process (`CLAUDE.md` §2: identity,
 /// never the image name). One Windows won't let this user check is taken as running: a second
 /// SteamCMD is never started beside a first (§4.6).
+impl Watchkeeper {
+    /// Whether this install's SteamCMD still runs, in any of its processes
+    /// (`steamcmd::running`). A scan that fails counts as running, said in the memoir: unknown is
+    /// never idle.
+    pub(super) fn steamcmd_running(&mut self) -> bool {
+        match crate::steamcmd::running(&self.quarters) {
+            Ok(running) => running,
+            Err(error) => {
+                self.memoir.note(format!("watchkeeper: whether SteamCMD runs couldn't be read, so it's taken as running: {error}"));
+                true
+            }
+        }
+    }
+}
+
 pub(super) fn alive(identity: &SpawnedStub) -> bool {
     let identity = ProcessIdentity { pid: identity.pid, image: identity.image.clone().into(), created: crate::identity::CreationTime::from_filetime(identity.created) };
     matches!(crate::identity::recheck(&identity), Ok(Recheck::Same | Recheck::Inaccessible) | Err(_))

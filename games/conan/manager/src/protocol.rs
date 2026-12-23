@@ -1219,6 +1219,10 @@ pub struct WorkshopModAdded {
     pub downloading: bool,
     /// Its line is written now (it was already downloaded, and the server is stopped).
     pub written: bool,
+    /// It waits for SteamCMD, already busy with this install while the server is stopped: it's
+    /// downloaded as soon as SteamCMD is done. False when it waits for the next start instead, or
+    /// doesn't wait.
+    pub after_download: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]

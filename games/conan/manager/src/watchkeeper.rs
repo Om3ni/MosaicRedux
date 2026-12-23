@@ -573,6 +573,7 @@ impl Watchkeeper {
         self.hear_check();
         self.advance_refit();
         self.settle_fetch();
+        self.fetch_waiting();
         self.hear_signalman();
         self.publish();
         if kind == Look::Tick

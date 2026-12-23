@@ -52,7 +52,7 @@ impl Watchkeeper {
         }
         // One SteamCMD at a time (amendment of 2026-11-20, item 3): a start's update on record,
         // its SteamCMD perhaps still running from before an Overwatch restart, comes first.
-        if self.update_on_record() {
+        if self.update_on_record() || self.steamcmd_running() {
             return Err(WireError::new(crate::protocol::code::STEAMCMD_BUSY, "SteamCMD is updating this install; check again once it's done"));
         }
         let branch = crate::standing_orders::read(&self.quarters).map_err(|error| error.wire().clone())?.branch;

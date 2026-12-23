@@ -12,4 +12,10 @@ downloading: boolean,
 /**
  * Its line is written now (it was already downloaded, and the server is stopped).
  */
-written: boolean, };
+written: boolean, 
+/**
+ * It waits for SteamCMD, already busy with this install while the server is stopped: it's
+ * downloaded as soon as SteamCMD is done. False when it waits for the next start instead, or
+ * doesn't wait.
+ */
+after_download: boolean, };
