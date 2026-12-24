@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
-import { branchWords, conflictWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords } from "../src/presentation.ts";
+import { branchWords, conflictWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords, vitalsStrip } from "../src/presentation.ts";
 
 const STATES: readonly State[] = ["unknown", "stopped", "starting", "updating", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
@@ -77,4 +77,24 @@ test("a waiting conflict is named on hover, and nothing blinks without one", () 
   assert.equal(conflictWords(0), undefined);
   assert.equal(conflictWords(1), "1 setting needs a decision: keep your queued value or the file's");
   assert.equal(conflictWords(3), "3 settings need a decision: keep your queued value or the file's");
+});
+
+test("the status strip reads the run's vitals, and leaves out what couldn't be read", () => {
+  const metrics = {
+    working_set: 16 * 1024 ** 3,
+    peak_working_set: 17 * 1024 ** 3,
+    cpu_core_percent: 147.2,
+    players: null,
+    players_problem: null,
+    players_at: null,
+    io: { read_ops: 37072, read_bytes: 5 * 1024 ** 3, write_ops: 2152, write_bytes: 8 * 1024 ** 2, other_ops: 24423, other_bytes: 258 * 1024 },
+    machine_load_percent: 7.4,
+  };
+  assert.deepEqual(vitalsStrip(metrics), [
+    "System load 7 %",
+    "Server CPU 147 % of a core",
+    "Memory 16.0 GiB (peak 17.0 GiB)",
+    "37,072 reads (5.0 GiB), 2,152 writes (8.0 MiB), 24,423 other (258.0 KiB)",
+  ]);
+  assert.deepEqual(vitalsStrip({ ...metrics, io: null, machine_load_percent: null, working_set: null }), ["Server CPU 147 % of a core"]);
 });

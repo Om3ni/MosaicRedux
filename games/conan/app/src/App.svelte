@@ -44,7 +44,7 @@
   import Controls from "./Controls.svelte";
   import Home from "./Home.svelte";
   import Mods from "./Mods.svelte";
-  import { capabilityLook, conflictWords, exitPhrase, stateLook } from "./presentation.ts";
+  import { capabilityLook, conflictWords, exitPhrase, stateLook, vitalsStrip } from "./presentation.ts";
   import Logs from "./Logs.svelte";
   import Rcon from "./Rcon.svelte";
   import Restore from "./Restore.svelte";
@@ -228,6 +228,7 @@
 
   <footer class={statusStrip}>
     {#if chosen}<span class={stripMono}>{chosen.install}</span>{/if}
+    {#if snapshot?.metrics}{#each vitalsStrip(snapshot.metrics) as vital, index (index)}<span class={stripMono}>{vital}</span>{/each}{/if}
     <span class={spacer}></span>
     {#if snapshot}
       <span>capabilities:</span>

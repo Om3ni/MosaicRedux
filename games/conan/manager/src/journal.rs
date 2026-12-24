@@ -16,6 +16,10 @@ use crate::error::{Code, Error, Result};
 use crate::quarters::Quarters;
 use crate::rolling::Rolling;
 
+/// The journal's file in the quarters: `journal.jsonl`, rolled to numbered copies.
+pub const STEM: &str = "journal";
+pub const EXT: &str = "jsonl";
+
 const MAX_BYTES: u64 = 4 * 1024 * 1024;
 const KEEP: usize = 10;
 
@@ -33,7 +37,7 @@ struct Entry<'a> {
 
 impl Journal {
     pub fn open(quarters: &Quarters) -> Result<Journal> {
-        let file = Rolling::open(quarters.dir(), "journal", "jsonl", MAX_BYTES, KEEP).map_err(|error| {
+        let file = Rolling::open(quarters.dir(), STEM, EXT, MAX_BYTES, KEEP).map_err(|error| {
             Error::new(Code::DataFolder, format!("Can't open the journal in {}: {error}", quarters.dir().display()))
                 .with_os_error(&error)
         })?;

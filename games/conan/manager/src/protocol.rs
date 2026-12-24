@@ -184,6 +184,8 @@ pub enum LogSource {
     Chat,
     /// The same log's mod mounting and checks, from its start.
     Mods,
+    /// The Overwatch's own journal, every decision it made, a readable line each.
+    Journal,
     /// The install's SteamCMD's `logs\console_log.txt`.
     Steamcmd,
 }
@@ -1163,6 +1165,23 @@ pub struct MetricsFacts {
     pub players_problem: Option<String>,
     /// When the player list was asked for, ISO 8601 UTC.
     pub players_at: Option<String>,
+    /// Its disk and other I/O since it started; null when they couldn't be read at this look.
+    pub io: Option<IoFacts>,
+    /// How busy the whole machine is, all cores together, as a percentage; null until two looks.
+    pub machine_load_percent: Option<f64>,
+}
+
+/// A process's I/O since it started, as Windows counts it: reads and writes (files, and the
+/// network for some calls) and everything else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct IoFacts {
+    pub read_ops: u64,
+    pub read_bytes: u64,
+    pub write_ops: u64,
+    pub write_bytes: u64,
+    pub other_ops: u64,
+    pub other_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
@@ -2350,6 +2369,7 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
                 LogSource::Players => Some(crate::sieve::View::Players),
                 LogSource::Chat => Some(crate::sieve::View::Chat),
                 LogSource::Mods => Some(crate::sieve::View::Mods),
+                LogSource::Journal => Some(crate::sieve::View::Journal),
             };
             let read = tokio::task::spawn_blocking(move || match view {
                 Some(view) => crate::sieve::read(&path, from.as_ref(), view),

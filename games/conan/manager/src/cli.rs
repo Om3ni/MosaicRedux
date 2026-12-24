@@ -41,7 +41,7 @@ Usage: DLO status --install <folder>
        DLO set-setting --install <folder> --setting <name> (--value <text> | --value-file <file>)
        DLO resolve-setting --install <folder> --setting <name> --keep (yours | file)
        DLO set-launch --install <folder> --game-port <n> --query-port <n>
-       DLO read-log --install <folder> --source (server | errors | players | chat | mods | steamcmd)
+       DLO read-log --install <folder> --source (server | errors | players | chat | mods | journal | steamcmd)
        DLO tot-chat --install <folder>
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
@@ -138,7 +138,8 @@ Usage: DLO status --install <folder>
               the answer to a conflict. Requires serve.
   read-log    Print the end of the server's console log or SteamCMD's, as the Logs
               screen first shows it (about 160 KB, in pieces); or a view of the server
-              log from its start: errors, players (joins and leaves), chat, mods.
+              log from its start: errors, players (joins and leaves), chat, mods; or
+              the end of this Overwatch's journal, a line per decision.
               Requires serve.
   tot-chat    Print what's been said in ToT Chat, from ToT's own file, oldest first
               (ToT keeps no times). Requires serve.
@@ -300,8 +301,8 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
                 .values
                 .get("--source")
                 .cloned()
-                .filter(|source| ["server", "errors", "players", "chat", "mods", "steamcmd"].contains(&source.as_str()))
-                .ok_or_else(|| usage("read-log needs --source server, errors, players, chat, mods or steamcmd"))?;
+                .filter(|source| ["server", "errors", "players", "chat", "mods", "journal", "steamcmd"].contains(&source.as_str()))
+                .ok_or_else(|| usage("read-log needs --source server, errors, players, chat, mods, journal or steamcmd"))?;
             Ok(Command::ReadLog { install: given.install, source })
         }
         Some(word) if word == "tot-chat" => Ok(Command::TotChat { install: install_argument("tot-chat", args)? }),

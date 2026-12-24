@@ -13,7 +13,7 @@ use serde_json::json;
 
 use super::Watchkeeper;
 use crate::calendar::Ticks;
-use crate::protocol::{BuildFacts, MetricsFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StallFacts, StatusFacts};
+use crate::protocol::{BuildFacts, IoFacts, MetricsFacts, ModsFacts, Passwords, PlayerFacts, PortFacts, ReachFacts, ReportFacts, StallFacts, StatusFacts};
 use crate::reckoning::Verdict;
 
 /// How often the server is asked who is on, and the machine's addresses and the mod list re-read.
@@ -26,6 +26,9 @@ pub(super) struct Lookout {
     /// The last CPU time read (100 ns units) and when, for the next look's percentage.
     cpu: Option<(u64, Ticks)>,
     cpu_core_percent: Option<f64>,
+    /// The machine's last CPU times, for the next look's load.
+    machine: Option<crate::os::load::SystemTimes>,
+    machine_load_percent: Option<f64>,
     /// The last answer to the server query, and when it was asked: for the run it was asked of.
     roll: Option<(u32, Ticks, std::result::Result<Vec<PlayerFacts>, String>)>,
     /// The machine's addresses and the mod list, and when they were read.
@@ -120,7 +123,28 @@ impl Watchkeeper {
             self.lookout.roll = Some((pid, now, answer));
         }
         let roll = self.lookout.roll.as_ref().filter(|(asked_of, _, _)| *asked_of == pid);
+        if let Ok(times) = crate::os::load::system_times() {
+            match self.lookout.machine {
+                Some(before) => {
+                    if let Some(busy) = crate::os::load::busy_percent(before, times) {
+                        self.lookout.machine_load_percent = Some(busy);
+                        self.lookout.machine = Some(times);
+                    }
+                }
+                None => self.lookout.machine = Some(times),
+            }
+        }
+        let io = watched.process.io().ok().map(|io| IoFacts {
+            read_ops: io.read_ops,
+            read_bytes: io.read_bytes,
+            write_ops: io.write_ops,
+            write_bytes: io.write_bytes,
+            other_ops: io.other_ops,
+            other_bytes: io.other_bytes,
+        });
         Some(MetricsFacts {
+            io,
+            machine_load_percent: self.lookout.machine_load_percent,
             working_set: memory.map(|memory| memory.working_set),
             peak_working_set: memory.map(|memory| memory.peaks.working_set),
             cpu_core_percent: self.lookout.cpu_core_percent,
@@ -214,6 +238,7 @@ impl Watchkeeper {
                 (Some(tail), Some(_)) => (tail.path().to_path_buf(), true),
                 _ => (self.install.logs().join("ConanSandbox.log"), false),
             },
+            crate::protocol::LogSource::Journal => (self.quarters.path(&format!("{}.{}", crate::journal::STEM, crate::journal::EXT)), true),
             crate::protocol::LogSource::Steamcmd => {
                 let program = crate::steamcmd::program(&self.quarters);
                 let folder = program.parent().map_or_else(|| self.quarters.path("steamcmd"), std::path::Path::to_path_buf);

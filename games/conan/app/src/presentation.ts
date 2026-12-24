@@ -1,12 +1,14 @@
 // How Conan's states and exit classes look: a word and a tone for each. Presentation only: what
 // the state is, and what it allows, comes from the Overwatch (`CLAUDE.md` §6.4).
 
+import { bytes } from "@mosaic/ui/format.ts";
 import type { Tone } from "@mosaic/ui/theme/tones.ts";
 
 import type { Branch } from "../../bindings/Branch";
 import type { BuildFacts } from "../../bindings/BuildFacts";
 import type { CapabilityFacts } from "../../bindings/CapabilityFacts";
 import type { ExitClass } from "../../bindings/ExitClass";
+import type { MetricsFacts } from "../../bindings/MetricsFacts";
 import type { Origin } from "../../bindings/Origin";
 import type { Snapshot } from "../../bindings/Snapshot";
 import type { StartStage } from "../../bindings/StartStage";
@@ -125,4 +127,19 @@ export function underWayWords(snapshot: Pick<Snapshot, "stop" | "start" | "resta
 export function conflictWords(conflicts: number): string | undefined {
   if (conflicts <= 0) return undefined;
   return conflicts === 1 ? "1 setting needs a decision: keep your queued value or the file's" : `${conflicts} settings need a decision: keep your queued value or the file's`;
+}
+
+/** The status strip's live readout while a run is watched, as Funcom's launcher shows its bar
+ * (`ui-spec.md`, amendment of 2026-12-23): the machine's load, the server's CPU and memory, and
+ * its I/O since it started. A fact the Overwatch couldn't read at this look is left out. */
+export function vitalsStrip(metrics: MetricsFacts): string[] {
+  const parts: string[] = [];
+  if (metrics.machine_load_percent !== null) parts.push(`System load ${metrics.machine_load_percent.toFixed(0)} %`);
+  if (metrics.cpu_core_percent !== null) parts.push(`Server CPU ${metrics.cpu_core_percent.toFixed(0)} % of a core`);
+  if (metrics.working_set !== null) parts.push(`Memory ${bytes(metrics.working_set)}${metrics.peak_working_set !== null ? ` (peak ${bytes(metrics.peak_working_set)})` : ""}`);
+  if (metrics.io !== null) {
+    const count = (n: number) => n.toLocaleString("en-US");
+    parts.push(`${count(metrics.io.read_ops)} reads (${bytes(metrics.io.read_bytes)}), ${count(metrics.io.write_ops)} writes (${bytes(metrics.io.write_bytes)}), ${count(metrics.io.other_ops)} other (${bytes(metrics.io.other_bytes)})`);
+  }
+  return parts;
 }

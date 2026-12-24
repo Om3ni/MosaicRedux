@@ -1,7 +1,9 @@
 //! The sieve: the Logs screen's filtered views of the server's own log, as Funcom's launcher
 //! shows its log split into Errors, Players, Chat and Mods (the user's screenshots, 2026-12-23).
 //! Each view keeps the lines the evidence names (`docs/evidence/conan-log-views-2026-12-23.md`),
-//! from the start of the run's log, so a view holds the whole run, not its last 160 KB.
+//! from the start of the run's log, so a view holds the whole run, not its last 160 KB. And the
+//! journal (`journal.rs`), every decision the Overwatch made, shown as one readable line each:
+//! like the console, its last 160 KB, then on.
 //!
 //! A view is read in pieces like the console (`logbook`), and each piece fits one conduit message:
 //! the file is read on in small steps until enough lines are kept, a megabyte has been looked at,
@@ -23,10 +25,16 @@ pub enum View {
     Chat,
     /// Mods being mounted and checked: `LogModManager`, `LogModController`, and the mounted paks (§5).
     Mods,
+    /// The Overwatch's journal, a line per decision.
+    Journal,
 }
 
-/// The file is read this much at a step, from the start.
-const STEP: Reach = Reach { back: u64::MAX, piece: 16 * 1024 };
+/// The file is read this much at a step: a server-log view from the start, the journal from its
+/// last 160 KB.
+fn step(view: View) -> Reach {
+    let back = if view == View::Journal { logbook::FIRST_READ } else { u64::MAX };
+    Reach { back, piece: 16 * 1024 }
+}
 /// Steps stop once this much is kept: with one more step, a piece stays under 20 KB, which fits a
 /// conduit message even with every byte escaped.
 const ENOUGH: usize = 4 * 1024;
@@ -35,15 +43,17 @@ const LOOK: u64 = 1024 * 1024;
 
 /// The next piece of `view` from `path` after `from`; None when there's no such file (yet).
 pub fn read(path: &Path, from: Option<&Place>, view: View) -> Result<Option<Piece>> {
-    let Some(first) = logbook::read_with(path, from, STEP)? else { return Ok(None) };
-    let mut start = from.map_or(0, |place| place.offset);
-    if first.restarted {
-        start = 0;
-    }
+    let step = step(view);
+    let Some(first) = logbook::read_with(path, from, step)? else { return Ok(None) };
+    // Where this piece began reading, for the megabyte it may look at.
+    let mut start = match from {
+        Some(place) if !first.restarted => place.offset,
+        _ => first.place.offset.saturating_sub(first.text.len() as u64),
+    };
     let mut kept = keep(&first.text, view);
     let mut piece = Piece { text: String::new(), ..first };
     while piece.more && kept.len() <= ENOUGH && piece.place.offset.saturating_sub(start) < LOOK {
-        let Some(next) = logbook::read_with(path, Some(&piece.place), STEP)? else { break };
+        let Some(next) = logbook::read_with(path, Some(&piece.place), step)? else { break };
         if next.restarted {
             // The file was made anew between two steps: start this piece over from the new one.
             kept = keep(&next.text, view);
@@ -58,9 +68,34 @@ pub fn read(path: &Path, from: Option<&Place>, view: View) -> Result<Option<Piec
     Ok(Some(piece))
 }
 
-/// The lines of `text` that `view` keeps, each with its newline.
+/// The lines of `text` that `view` keeps, each with its newline; the journal's, reshaped.
 fn keep(text: &str, view: View) -> String {
+    if view == View::Journal {
+        return text.split_inclusive('\n').map(|line| format!("{}\n", journal_line(line.trim_end()))).collect();
+    }
     text.split_inclusive('\n').filter(|line| keeps(view, line)).collect()
+}
+
+/// A journal entry as one line: its time, its event, then its facts as `key=value`. A line that
+/// isn't a JSON entry is shown as it is, never dropped.
+fn journal_line(line: &str) -> String {
+    let Ok(serde_json::Value::Object(mut entry)) = serde_json::from_str::<serde_json::Value>(line) else { return line.to_string() };
+    let (Some(serde_json::Value::String(at)), Some(serde_json::Value::String(event))) = (entry.remove("at"), entry.remove("event")) else {
+        return line.to_string();
+    };
+    // `2026-12-23T11:47:28.4320258Z` → `2026-12-23 11:47:28Z`.
+    let at = match (at.get(..10), at.get(11..19)) {
+        (Some(day), Some(time)) => format!("{day} {time}Z"),
+        _ => at,
+    };
+    let facts: Vec<String> = entry
+        .into_iter()
+        .map(|(key, value)| match value {
+            serde_json::Value::String(text) => format!("{key}={text}"),
+            other => format!("{key}={other}"),
+        })
+        .collect();
+    if facts.is_empty() { format!("{at}  {event}") } else { format!("{at}  {event}  {}", facts.join(" ")) }
 }
 
 /// Whether `view` keeps `line`.
@@ -73,6 +108,7 @@ pub fn keeps(view: View, line: &str) -> bool {
         }
         View::Players => said.starts_with("LogNet: Join succeeded: ") || said.starts_with("LogNet: Player disconnected: "),
         View::Chat => said.starts_with("ChatWindow: "),
+        View::Journal => true,
         View::Mods => {
             said.starts_with("LogModManager: ") || said.starts_with("LogModController: ") || said.starts_with("LogPakFile: Display: Mounted ")
         }
@@ -162,6 +198,36 @@ mod tests {
             from = Some(piece.place);
         }
         assert_eq!(errors, 1000);
+        std::fs::remove_dir_all(path.parent().expect("dir")).expect("clean up");
+    }
+
+    #[test]
+    fn a_journal_entry_reads_as_one_line_and_anything_else_is_kept_as_it_is() {
+        let entry = r#"{"at":"2026-12-23T11:47:28.4320258Z","event":"update_check_done","found":false,"installed":"27518758","workshop_items":70}"#;
+        assert_eq!(journal_line(entry), "2026-12-23 11:47:28Z  update_check_done  found=false installed=27518758 workshop_items=70");
+        assert_eq!(journal_line(r#"{"at":"2026-12-23T11:47:24.3Z","event":"started"}"#), "2026-12-23 11:47:24Z  started");
+        assert_eq!(journal_line("not json"), "not json");
+        assert_eq!(journal_line(r#"{"event":"no time"}"#), r#"{"event":"no time"}"#);
+    }
+
+    #[test]
+    fn the_journal_view_starts_near_the_end_like_the_console() {
+        let path = scratch("sieve-journal");
+        let line = r#"{"at":"2026-12-23T11:47:24.3Z","event":"tick","n":1}"#.to_string() + "\n";
+        std::fs::write(&path, line.repeat(5000)).expect("write");
+        let mut lines = 0;
+        let mut from: Option<Place> = None;
+        loop {
+            let piece = read(&path, from.as_ref(), View::Journal).expect("read").expect("piece");
+            assert!(piece.text.lines().all(|shown| shown == "2026-12-23 11:47:24Z  tick  n=1"), "whole entries only");
+            lines += piece.text.lines().count();
+            if !piece.more {
+                break;
+            }
+            from = Some(piece.place);
+        }
+        let back = (logbook::FIRST_READ as usize) / line.len();
+        assert!(lines <= back && lines + 2 >= back, "{lines} of about {back}");
         std::fs::remove_dir_all(path.parent().expect("dir")).expect("clean up");
     }
 

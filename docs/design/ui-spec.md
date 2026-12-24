@@ -658,4 +658,9 @@ with a clear separation". The lines each view keeps are from `docs/evidence/cona
    read says so and why; it's never shown as an empty chat. **Only what's said to everyone is shown,
    never a private message** (the user: "Only Global and Local though, never private messages"):
    a ToT message with a recipient is dropped in the Overwatch.
-3. The journal as a log tab and the status bar facts are later pieces.
+3. **Journal** (user: "Go ahead with them", 12:10 UTC): a tab after Mods showing the Overwatch's
+   journal, every decision and its reason, one readable line each (time, event, `key=value` facts),
+   its last 160 KB then on, like the console.
+4. **The status strip carries the run's vitals** while a run is watched: the machine's load (all
+   cores), the server's CPU and memory with its peak, and its reads, writes and other I/O since it
+   started, all from the Overwatch's look at the process. Uptime stays the chip beside the state.

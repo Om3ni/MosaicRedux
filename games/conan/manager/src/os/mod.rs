@@ -13,6 +13,7 @@ pub mod clock;
 pub mod endpoint;
 pub mod file;
 pub mod job;
+pub mod load;
 pub mod memory;
 pub mod mutex;
 pub mod path;

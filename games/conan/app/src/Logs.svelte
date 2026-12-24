@@ -41,10 +41,11 @@
     players: { label: "Players", empty: "No one has joined or left in this run's log.", tip: "Players joining and leaving, from the start of the run" },
     chat: { label: "Chat", empty: "No game chat in this run's log.", tip: "The game's chat from the log, and ToT Chat from its own file" },
     mods: { label: "Mods", empty: "No mod lines in this run's log.", tip: "Mods mounting and their checks, from the start of the run" },
+    journal: { label: "Journal", empty: "Nothing journaled yet.", tip: "Every decision Mosaic's Overwatch made, and why" },
     steamcmd: { label: "SteamCMD", empty: "Idle: an update or a Workshop download streams SteamCMD's output here.", tip: "SteamCMD's own log" },
   };
   /** The pill's order: the console, its views, then SteamCMD. */
-  const ORDER: LogSource[] = ["server", "errors", "players", "chat", "mods", "steamcmd"];
+  const ORDER: LogSource[] = ["server", "errors", "players", "chat", "mods", "journal", "steamcmd"];
 
   let source = $state<LogSource>("server");
   let text = $state("");
@@ -141,12 +142,12 @@
       {/each}
     </div>
     <span class={spacer}></span>
-    {#if source !== "steamcmd" && path}<span class={hint} title={path}>{path.split("\\").pop()}</span>{/if}
+    {#if source !== "steamcmd" && source !== "journal" && path}<span class={hint} title={path}>{path.split("\\").pop()}</span>{/if}
     <Button size="sm" onclick={() => (text = "")}>Clear</Button>
   </div>
   {#if stopped}<p class={hint}>Reading stopped. Choose the source again to try once more.</p>{/if}
   {#if source === "chat"}<div class={consoleBar}><h3 class={consoleTitle}>Game chat</h3><span class={hint}>from the server log; local and global look the same there</span></div>{/if}
-  <pre class={logConsole} bind:this={shown}>{#if text !== ""}{text}{:else if source === "server" || source === "steamcmd" || caughtUp}{chosen.empty}{:else}Reading the log…{/if}</pre>
+  <pre class={logConsole} bind:this={shown}>{#if text !== ""}{text}{:else if source === "server" || source === "steamcmd" || source === "journal" || caughtUp}{chosen.empty}{:else}Reading the log…{/if}</pre>
   {#if source === "chat"}
     <div class={consoleBar}><h3 class={consoleTitle}>ToT Chat</h3><span class={hint}>from ToT's own file, oldest first; ToT keeps no times; private messages are never shown</span></div>
     {#if totStopped}<p class={hint}>Reading ToT Chat stopped. Choose Chat again to try once more.</p>{/if}
