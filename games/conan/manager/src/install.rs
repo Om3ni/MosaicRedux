@@ -61,6 +61,20 @@ impl Install {
         }
     }
 
+    /// A folder that will be an install once the server is downloaded into it: a readable folder,
+    /// with or without the stub. Only `slipway` calls this; everything else opens with `open`.
+    pub(crate) fn unbuilt(path: &Path) -> Result<Install> {
+        let unreadable = || format!("Can't read the folder {}", path.display());
+        let root = final_path(path).map_err(|error| error.recode(Code::InstallUnreadable, unreadable()))?;
+        let metadata = std::fs::metadata(&root).map_err(|error| {
+            Error::new(Code::InstallUnreadable, unreadable()).with("path", path.display()).with("io_error", error)
+        })?;
+        if !metadata.is_dir() {
+            return Err(Error::new(Code::NotAConanInstall, format!("{} is a file, not a folder", path.display())).with("path", path.display()));
+        }
+        Ok(Install { root })
+    }
+
     /// An install whose root the caller has already resolved to a final path.
     #[cfg(test)]
     pub(crate) fn at_final_path(root: PathBuf) -> Install {

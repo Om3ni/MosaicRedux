@@ -5,6 +5,7 @@ import type { AddWorkshopModParams } from "./AddWorkshopModParams";
 import type { AdoptLedgerParams } from "./AdoptLedgerParams";
 import type { AdoptParams } from "./AdoptParams";
 import type { Adopted } from "./Adopted";
+import type { Bearings } from "./Bearings";
 import type { BroadcastParams } from "./BroadcastParams";
 import type { CaptureParams } from "./CaptureParams";
 import type { Captured } from "./Captured";
@@ -229,6 +230,13 @@ search_workshop: Method<SearchWorkshopParams, WorkshopPage>,
  */
 update: Method<NoParams, UpdateRequested>, 
 /**
+ * Download the server into a laid install (`slipway`; `build-plan.md`, amendment of
+ * 2026-12-24): the update operation with the whole server as its plan, on the branch chosen
+ * when it was laid. Answers at once; its stages and outcome arrive as for `update`. Asked
+ * again after a failure, it resumes.
+ */
+provision: Method<NoParams, UpdateRequested>, 
+/**
  * Send one line to the server's RCON (`conan-rcon.md`): refused for a command that ends or
  * restarts the server, and for one that acts on the live world until `confirmed`. Answers
  * with the server's reply. Sent by the Overwatch, the one RCON client.
@@ -287,4 +295,9 @@ read_log: Method<ReadLogParams, LogPiece>,
  * What's been said in ToT Chat, which the server never logs (`scuttlebutt`): read from ToT's
  * own file, off the watch.
  */
-tot_chat: Method<NoParams, TotChat>, };
+tot_chat: Method<NoParams, TotChat>, 
+/**
+ * Where every part of the install is, and whether it's there, for Home's Setup box
+ * (`bearings`). Read off the watch.
+ */
+bearings: Method<NoParams, Bearings>, };

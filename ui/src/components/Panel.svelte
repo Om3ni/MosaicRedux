@@ -1,8 +1,10 @@
-<!-- A panel: the shared look's rounded card, with a head and, when it has one, a foot. -->
+<!-- A panel: the shared look's rounded card, with a head and, when it has one, a foot. A
+     collapsible one (`ui-spec.md`: a chevron before the title, for what is read rarely) opens and
+     closes from its whole head; whether it's open is the window's own memory. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
 
-  import { badge as badgeStyle, panel, panelBody, panelFoot, panelHead, panelIcon, panelTitle, panelTitleLink, spacer } from "../theme/base.css.ts";
+  import { badge as badgeStyle, panel, panelBody, panelChevron, panelChevronOpen, panelFoot, panelHead, panelHeadToggle, panelIcon, panelTitle, panelTitleLink, spacer } from "../theme/base.css.ts";
   import Icon, { type IconName } from "./Icon.svelte";
 
   type Props = {
@@ -19,12 +21,25 @@
     foot?: Snippet;
     /** The body without its padding, for content that draws its own edges (`InfoGrid`). */
     flush?: boolean;
+    /** Draws a chevron and lets the head open and close the panel. */
+    collapsible?: boolean;
+    open?: boolean;
+    /** A mono line at the head's right while closed: what's inside, in brief. */
+    closedNote?: string;
   };
 
-  let { title, icon, opentitle, badge, aside, children, foot, flush = false }: Props = $props();
+  let { title, icon, opentitle, badge, aside, children, foot, flush = false, collapsible = false, open = $bindable(true), closedNote }: Props = $props();
 </script>
 
 <section class={panel}>
+  {#if collapsible}
+    <button type="button" class={[panelHead, panelHeadToggle]} aria-expanded={open} onclick={() => (open = !open)}>
+      <Icon name="chevron" class={open ? panelChevronOpen : panelChevron} />
+      <h2 class={panelTitle}>{#if icon}<Icon name={icon} class={panelIcon} />{/if}{title}</h2>
+      <span class={spacer}></span>
+      {#if !open && closedNote}<span class={badgeStyle}>{closedNote}</span>{/if}
+    </button>
+  {:else}
   <header class={panelHead}>
     {#if opentitle}
       <h2 class={panelTitle}><button type="button" class={panelTitleLink} title={opentitle.title} onclick={opentitle.onopen}>{title}</button></h2>
@@ -35,7 +50,10 @@
     <span class={spacer}></span>
     {#if aside}{@render aside()}{/if}
   </header>
-  {#if flush}
+  {/if}
+  {#if collapsible && !open}
+    <!-- Closed: the head alone. -->
+  {:else if flush}
     {@render children()}
   {:else}
     <div class={panelBody}>{@render children()}</div>

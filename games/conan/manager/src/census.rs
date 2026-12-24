@@ -2,7 +2,7 @@
 //! never by its name. `take` observes the machine; `classify` is the pure rule.
 
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 use crate::identity::{CreationTime, ProcessIdentity};
@@ -132,6 +132,20 @@ pub fn take(install: &Install) -> Result<Census<Process>> {
     Ok(classify(install, observed))
 }
 
+/// Whether a file lies in an install a Conan server may be running from (`build-plan.md`,
+/// amendment of 2026-12-24, item 6): the nearest folder above it that is an install, by its
+/// stub, and that install's census. A file in no install is in no server's hands.
+pub fn file_in_use(file: &Path) -> Result<bool> {
+    for folder in file.ancestors().skip(1) {
+        match Install::open(folder) {
+            Ok(install) => return world_occupied(&install),
+            Err(error) if error.code() == crate::error::Code::NotAConanInstall => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(false)
+}
+
 /// Takes the census for `Census::world_occupied` alone.
 pub fn world_occupied(install: &Install) -> Result<bool> {
     Ok(take(install)?.world_occupied())
@@ -234,4 +248,13 @@ mod tests {
         let reporter = install.root().join(r"Engine\Binaries\Win64\CrashReportClient.exe");
         assert!(!occupied(vec![located(300, 1, reporter, 10), blind(4, "System")]));
     }
+
+    #[test]
+    fn a_file_in_no_install_is_in_no_server_s_hands() {
+        let folder = std::env::temp_dir().join(format!("mosaic-census-loose-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        assert!(!file_in_use(&folder.join("live.db")).expect("look"));
+        std::fs::remove_dir_all(folder).expect("clean up");
+    }
+
 }

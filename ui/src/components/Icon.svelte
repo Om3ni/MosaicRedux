@@ -2,7 +2,7 @@
      amendment of 2026-11-19, item 6). Inline SVG, so no icon library is needed. Its colour is the
      text's around it. -->
 <script lang="ts" module>
-  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add" | "update" | "hazard" | "clock" | "network" | "search";
+  export type IconName = "home" | "mods" | "saves" | "logs" | "rcon" | "settings" | "deploy" | "start" | "stop" | "restart" | "copy" | "show" | "hide" | "remove" | "grip" | "add" | "update" | "hazard" | "clock" | "network" | "search" | "chevron" | "folder";
 </script>
 
 <script lang="ts">
@@ -24,6 +24,10 @@
     <rect x="3" y="4" width="18" height="16" rx="2" /><path d="m7 9 3 3-3 3" /><path d="M13 15h4" />
   {:else if name === "settings"}
     <path d="M20 7h-7" /><path d="M6 7H4" /><circle cx="9" cy="7" r="2" /><path d="M20 17h-3" /><path d="M10 17H4" /><circle cx="14" cy="17" r="2" />
+  {:else if name === "chevron"}
+    <path d="m9 18 6-6-6-6" />
+  {:else if name === "folder"}
+    <path d="M3 7h6l2 2h10v9a2 2 0 0 1-2 2H3z" />
   {:else if name === "search"}
     <circle cx="11" cy="11" r="7" /><path d="m21 21-4-4" />
   {:else if name === "deploy"}

@@ -54,6 +54,13 @@ pub enum Code {
     SlotNameInvalid,
     /// No slot, or none of Conan's backups, by that name.
     NoSuchSlot,
+    /// A new install's folder already holds files; a fresh install never lands on top of them.
+    FolderNotEmpty,
+    /// A world named by path that a mount can't read: not absolute, not a `.db` file, missing,
+    /// or this install's own world.
+    WorldPathInvalid,
+    /// A world named by path belongs to an install a Conan server is running from.
+    SourceInUse,
     /// There's no world to capture.
     NoWorld,
     /// A server from the install may have the world open, or it changed while it was copied.
@@ -85,6 +92,9 @@ impl Code {
             Code::SlotExists => "slot_exists",
             Code::SlotNameInvalid => "slot_name_invalid",
             Code::NoSuchSlot => "no_such_slot",
+            Code::WorldPathInvalid => "world_path_invalid",
+            Code::FolderNotEmpty => "folder_not_empty",
+            Code::SourceInUse => "source_in_use",
             Code::NoWorld => "no_world",
             Code::WorldInUse => "world_in_use",
             Code::OsCall => "os_call",

@@ -17,6 +17,12 @@ conan_backup: string | null,
  */
 archived: string | null, 
 /**
+ * A world file anywhere on the machine, by its absolute path: a `.db` that isn't this
+ * install's world, in no install a server runs from. Only read; its build is unknown, so
+ * `accept_other_build` is needed (`build-plan.md`, amendment of 2026-12-24).
+ */
+path: string | null, 
+/**
  * Go ahead although the world being replaced fails, or can't be given, its check. It's
  * kept in its slot, marked (saves amendment of 2026-11-18, item 2).
  */

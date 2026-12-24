@@ -17,6 +17,8 @@ use crate::{picker, summons};
 
 /// The code a roster lookup fails with when the window names an install the records don't.
 pub const UNKNOWN_INSTALL: &str = "unknown_install";
+/// A new install's branch that isn't one of the two Conan has.
+pub const UNKNOWN_BRANCH: &str = "unknown_branch";
 
 /// Whether an install's folder is where its records say.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -81,7 +83,9 @@ pub fn find(id: &str) -> Result<Install, WireError> {
     let known = roster.installs.iter().find(|known| known.id == id).ok_or_else(|| {
         WireError::new(UNKNOWN_INSTALL, "No Overwatch's records name that install").with("id", id)
     })?;
-    Install::open(Path::new(&known.install)).map_err(|error| error.wire().clone())
+    // A laid install, still waiting for its server, is found as any other (`slipway`).
+    let root = quarters::root().map_err(|error| error.wire().clone())?;
+    conan_dlo::slipway::open(&root, Path::new(&known.install)).map_err(|error| error.wire().clone())
 }
 
 #[tauri::command]
@@ -98,6 +102,24 @@ pub async fn add_install(app: AppHandle) -> Result<Option<String>, WireError> {
     };
     let install = Install::open(&path).map_err(|error| error.wire().clone())?;
     summons::summon(&install).await?;
+    Ok(Some(install.id()))
+}
+
+/// Asks for an empty folder for a new server, then starts an Overwatch that lays it on `branch`
+/// (`build-plan.md`, amendment of 2026-12-24): the Overwatch checks the folder and keeps records
+/// for it from then on; the download is asked of it next. Returns the new install's id, or nothing
+/// when the picker was closed.
+#[tauri::command]
+pub async fn new_install(app: AppHandle, branch: String) -> Result<Option<String>, WireError> {
+    if !["enhanced", "legacy"].contains(&branch.as_str()) {
+        return Err(WireError::new(UNKNOWN_BRANCH, "The branch is enhanced or legacy").with("branch", &branch));
+    }
+    let Some(path) = picker::folder(&app, "Choose an empty folder for the new server").await? else {
+        return Ok(None);
+    };
+    summons::lay(&path, &branch).await?;
+    let root = quarters::root().map_err(|error| error.wire().clone())?;
+    let install = conan_dlo::slipway::open(&root, &path).map_err(|error| error.wire().clone())?;
     Ok(Some(install.id()))
 }
 

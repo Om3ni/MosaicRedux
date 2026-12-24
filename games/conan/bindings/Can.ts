@@ -35,6 +35,11 @@ mount: Permission, wipe: Permission,
  */
 update: Permission, 
 /**
+ * Download the server into a laid install: only while it waits for it, and nothing is
+ * under way.
+ */
+provision: Permission, 
+/**
  * An RCON line: RCON on, the server Running, not locked out. Each line's own refusals are
  * the command's.
  */

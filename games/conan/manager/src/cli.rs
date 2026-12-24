@@ -11,7 +11,6 @@ use serde_json::{Value, json};
 
 use crate::daemon;
 use crate::error::{Code, Error, Result};
-use crate::install::Install;
 
 pub const USAGE: &str = "\
 Usage: DLO status --install <folder>
@@ -23,11 +22,12 @@ Usage: DLO status --install <folder>
        DLO preflight --install <folder>
        DLO restart --install <folder>
        DLO op-status --install <folder> --op-id <id>
-       DLO serve --install <folder>
+       DLO serve --install <folder> [--lay enhanced|legacy]
        DLO slots --install <folder>
+       DLO provision --install <folder>
        DLO capture --install <folder> --name <slot name>
        DLO delete-slot --install <folder> --name <slot name>
-       DLO mount --install <folder> (--slot <name> | --conan-backup <file> | --archived <file>)
+       DLO mount --install <folder> (--slot <name> | --conan-backup <file> | --archived <file> | --path <world.db>)
                  [--accept-damaged-world] [--accept-damaged-source] [--accept-other-build]
        DLO wipe --install <folder> [--delete-rolling-backups] [--accept-damaged-world]
        DLO set-mod-list --install <folder> --base <base> --list <file>
@@ -50,6 +50,10 @@ Usage: DLO status --install <folder>
               Doesn't touch the server. Prints one line of JSON on stdout:
               {\"serving\":{…,\"pipe\":…}} once clients can connect, or
               {\"refused\":{\"code\":…,\"params\":…,\"message\":…}}.
+              --lay sets up a new server's folder first: it must be empty or not
+              exist yet; the server is downloaded into it on the branch named when
+              the Overwatch is asked to (provision). A laid folder is served without
+              Conan in it until the download lands.
   status      Print the running Overwatch's current snapshot as JSON. Requires serve.
   adopt       Ask the Overwatch to adopt the Foreign server identified by the PID and
               creation time printed in status. Requires serve.
@@ -89,14 +93,18 @@ Usage: DLO status --install <folder>
   op-status   Ask the Overwatch where an operation stands, by the op_id a start,
               stop or restart answered with: its record while it's under way, or
               its outcome once it has ended. Prints it as JSON. Requires serve.
+  provision   Download the server into a folder laid with serve --lay, on the branch
+              named there. Answers at once with its op_id; status shows it. Asked
+              again after a failure, it resumes. Requires serve.
   slots       List the hold, <install>\\Mosaic-Backups: every slot, newest first, any
               staging folder an interruption left, and Conan's own backups. Reads
               only. Requires serve.
   capture     Copy the world into a new slot with that name; the world stays where
               it is. Only while nothing runs from the install. Requires serve.
   delete-slot Delete a slot, or a staging folder slots listed. Requires serve.
-  mount       Put a slot, one of Conan's backups in ConanSandbox\\Saved, or an archived
-              copy of one (slots lists them), in place as the world. The source and the world are checked first, and the
+  mount       Put a slot, one of Conan's backups in ConanSandbox\\Saved, an archived
+              copy of one (slots lists them), or a world file anywhere (--path, only
+              read; its build is unknown), in place as the world. The source and the world are checked first, and the
               world is moved into a new slot before the source goes in. A source or
               world that fails its check, or a source from another server build, is
               refused unless its --accept- switch says otherwise. Only while nothing
@@ -174,8 +182,9 @@ pub enum Command {
     Preflight { install: PathBuf },
     Restart { install: PathBuf },
     OpStatus { install: PathBuf, op_id: String },
-    Serve { install: PathBuf },
+    Serve { install: PathBuf, lay: Option<crate::standing_orders::Branch> },
     Slots { install: PathBuf },
+    Provision { install: PathBuf },
     Capture { install: PathBuf, name: String },
     DeleteSlot { install: PathBuf, name: String },
     Mount { install: PathBuf, params: Value },
@@ -220,8 +229,18 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             let (install, op_id) = op_arguments(args)?;
             Ok(Command::OpStatus { install, op_id })
         }
-        Some(word) if word == "serve" => Ok(Command::Serve { install: install_argument("serve", args)? }),
+        Some(word) if word == "serve" => {
+            let given = HoldArguments::parse("serve", args, &["--lay"], &[])?;
+            let lay = match given.values.get("--lay").map(String::as_str) {
+                None => None,
+                Some("enhanced") => Some(crate::standing_orders::Branch::Enhanced),
+                Some("legacy") => Some(crate::standing_orders::Branch::Legacy),
+                Some(other) => return Err(usage(format!("--lay takes enhanced or legacy, not {other}"))),
+            };
+            Ok(Command::Serve { install: given.install, lay })
+        }
         Some(word) if word == "slots" => Ok(Command::Slots { install: install_argument("slots", args)? }),
+        Some(word) if word == "provision" => Ok(Command::Provision { install: install_argument("provision", args)? }),
         Some(word) if word == "capture" || word == "delete-slot" => {
             let command = word.to_string_lossy().into_owned();
             let given = HoldArguments::parse(&command, args, &["--name"], &[])?;
@@ -229,15 +248,16 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             Ok(if command == "capture" { Command::Capture { install, name } } else { Command::DeleteSlot { install, name } })
         }
         Some(word) if word == "mount" => {
-            let given = HoldArguments::parse("mount", args, &["--slot", "--conan-backup", "--archived"], &["--accept-damaged-world", "--accept-damaged-source", "--accept-other-build"])?;
-            let (slot, backup, archived) = (given.values.get("--slot"), given.values.get("--conan-backup"), given.values.get("--archived"));
-            if [slot, backup, archived].iter().filter(|source| source.is_some()).count() != 1 {
-                return Err(usage("mount needs exactly one of --slot <name>, --conan-backup <file> and --archived <file>"));
+            let given = HoldArguments::parse("mount", args, &["--slot", "--conan-backup", "--archived", "--path"], &["--accept-damaged-world", "--accept-damaged-source", "--accept-other-build"])?;
+            let (slot, backup, archived, path) = (given.values.get("--slot"), given.values.get("--conan-backup"), given.values.get("--archived"), given.values.get("--path"));
+            if [slot, backup, archived, path].iter().filter(|source| source.is_some()).count() != 1 {
+                return Err(usage("mount needs exactly one of --slot <name>, --conan-backup <file>, --archived <file> and --path <world.db>"));
             }
             let params = json!({
                 "slot": slot,
                 "conan_backup": backup,
                 "archived": archived,
+                "path": path,
                 "accept_damaged_world": given.switched("--accept-damaged-world"),
                 "accept_damaged_source": given.switched("--accept-damaged-source"),
                 "accept_other_build": given.switched("--accept-other-build"),
@@ -516,6 +536,10 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             print_json(&status)?;
             Ok(ExitCode::SUCCESS)
         }
+        Command::Provision { install } => {
+            print_json(&ask(&install, "provision", json!({}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Slots { install } => {
             print_json(&ask(&install, "slots", Value::Null)?)?;
             Ok(ExitCode::SUCCESS)
@@ -641,11 +665,15 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
             print_json(&ask(&install, "set_rcon", json!({"enabled": enabled, "password": password}))?)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Serve { install } => {
+        Command::Serve { install, lay } => {
             // One report on stdout, serving or refused (`daemon::StartReport`); logging goes to
             // stderr and the memoir.
             let mut announced = false;
-            let served = Install::open(&install).and_then(|install| {
+            let opened = crate::quarters::root().and_then(|root| match lay {
+                Some(branch) => crate::slipway::lay(&root, &install, branch).map(|(install, _)| install),
+                None => crate::slipway::open(&root, &install),
+            });
+            let served = opened.and_then(|install| {
                 daemon::run(&install, |pipe| {
                     announced = true;
                     daemon::StartReport::Serving {
@@ -802,7 +830,8 @@ fn converse<F, T>(path: &std::path::Path, talk: impl FnOnce(Client) -> F) -> std
 where
     F: std::future::Future<Output = std::result::Result<T, ConduitError>>,
 {
-    let install = Install::open(path).map_err(CliError::Local)?;
+    // A laid install, still waiting for its server, is talked to as any other.
+    let install = crate::quarters::root().and_then(|root| crate::slipway::open(&root, path)).map_err(CliError::Local)?;
     let pipe = install.overwatch_pipe_name().map_err(CliError::Local)?;
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|error| {
         CliError::Local(Error::new(Code::OsCall, format!("Can't start the CLI's runtime: {error}")))
@@ -878,7 +907,7 @@ mod tests {
         let Command::Mount { params, .. } = parse(args(&["mount", "--install", "a", "--conan-backup", "game_0_backup_1.db", "--accept-other-build"])).expect("parse") else {
             panic!("a mount");
         };
-        assert_eq!(params, json!({"slot": null, "conan_backup": "game_0_backup_1.db", "archived": null, "accept_damaged_world": false, "accept_damaged_source": false, "accept_other_build": true}));
+        assert_eq!(params, json!({"slot": null, "conan_backup": "game_0_backup_1.db", "archived": null, "path": null, "accept_damaged_world": false, "accept_damaged_source": false, "accept_other_build": true}));
         let Command::Wipe { params, .. } = parse(args(&["wipe", "--install", "a", "--delete-rolling-backups"])).expect("parse") else { panic!("a wipe") };
         assert_eq!(params, json!({"delete_rolling_backups": true, "accept_damaged_world": false}));
         for bad in [

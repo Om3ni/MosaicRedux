@@ -2,7 +2,9 @@
 //! (`conan-mods.md`, amendment of 2026-11-21, item 2), and a mod's file shown in its folder in
 //! Explorer (the user, 2026-11-21). The window sends only an item's id or a line's path; the
 //! address is built here from the id's digits, and a path is shown only when it's an existing
-//! `.pak` file. Nothing is run from either: Windows' shell hands the address to the default browser
+//! `.pak` file. And one of the Setup box's places shown in its folder (user, 2026-12-24): the window
+//! sends the install's id and the place's name only; the path is charted here by the Overwatch's
+//! own `bearings`, so no path from the window is ever opened. Nothing is run from any of them: Windows' shell hands the address to the default browser
 //! and the folder to Explorer (`conan_dlo::os::shell`).
 
 use std::path::Path;
@@ -36,11 +38,29 @@ pub fn show_mod_file(path: String) -> Result<(), WireError> {
     conan_dlo::os::shell::show_in_folder(file).map_err(|error| WireError::new(code::EXPLORER_UNAVAILABLE, format!("Its folder couldn't be opened: {}", error.message())))
 }
 
+/// Where Explorer goes for a place: the place itself, selected in its folder, when it's there;
+/// else the nearest folder above it that is, selected in its own. None when nothing on the way is.
+fn nearest_shown(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|step| step.is_absolute() && step.exists() && step.parent().is_some())
+}
+
+/// Shows one of the Setup box's places in Explorer, by the install and the place's name.
+#[tauri::command]
+pub fn show_place(install: String, place: String) -> Result<(), WireError> {
+    let opened = crate::roster::find(&install)?;
+    let quarters = conan_dlo::quarters::Quarters::open(&opened).map_err(|error| error.wire().clone())?;
+    let chart = conan_dlo::bearings::chart(&opened, &quarters);
+    let bearing = chart.iter().find(|bearing| bearing.name == place).ok_or_else(|| WireError::new(code::NOT_A_PLACE, "The Setup box has no place by that name").with("place", &place))?;
+    let shown = nearest_shown(&bearing.path).ok_or_else(|| WireError::new(code::NOT_A_PLACE, "Nothing on the way to that place exists").with("path", bearing.path.display()))?;
+    conan_dlo::os::shell::show_in_folder(shown).map_err(|error| WireError::new(code::EXPLORER_UNAVAILABLE, format!("Its folder couldn't be opened: {}", error.message())))
+}
+
 mod code {
     pub const NOT_A_WORKSHOP_ID: &str = "not_a_workshop_id";
     pub const BROWSER_UNAVAILABLE: &str = "browser_unavailable";
     pub const NOT_A_MOD_FILE: &str = "not_a_mod_file";
     pub const EXPLORER_UNAVAILABLE: &str = "explorer_unavailable";
+    pub const NOT_A_PLACE: &str = "not_a_place";
 }
 
 #[cfg(test)]
@@ -53,6 +73,17 @@ mod tests {
         assert_eq!(super::page("86419&x=1"), None);
         assert_eq!(super::page("https://evil.example"), None);
         assert_eq!(super::page(""), None);
+    }
+
+    #[test]
+    fn a_missing_place_is_shown_by_the_nearest_folder_above_it_that_exists() {
+        let folder = std::env::temp_dir().join(format!("mosaic-signpost-place-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("folder");
+        let world = folder.join("game_0.db");
+        assert_eq!(super::nearest_shown(&world.join("not").join("here")), Some(folder.as_path()));
+        std::fs::write(&world, b"").expect("world");
+        assert_eq!(super::nearest_shown(&world), Some(world.as_path()), "a place that's there is itself selected");
+        std::fs::remove_dir_all(folder).expect("clean up");
     }
 
     #[test]

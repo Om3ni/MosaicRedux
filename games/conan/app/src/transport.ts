@@ -47,16 +47,28 @@ export function installs(): Promise<Roster> {
 }
 
 /** The shell's pickers: `install` asks for a folder and starts its Overwatch, answering the new
- * install's id; `pak` asks for a mod's `.pak`, answering its path, which the Overwatch checks when
- * the list is set. Null when the picker was closed. */
-export function choose(what: "install" | "pak"): Promise<string | null> {
-  return invoke<string | null>(what === "install" ? "add_install" : "pick_pak");
+ * install's id; `pak` asks for a mod's `.pak`, and `world` for a world file to mount, each
+ * answering its path, which the Overwatch checks when it's used. Null when the picker was closed. */
+export function choose(what: "install" | "pak" | "world"): Promise<string | null> {
+  return what === "install" ? invoke<string | null>("add_install") : invoke<string | null>("pick_file", { wanted: what });
 }
 
 /** Opens a Workshop item's page in the person's own browser (the shell's signpost): only the
  * id is sent; the address is built there. */
 export function openWorkshopPage(id: string): Promise<void> {
   return invoke<void>("open_workshop_page", { id });
+}
+
+/** Asks for an empty folder and lays it as a new install on `branch`, starting its Overwatch:
+ * answers the new install's id, or null when the picker was closed. */
+export function newInstall(branch: "enhanced" | "legacy"): Promise<string | null> {
+  return invoke<string | null>("new_install", { branch });
+}
+
+/** Shows one of the Setup box's places in Explorer, by the install's id and the place's name: the
+ * shell charts the path itself, so the window never names one. */
+export function showPlace(install: string, place: string): Promise<void> {
+  return invoke<void>("show_place", { install, place });
 }
 
 /** Shows a mod's `.pak` selected in its folder in Explorer; the shell opens only an existing `.pak`. */

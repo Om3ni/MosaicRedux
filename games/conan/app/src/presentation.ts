@@ -2,8 +2,10 @@
 // the state is, and what it allows, comes from the Overwatch (`CLAUDE.md` §6.4).
 
 import { bytes } from "@mosaic/ui/format.ts";
+import type { TagItem } from "@mosaic/ui/components/Tag.svelte";
 import type { Tone } from "@mosaic/ui/theme/tones.ts";
 
+import type { BearingFacts } from "../../bindings/BearingFacts";
 import type { Branch } from "../../bindings/Branch";
 import type { BuildFacts } from "../../bindings/BuildFacts";
 import type { CapabilityFacts } from "../../bindings/CapabilityFacts";
@@ -32,6 +34,8 @@ export function stateLook(state: State): Look {
       return { tone: "quiet", label: "Stopped", pulsing: false };
     case "foreign":
       return { tone: "info", label: "Foreign", pulsing: false };
+    case "not_installed":
+      return { tone: "warn", label: "Not installed", pulsing: false };
     case "unknown":
       // Unknown is never Stopped: it asks to be looked at.
       return { tone: "warn", label: "Unknown", pulsing: false };
@@ -142,4 +146,30 @@ export function vitalsStrip(metrics: MetricsFacts): string[] {
     parts.push(`${count(metrics.io.read_ops)} reads (${bytes(metrics.io.read_bytes)}), ${count(metrics.io.write_ops)} writes (${bytes(metrics.io.write_bytes)}), ${count(metrics.io.other_ops)} other (${bytes(metrics.io.other_bytes)})`);
   }
   return parts;
+}
+
+/** A Setup box path's tag: there, missing, or not looked at, with why on hover. */
+export function bearingTag(place: BearingFacts): TagItem {
+  switch (place.found) {
+    case "present":
+      return { text: "found", tone: "ok", mark: "✓" };
+    case "absent":
+      return { text: "missing", tone: "warn", mark: "⚠" };
+    case "unreadable":
+      return { text: "can't be read", tone: "danger", mark: "⚠", title: place.problem ?? undefined };
+  }
+}
+
+/** What a mount from a path does, said in its confirm (`build-plan.md`, amendment of 2026-12-24,
+ * items 5 to 7). */
+export function mountPathWords(path: string): string {
+  return `The world at ${path} is copied in as this install's world. That file is only read; the server's identity (serveruid.txt) never comes along. This install's world is moved into a slot first. Its server build isn't known, so it may be from another one. If it comes from a server with mods this install doesn't have, what Conan does with their items at the first start isn't known; the file there and the slot both stay as they are. The source is checked before it goes in: a passing check means the file is sound, not that it holds the world you want.`;
+}
+
+/** What a wipe does, said in its confirm (`conan-saves.md` §5). */
+export function wipeWords(alsoBackups: boolean): string {
+  const backups = alsoBackups
+    ? " Conan's rolling backups are deleted after the world is in its slot; its upgrade snapshot is kept."
+    : " Conan's rolling backups are kept.";
+  return `The world is moved into a new slot, from which it can be mounted again, and a fresh world is made at the next start.${backups} The server must be stopped; the Overwatch refuses otherwise.`;
 }

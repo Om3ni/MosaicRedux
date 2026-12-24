@@ -85,6 +85,9 @@ impl<'w> Texts<'w> {
 impl Watchkeeper {
     /// Whether a setting may be saved now (written or queued): the ledger and the waybill read.
     pub(super) fn may_set_settings(&self) -> std::result::Result<(), &'static str> {
+        if self.unbuilt() {
+            return Err(code::NOT_INSTALLED);
+        }
         super::ledger_fine(&self.ledger)?;
         waybill::read(&self.quarters).map(|_| ()).map_err(|_| code::SETTINGS_UNREADABLE)
     }

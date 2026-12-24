@@ -44,7 +44,9 @@ pub enum Decision {
 }
 
 /// Decides the update stage. `lines`: the Workshop ids of `modlist.txt`'s lines, in order.
-pub fn decide(installed: Option<&ServerBuild>, lines: &[String], installed_items: &[WorkshopItem], survey: &Survey) -> Decision {
+/// `fresh`: the install is laid and has no server yet, so the branch's latest build is downloaded
+/// whatever the manifest says (`build-plan.md`, amendment of 2026-12-24).
+pub fn decide(installed: Option<&ServerBuild>, lines: &[String], installed_items: &[WorkshopItem], survey: &Survey, fresh: bool) -> Decision {
     let latest = match &survey.server_latest {
         Ok(latest) => latest,
         Err(why) => return Decision::CheckFailed(format!("the server check failed: {why}")),
@@ -54,7 +56,7 @@ pub fn decide(installed: Option<&ServerBuild>, lines: &[String], installed_items
         Err(why) => return Decision::CheckFailed(format!("the Workshop check failed: {why}")),
     };
     // An install Steam's manifest doesn't record isn't compared, and isn't updated.
-    let server = installed.filter(|have| &have.build != latest).map(|_| latest.clone());
+    let server = if fresh { Some(latest.clone()) } else { installed.filter(|have| &have.build != latest).map(|_| latest.clone()) };
     let mut plan = Plan { found: server.is_some(), server, workshop: Vec::new(), expected: Vec::new(), warnings: Vec::new() };
     for id in lines {
         let Some(content) = published.iter().find(|item| &item.id == id).and_then(|item| item.content.clone()) else {
@@ -115,7 +117,7 @@ mod tests {
 
     #[test]
     fn nothing_new_still_validates_every_workshop_line_without_a_snapshot() {
-        let decision = decide(Some(&build("100")), &LINES(), &[item("11", "a"), item("22", "b")], &survey("100", vec![published("11", Some("a")), published("22", Some("b"))]));
+        let decision = decide(Some(&build("100")), &LINES(), &[item("11", "a"), item("22", "b")], &survey("100", vec![published("11", Some("a")), published("22", Some("b"))]), false);
         let Decision::Run(plan) = decision else { panic!("validate runs: {decision:?}") };
         assert_eq!(plan.server, None);
         assert_eq!(plan.workshop, LINES());
@@ -124,30 +126,38 @@ mod tests {
 
     #[test]
     fn a_newer_build_or_changed_or_missing_content_is_found() {
-        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[item("11", "a"), item("22", "b")], &survey("101", vec![published("11", Some("a")), published("22", Some("b"))])) else { panic!() };
+        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[item("11", "a"), item("22", "b")], &survey("101", vec![published("11", Some("a")), published("22", Some("b"))]), false) else { panic!() };
         assert_eq!((plan.server.as_deref(), plan.found), (Some("101"), true));
-        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[item("11", "a")], &survey("100", vec![published("11", Some("a")), published("22", Some("c"))])) else { panic!() };
+        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[item("11", "a")], &survey("100", vec![published("11", Some("a")), published("22", Some("c"))]), false) else { panic!() };
         assert!(plan.found, "item 22 missing");
         assert_eq!(plan.expected, vec![("11".into(), "a".into()), ("22".into(), "c".into())]);
     }
 
     #[test]
     fn an_item_steam_lacks_is_a_warning_and_a_failed_check_lets_the_start_go_ahead() {
-        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[item("11", "a")], &survey("100", vec![published("11", Some("a")), published("22", None)])) else { panic!() };
+        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[item("11", "a")], &survey("100", vec![published("11", Some("a")), published("22", None)]), false) else { panic!() };
         assert_eq!(plan.workshop, vec!["11".to_string()]);
         assert_eq!(plan.warnings.len(), 1);
         let failed = Survey { server_latest: Err("no answer".into()), workshop: Ok(Vec::new()) };
-        assert!(matches!(decide(Some(&build("100")), &LINES(), &[], &failed), Decision::CheckFailed(_)));
+        assert!(matches!(decide(Some(&build("100")), &LINES(), &[], &failed, false), Decision::CheckFailed(_)));
         let failed = Survey { server_latest: Ok("100".into()), workshop: Err("busy".into()) };
-        assert!(matches!(decide(Some(&build("100")), &LINES(), &[], &failed), Decision::CheckFailed(_)));
-        assert_eq!(decide(Some(&build("100")), &[], &[], &survey("100", Vec::new())), Decision::Nothing);
-        let Decision::Run(plan) = decide(None, &LINES(), &[], &survey("100", vec![published("11", Some("a")), published("22", Some("b"))])) else { panic!() };
+        assert!(matches!(decide(Some(&build("100")), &LINES(), &[], &failed, false), Decision::CheckFailed(_)));
+        assert_eq!(decide(Some(&build("100")), &[], &[], &survey("100", Vec::new()), false), Decision::Nothing);
+        let Decision::Run(plan) = decide(None, &LINES(), &[], &survey("100", vec![published("11", Some("a")), published("22", Some("b"))]), false) else { panic!() };
         assert_eq!(plan.server, None, "an install Steam didn't make isn't updated");
     }
 
     #[test]
+    fn a_laid_install_downloads_the_whole_server_whatever_its_manifest_says() {
+        let Decision::Run(plan) = decide(None, &[], &[], &survey("100", Vec::new()), true) else { panic!("a fresh install runs") };
+        assert_eq!((plan.server.as_deref(), plan.found), (Some("100"), true));
+        assert_eq!(verify(&plan, None, &[]).expect_err("nothing there yet").len(), 1);
+        assert_eq!(verify(&plan, Some(&build("100")), &[]), Ok(()));
+    }
+
+    #[test]
     fn only_the_manifests_say_whether_it_worked() {
-        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[], &survey("101", vec![published("11", Some("a")), published("22", Some("b"))])) else { panic!() };
+        let Decision::Run(plan) = decide(Some(&build("100")), &LINES(), &[], &survey("101", vec![published("11", Some("a")), published("22", Some("b"))]), false) else { panic!() };
         assert_eq!(verify(&plan, Some(&build("101")), &[item("11", "a"), item("22", "b")]), Ok(()));
         let wrong = verify(&plan, Some(&build("100")), &[item("11", "a")]).expect_err("not done");
         assert_eq!(wrong.len(), 2, "{wrong:?}");

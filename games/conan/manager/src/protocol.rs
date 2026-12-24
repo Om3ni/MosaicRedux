@@ -132,6 +132,11 @@ pub struct Methods {
     /// amendment of 2026-11-21): the start's update stage alone. Answers at once with its
     /// `op_id`; its stages arrive as `op_progress`, its outcome as `op_done`.
     pub update: Method<NoParams, UpdateRequested>,
+    /// Download the server into a laid install (`slipway`; `build-plan.md`, amendment of
+    /// 2026-12-24): the update operation with the whole server as its plan, on the branch chosen
+    /// when it was laid. Answers at once; its stages and outcome arrive as for `update`. Asked
+    /// again after a failure, it resumes.
+    pub provision: Method<NoParams, UpdateRequested>,
     /// Send one line to the server's RCON (`conan-rcon.md`): refused for a command that ends or
     /// restarts the server, and for one that acts on the live world until `confirmed`. Answers
     /// with the server's reply. Sent by the Overwatch, the one RCON client.
@@ -168,6 +173,9 @@ pub struct Methods {
     /// What's been said in ToT Chat, which the server never logs (`scuttlebutt`): read from ToT's
     /// own file, off the watch.
     pub tot_chat: Method<NoParams, TotChat>,
+    /// Where every part of the install is, and whether it's there, for Home's Setup box
+    /// (`bearings`). Read off the watch.
+    pub bearings: Method<NoParams, Bearings>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -727,6 +735,7 @@ pub const METHODS: Methods = Methods {
     forget_steam_key: Method::NEW,
     search_workshop: Method::NEW,
     update: Method::NEW,
+    provision: Method::NEW,
     rcon_command: Method::NEW,
     broadcast: Method::NEW,
     rcon_history: Method::NEW,
@@ -739,6 +748,7 @@ pub const METHODS: Methods = Methods {
     save_raw_file: Method::NEW,
     read_log: Method::NEW,
     tot_chat: Method::NEW,
+    bearings: Method::NEW,
 };
 
 /// The codes this Overwatch's methods and `can` flags add to the conduit's.
@@ -815,6 +825,10 @@ pub mod code {
     pub const NO_STEAM_KEY: &str = "no_steam_key";
     /// An update is under way; a start, a mount or another update waits for it.
     pub const UPDATING: &str = "updating";
+    /// The install is laid and its server isn't downloaded yet: only `provision` is allowed.
+    pub const NOT_INSTALLED: &str = "not_installed";
+    /// The server is already in the install; `provision` is only for a laid one.
+    pub const INSTALLED: &str = "installed";
     /// The install wasn't made by SteamCMD (no Steam manifest), so there's nothing to update
     /// against.
     pub const NOT_STEAM_INSTALL: &str = "not_steam_install";
@@ -853,6 +867,8 @@ pub mod code {
     /// The source was saved under another server build, or one that isn't known, or the
     /// installed build isn't known; `accept_other_build` mounts it anyway (saves §4.2).
     pub const OTHER_BUILD: &str = "other_build";
+    // `world_path_invalid` and `source_in_use` are the Overwatch's own error codes (`error::Code`):
+    // a path a mount can't read, and one in an install a server runs from.
     /// The slot, or staging folder, belongs to a mount or wipe on record.
     pub const SLOT_IN_USE: &str = "slot_in_use";
     /// No scuttle's restore offer is open.
@@ -1543,6 +1559,9 @@ pub enum State {
     /// A server runs that this Overwatch didn't start or can't verify. Never touched without a
     /// decision (Adopt).
     Foreign,
+    /// The install was laid for a new server and its server isn't downloaded yet (`slipway`):
+    /// nothing can run from it until `provision` has put it there.
+    NotInstalled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
@@ -1867,6 +1886,9 @@ pub struct Can {
     /// The Update button: only while nothing runs from the install, and only for an install
     /// Steam's manifest records.
     pub update: Permission,
+    /// Download the server into a laid install: only while it waits for it, and nothing is
+    /// under way.
+    pub provision: Permission,
     /// An RCON line: RCON on, the server Running, not locked out. Each line's own refusals are
     /// the command's.
     pub rcon_command: Permission,
@@ -2015,6 +2037,11 @@ pub struct MountParams {
     /// An archived copy of one of Conan's backups, by its archived name, as `slots` listed it.
     #[serde(default)]
     pub archived: Option<String>,
+    /// A world file anywhere on the machine, by its absolute path: a `.db` that isn't this
+    /// install's world, in no install a server runs from. Only read; its build is unknown, so
+    /// `accept_other_build` is needed (`build-plan.md`, amendment of 2026-12-24).
+    #[serde(default)]
+    pub path: Option<String>,
     /// Go ahead although the world being replaced fails, or can't be given, its check. It's
     /// kept in its slot, marked (saves amendment of 2026-11-18, item 2).
     #[serde(default)]
@@ -2263,6 +2290,7 @@ impl Snapshot {
                 mount: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 wipe: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 update: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                provision: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 rcon_command: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 broadcast: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 set_rcon: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
@@ -2316,6 +2344,10 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "update" => {
             let NoParams {} = METHODS.update.params(method, params)?;
             METHODS.update.result(method, orders.update().await?)
+        }
+        "provision" => {
+            let NoParams {} = METHODS.provision.params(method, params)?;
+            METHODS.provision.result(method, orders.provision().await?)
         }
         "rcon_command" => {
             let params = METHODS.rcon_command.params(method, params)?;
@@ -2391,6 +2423,25 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
                 .await
                 .map_err(|error| Error::new(conduit_code::INTERNAL, format!("ToT Chat couldn't be read: {error}")))?;
             METHODS.tot_chat.result(method, tot_chat(heard))
+        }
+        "bearings" => {
+            METHODS.bearings.params(method, params)?;
+            let chart = orders.bearings().await?;
+            let looked = tokio::task::spawn_blocking(move || crate::bearings::look(&chart))
+                .await
+                .map_err(|error| Error::new(conduit_code::INTERNAL, format!("the install's paths couldn't be looked at: {error}")))?;
+            let places = looked
+                .into_iter()
+                .map(|(bearing, found)| {
+                    let (found, problem) = match found {
+                        crate::bearings::Found::Present => (Found::Present, None),
+                        crate::bearings::Found::Absent => (Found::Absent, None),
+                        crate::bearings::Found::Unreadable(why) => (Found::Unreadable, Some(why)),
+                    };
+                    BearingFacts { name: bearing.name.to_string(), path: bearing.path.display().to_string(), found, problem }
+                })
+                .collect();
+            METHODS.bearings.result(method, Bearings { places })
         }
         "search_workshop" => {
             // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
@@ -2488,6 +2539,34 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
 
 
 /// ToT Chat as the window gets it.
+/// Where every part of the install is (`bearings`), in the Setup box's order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct Bearings {
+    pub places: Vec<BearingFacts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct BearingFacts {
+    /// What it is: Server, SteamCMD, Workshop, Settings, Mod list, World.
+    pub name: String,
+    pub path: String,
+    pub found: Found,
+    /// Why it couldn't be looked at, when `found` is unreadable.
+    pub problem: Option<String>,
+}
+
+/// What is at a place. Unreadable is never absent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+#[serde(rename_all = "snake_case")]
+pub enum Found {
+    Present,
+    Absent,
+    Unreadable,
+}
+
 fn tot_chat(heard: crate::scuttlebutt::Heard) -> TotChat {
     use crate::scuttlebutt::Heard;
     match heard {
@@ -2555,7 +2634,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 41);
+        assert_eq!(names.len(), 43);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

@@ -5,8 +5,10 @@
      strip's Records says when records can't be kept. -->
 <script lang="ts">
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
+  import Button from "@mosaic/ui/components/Button.svelte";
   import Panel from "@mosaic/ui/components/Panel.svelte";
   import { codeWords } from "@mosaic/ui/format.ts";
+  import { run } from "@mosaic/ui/run.ts";
   import { hint, stack, wide } from "@mosaic/ui/theme/base.css.ts";
 
   import type { Methods } from "../../bindings/Methods";
@@ -16,10 +18,14 @@
   import QuickActions from "./QuickActions.svelte";
   import { underWayWords } from "./presentation.ts";
   import ServerPanel from "./ServerPanel.svelte";
+  import SetupPanel from "./SetupPanel.svelte";
 
-  type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot; now: number };
+  /** `install`: the roster's id for this install. */
+  type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot; now: number; install: string; newServer: () => void };
 
-  let { client, snapshot, now }: Props = $props();
+  let { client, snapshot, now, install, newServer }: Props = $props();
+
+  const provision = $derived(snapshot.can.provision);
 
   const underWay = $derived(underWayWords(snapshot));
 </script>
@@ -28,6 +34,14 @@
   <div class={wide}>
     <Panel title="Under way">
       {#each underWay as line (line)}<p class={hint}>{line}</p>{/each}
+    </Panel>
+  </div>
+{/if}
+{#if snapshot.state === "not_installed"}
+  <div class={wide}>
+    <Panel title="Not installed">
+      <p class={hint}>This folder was set up for a new server, and the server isn't downloaded yet. Mosaic's own SteamCMD downloads it on the branch chosen; if a download fails or is cut short, the folder is left as it is and downloading again resumes it.</p>
+      <div><Button variant="primary" disabled={!provision.allowed} title={provision.allowed ? undefined : codeWords(provision.reason ?? "denied")} onclick={() => void run(() => client.call("provision", {}), { ok: "Downloading the server" })}>Download the server</Button></div>
     </Panel>
   </div>
 {/if}
@@ -43,6 +57,8 @@
      right. -->
 <div class={stack}>
   <SettingsForm {client} {snapshot} />
+  <!-- Setup under the settings, at their width (user, 2026-12-24). -->
+  <SetupPanel {client} {snapshot} {install} {newServer} />
 </div>
 <div class={stack}>
   <ServerPanel {client} {snapshot} {now} />

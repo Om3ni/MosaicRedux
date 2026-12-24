@@ -32,6 +32,9 @@ impl Watchkeeper {
     /// and no server runs from the install. The one answer every capture, mount and wipe asks
     /// (`CLAUDE.md` §6.2). A halted mount stands in the way of everything but a mount.
     pub(super) fn may_touch_world(&self, kind: Option<StowageKind>) -> std::result::Result<(), &'static str> {
+        if self.unbuilt() {
+            return Err(code::NOT_INSTALLED);
+        }
         let ledger = ledger_fine(&self.ledger)?;
         if let Some(stowage) = &ledger.stowage {
             let fills_it = kind == Some(StowageKind::Mount) && stowage.kind == StowageKind::Mount && stowage.stage == StowageStage::Placing;
@@ -339,11 +342,12 @@ impl Watchkeeper {
     /// slot, and the source goes into its place. Each stage is on record before its side
     /// effect. A refusal before the move leaves the record as it was.
     pub(super) fn mount(&mut self, params: MountParams) -> Answer<Mounted> {
-        let source = match (params.slot.clone(), params.conan_backup.clone(), params.archived.clone()) {
-            (Some(slot), None, None) => Source::Slot(slot),
-            (None, Some(file), None) => Source::ConanBackup(file),
-            (None, None, Some(file)) => Source::Archived(file),
-            _ => return Err(WireError::new(conduit_code::INVALID_PARAMS, "Name exactly one source: slot, conan_backup or archived")),
+        let source = match (params.slot.clone(), params.conan_backup.clone(), params.archived.clone(), params.path.clone()) {
+            (Some(slot), None, None, None) => Source::Slot(slot),
+            (None, Some(file), None, None) => Source::ConanBackup(file),
+            (None, None, Some(file), None) => Source::Archived(file),
+            (None, None, None, Some(path)) => Source::Path(path),
+            _ => return Err(WireError::new(conduit_code::INVALID_PARAMS, "Name exactly one source: slot, conan_backup, archived or path")),
         };
         self.settle_snapshot();
         self.may_touch_world(Some(StowageKind::Mount)).map_err(refusal)?;
@@ -406,6 +410,12 @@ impl Watchkeeper {
     /// The checks made before a mount moves anything: the source copied beside the world and
     /// checked; its build; the world itself.
     fn mount_checks(&mut self, hold: &Hold, source: &Source, params: &MountParams, op_id: &str) -> Answer<AssayFacts> {
+        if let Source::Path(path) = source
+            && census::file_in_use(std::path::Path::new(path)).map_err(|error| error.wire().clone())?
+        {
+            let in_use = crate::error::Error::new(crate::error::Code::SourceInUse, format!("{} belongs to an install a Conan server is running from; stop it first", source.describe()));
+            return Err(in_use.with("path", path.as_str()).wire().clone());
+        }
         let prepared = hold.prepare(source, op_id).map_err(|error| error.wire().clone())?;
         let source_check = AssayFacts::from(&prepared.check);
         match &prepared.check {
@@ -423,6 +433,8 @@ impl Watchkeeper {
         let other_build = match source {
             Source::Slot(_) => crate::hold::other_build(prepared.server_build.as_deref(), installed.as_deref()),
             Source::ConanBackup(_) | Source::Archived(_) => prepared.upgrade,
+            // A file from outside the hold carries no build (decision 6).
+            Source::Path(_) => true,
         };
         if other_build && !params.accept_other_build {
             return Err(WireError::new(code::OTHER_BUILD, format!("{} may be from another server build", source.describe()))

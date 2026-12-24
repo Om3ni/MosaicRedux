@@ -106,6 +106,7 @@ enum Order {
     ForgetSteamKey(Reply<crate::protocol::SteamKeyKept>),
     SteamKey(Reply<String>),
     Update(Reply<crate::protocol::UpdateRequested>),
+    Provision(Reply<crate::protocol::UpdateRequested>),
     RconCommand(crate::protocol::RconCommandParams, Reply<crate::protocol::RconReply>),
     Broadcast(crate::protocol::BroadcastParams, Reply<crate::protocol::RconReply>),
     RconHistory(Reply<crate::protocol::RconHistory>),
@@ -118,6 +119,7 @@ enum Order {
     SaveRawFile(crate::protocol::SaveRawFileParams, Reply<crate::protocol::SettingsSet>),
     LogPath(crate::protocol::LogSource, Reply<(PathBuf, bool)>),
     Saved(Reply<PathBuf>),
+    Bearings(Reply<Vec<crate::bearings::Bearing>>),
     /// Wakes it to see the stop flag, or to hear what the signalman has said.
     Wake,
 }
@@ -241,6 +243,10 @@ impl Orders {
         self.ask(Order::Update).await
     }
 
+    pub async fn provision(&self) -> std::result::Result<crate::protocol::UpdateRequested, WireError> {
+        self.ask(Order::Provision).await
+    }
+
     pub async fn rcon_command(&self, params: crate::protocol::RconCommandParams) -> std::result::Result<crate::protocol::RconReply, WireError> {
         self.ask(|reply| Order::RconCommand(params, reply)).await
     }
@@ -289,6 +295,11 @@ impl Orders {
     /// The server's `ConanSandbox\Saved` folder, for what a mod keeps there (`scuttlebutt`).
     pub async fn saved(&self) -> std::result::Result<PathBuf, WireError> {
         self.ask(Order::Saved).await
+    }
+
+    /// Where every part of the install is, for the Setup box (`bearings`).
+    pub async fn bearings(&self) -> std::result::Result<Vec<crate::bearings::Bearing>, WireError> {
+        self.ask(Order::Bearings).await
     }
 
     /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
@@ -388,6 +399,11 @@ struct Unclean {
 struct Watchkeeper {
     install: Install,
     quarters: Quarters,
+    /// Whether the install's server is in place, as last looked at: false only for a folder laid
+    /// on the slipway whose first download hasn't verified yet. The stub alone doesn't say: SteamCMD
+    /// writes it long before the download is whole. None until looked at, or while the mark can't be
+    /// read; then nothing is claimed about it.
+    built: Option<bool>,
     memoir: Memoir,
     journal: Journal,
     ledger: LedgerRead,
@@ -475,6 +491,7 @@ impl Watchkeeper {
             orphans: Vec::new(),
             orphan_problems: Vec::new(),
             journal_failure: None,
+            built: None,
             inquest_failure: None,
             ledger_failure: None,
             unread: None,
@@ -1284,9 +1301,47 @@ impl Watchkeeper {
         self.orphan_problems = problems;
     }
 
+    /// Looks whether the install still waits on the slipway: its mark, which only a verified first
+    /// download removes (`launch`).
+    fn sound_the_keel(&mut self) {
+        match crate::slipway::laid(&self.quarters) {
+            Ok(laid) => self.built = Some(!laid),
+            Err(error) => {
+                if self.built.is_some() {
+                    self.memoir.note(format!("watchkeeper: whether the server is installed can't be read: {error}"));
+                }
+                self.built = None;
+            }
+        }
+    }
+
+    /// A laid install's first download has verified: the slipway's mark goes, and the install is an
+    /// ordinary one from here on. A mark that can't be removed keeps it Not installed, said why.
+    fn launch(&mut self, op_id: &str) {
+        if !self.unbuilt() {
+            return;
+        }
+        match crate::slipway::launched(&self.quarters) {
+            Ok(()) => {
+                self.built = Some(true);
+                self.record("server_installed", json!({"op_id": op_id, "install": self.install.root().display().to_string()}));
+            }
+            Err(error) => self.memoir.note(format!("watchkeeper: the server is downloaded, but the slipway's mark couldn't be removed: {error}")),
+        }
+    }
+
+    /// The install is known to be waiting for its server.
+    fn unbuilt(&self) -> bool {
+        self.built == Some(false)
+    }
+
     fn publish(&mut self) {
+        self.sound_the_keel();
         let (state, reason) = match &self.verdict {
             Verdict::Unknown(why) => (State::Unknown, Some(why.code())),
+            // A laid folder, nothing running from it and nothing under way: the server isn't
+            // downloaded yet (amendment of 2026-12-24).
+            Verdict::Stopped if self.unbuilt() && matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.operation.is_none() && ledger.fetch.is_none()) => (State::NotInstalled, None),
             // A Workshop mod downloading for the list while the server is stopped.
             Verdict::Stopped if matches!(&self.ledger, LedgerRead::Fine(ledger) if ledger.fetch.is_some()) => (State::Updating, None),
             Verdict::Stopped => (State::Stopped, None),
@@ -1480,6 +1535,7 @@ impl Watchkeeper {
             mount: permission(self.may_touch_world(Some(StowageKind::Mount))),
             wipe: permission(self.may_touch_world(Some(StowageKind::Wipe))),
             update: permission(self.may_update()),
+            provision: permission(self.may_provision()),
             rcon_command: permission(self.may_rcon_command()),
             broadcast: permission(self.may_rcon_command()),
             set_rcon: permission(self.may_set_rcon()),
@@ -1574,6 +1630,23 @@ impl Watchkeeper {
     /// As `may_start`, for the start of the restart `relieving`, which doesn't stand in its own
     /// start's way. Any other restart on record does, until its start exists (`restarting`).
     fn may_start_for(&self, relieving: Option<&str>) -> std::result::Result<(), &'static str> {
+        if self.unbuilt() {
+            return Err(code::NOT_INSTALLED);
+        }
+        self.idle_for(relieving)
+    }
+
+    /// Whether the Overwatch may download a laid install's server now: the install is waiting for
+    /// it, and nothing runs from it or is under way, as for a start.
+    pub(super) fn may_provision(&self) -> std::result::Result<(), &'static str> {
+        if !self.unbuilt() {
+            return Err(code::INSTALLED);
+        }
+        self.idle_for(None)
+    }
+
+    /// Nothing runs from the install and nothing is under way, save the restart `relieving`.
+    fn idle_for(&self, relieving: Option<&str>) -> std::result::Result<(), &'static str> {
         let ledger = ledger_fine(&self.ledger)?;
         if ledger.restart.as_ref().is_some_and(|restart| Some(restart.op_id.as_str()) != relieving) {
             return Err(code::RESTARTING);
@@ -1717,6 +1790,9 @@ impl Watchkeeper {
             Order::Update(reply) => {
                 let _ = reply.send(self.update());
             }
+            Order::Provision(reply) => {
+                let _ = reply.send(self.provision());
+            }
             Order::SteamKey(reply) => {
                 let key = match crate::steam_key::read(&self.quarters) {
                     Ok(Some(key)) => Ok(key),
@@ -1766,6 +1842,9 @@ impl Watchkeeper {
             }
             Order::Saved(reply) => {
                 let _ = reply.send(Ok(self.install.saved()));
+            }
+            Order::Bearings(reply) => {
+                let _ = reply.send(Ok(crate::bearings::chart(&self.install, &self.quarters)));
             }
             Order::Wake => {}
         }

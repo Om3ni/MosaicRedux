@@ -204,7 +204,7 @@ impl Watchkeeper {
         let update_found = last.is_some_and(|checked| {
             let lines = super::quartermaster::workshop_wanted(&self.install, &self.quarters).unwrap_or_default();
             let items = crate::papers::workshop(&self.install).unwrap_or_default();
-            matches!(crate::refit::decide(installed.as_ref(), &lines, &items, &checked.survey), crate::refit::Decision::Run(plan) if plan.found)
+            matches!(crate::refit::decide(installed.as_ref(), &lines, &items, &checked.survey, self.unbuilt()), crate::refit::Decision::Run(plan) if plan.found)
         });
         let installed = installed.map(|build| build.build);
         BuildFacts {

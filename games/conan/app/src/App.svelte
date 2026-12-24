@@ -19,6 +19,7 @@
     brand,
     brandSub,
     brandTitle,
+    buttonGroup,
     columns,
     content,
     emblem,
@@ -46,6 +47,7 @@
   import Mods from "./Mods.svelte";
   import { capabilityLook, conflictWords, exitPhrase, stateLook, vitalsStrip } from "./presentation.ts";
   import Logs from "./Logs.svelte";
+  import NewServer from "./NewServer.svelte";
   import Rcon from "./Rcon.svelte";
   import Restore from "./Restore.svelte";
   import Scuttle, { type ScuttleTarget } from "./Scuttle.svelte";
@@ -95,6 +97,10 @@
   ]);
   /** The process the scuttle confirm names, fixed when it opens. */
   let scuttling = $state<ScuttleTarget | undefined>();
+  let settingUp = $state(false);
+  // The install this window just laid: its download is asked for once its Overwatch says it
+  // waits for it (`build-plan.md`, amendment of 2026-12-24, decided point 1).
+  let justLaid = $state<string | undefined>();
   function askToScuttle() {
     const server = snapshot?.server;
     scuttling = server ? { pid: server.pid, created: server.created } : undefined;
@@ -168,6 +174,19 @@
     if (added) await refresh(added);
   }
 
+  async function laid(id: string) {
+    settingUp = false;
+    justLaid = id;
+    await refresh(id);
+  }
+
+  $effect(() => {
+    if (!client || !snapshot || justLaid === undefined || selected !== justLaid || snapshot.state !== "not_installed") return;
+    const asking = client;
+    justLaid = undefined;
+    if (snapshot.can.provision.allowed) void run(() => asking.call("provision", {}), { ok: "Downloading the server" });
+  });
+
   void refresh();
 </script>
 
@@ -200,13 +219,16 @@
           <div class={wide}><Restore {client} {snapshot} /></div>
         {/key}
       {/if}
-      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client && screen === "rcon"}<Rcon {client} {snapshot} openLogs={() => (screen = "logs")} />{:else if client && screen === "logs"}<Logs {client} />{:else if client && screen === "settings"}<Settings {client} {snapshot} />{:else if client}<Home {client} {snapshot} {now} />{/if}
+      {#if client && screen === "mods"}<Mods {client} {snapshot} />{:else if client && screen === "rcon"}<Rcon {client} {snapshot} openLogs={() => (screen = "logs")} />{:else if client && screen === "logs"}<Logs {client} />{:else if client && screen === "settings"}<Settings {client} {snapshot} />{:else if client && chosen}<Home {client} {snapshot} {now} install={chosen.id} newServer={() => (settingUp = true)} />{/if}
     </main>
   {:else if roster && roster.installs.length === 0}
     <main class={placeholder}>
       <div class={placeholderTitle}>No install yet</div>
       <p>Choose a Conan Exiles dedicated server folder. Mosaic starts its Overwatch, which watches it from then on.</p>
-      <Button variant="primary" onclick={() => void add()}>Add an install…</Button>
+      <div class={buttonGroup}>
+        <Button variant="primary" onclick={() => void add()}>Add an install…</Button>
+        <Button onclick={() => (settingUp = true)}>Set up a new server…</Button>
+      </div>
     </main>
   {:else if connection.status === "unreachable"}
     <main class={placeholder}>
@@ -242,6 +264,7 @@
 </div>
 
 <Toasts />
+<NewServer open={settingUp} onadded={(id) => void laid(id)} onclose={() => (settingUp = false)} />
 {#if client}
   <Scuttle {client} target={scuttling} asked={(opId) => asked.add(opId)} onclose={() => (scuttling = undefined)} />
 {/if}

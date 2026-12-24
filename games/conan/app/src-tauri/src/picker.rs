@@ -34,12 +34,24 @@ fn answer(chosen: Result<Option<FilePath>, oneshot::error::RecvError>) -> Result
     path.into_path().map(Some).map_err(|error| WireError::new(code::PICKER_CLOSED, format!("The picker's answer isn't a path: {error}")))
 }
 
-/// Asks for a mod's `.pak`, for the mod list. The path goes back to the window as chosen; the
-/// Overwatch checks it when the list is set (`conan-mods.md`, A4.1's contract).
+/// The files the window may ask for, each with its own dialog: a mod's `.pak`, for the mod list
+/// (`conan-mods.md`, A4.1's contract), or a world to mount (`build-plan.md`, amendment of
+/// 2026-12-24, item 5). The path goes back to the window as chosen; the Overwatch checks it when
+/// it's used.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wanted {
+    Pak,
+    World,
+}
+
 #[tauri::command]
-pub async fn pick_pak(app: AppHandle) -> Result<Option<String>, WireError> {
-    let picked = file(&app, "Choose a mod's .pak", "Mod (.pak)", &["pak"]).await?;
-    Ok(picked.map(|path| path.display().to_string()))
+pub async fn pick_file(app: AppHandle, wanted: Wanted) -> Result<Option<String>, WireError> {
+    let (title, kind, extension) = match wanted {
+        Wanted::Pak => ("Choose a mod's .pak", "Mod (.pak)", "pak"),
+        Wanted::World => ("Choose a world to mount", "Conan world (.db)", "db"),
+    };
+    Ok(file(&app, title, kind, &[extension]).await?.map(|path| path.display().to_string()))
 }
 
 pub mod code {

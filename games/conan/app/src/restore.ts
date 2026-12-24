@@ -55,6 +55,7 @@ function point(key: string, name: string, kind: string, written: string, source:
       slot: source.slot ?? null,
       conan_backup: source.conan_backup ?? null,
       archived: source.archived ?? null,
+      path: null,
       accept_damaged_world: true,
       accept_damaged_source: damaged,
       accept_other_build: otherBuild,

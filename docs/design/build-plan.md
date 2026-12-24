@@ -631,3 +631,60 @@ What follows from the cut:
   §8 says comes with authentication; it needs its own design before any slice.
 - **A10's cook guard stays.** A cook started in the Dev Kit still writes the mod files a server
   may be using, so the guard is a process fact about the Dev Kit, whoever starts the cook.
+
+## Amendment — user decisions, 2026-12-24: step A8 is the Setup box
+
+The user, shown the old launcher's Home "Setup & paths" box and its Saves tab: "Wipe World, and
+set new world up, would close A8 cleanly". Asked to keep the fresh install for the bare-metal box
+too: "Yes. And the official conan launcher is on the bare metal. So, we also need a way to mount a
+world from path" (2026-12-24). The step table of 2026-11-18 above stays as history.
+
+**A8 is now a "Setup & paths" box at the bottom of Home** (`ui-spec.md` already places Setup there):
+1. The install's paths, each with its tick, and its branch.
+2. **Wipe world…**, with a confirm. The world goes into a slot first (`conan-saves.md` §5), so it is
+   never deleted. Then the new world is set up from what A7 already edits (map, name, Essentials).
+3. **Mount a world from a path:** a world file anywhere on the machine, such as the one Funcom's
+   launcher runs on the bare-metal box, put in place through the mount that exists
+   (`conan-saves.md` §4): the current world is snapshotted first.
+4. **Set up a new server…:** a fresh install into an empty folder with Mosaic's own SteamCMD
+   (slice 11.1).
+
+**Moved after Milestone A:** copying one install's setup into another (decision 33's second half),
+and the Saves screen (6.3), which gains the user's idea of Restore living there.
+
+**An existing install needs none of this:** a folder Funcom's launcher already set up is added with
+"Add an install…" as today, its world in place.
+
+**Decided (user, 2026-12-24: "All recommended."): every point below as recommended.** This
+amendment is **LOCKED**.
+
+**The points, as recommended and decided:**
+1. **Who runs the fresh install's download.** Recommended: the window adds the empty folder as an
+   install, which starts its Overwatch, and the Overwatch runs the download as its first operation.
+   SteamCMD stays in the Overwatch and survives the window closing (`CLAUDE.md` §3).
+2. **The folder.** Recommended: it must be empty or not exist yet; anything else is refused, so a
+   fresh install never lands on top of files.
+3. **The branch.** Recommended: chosen in the same dialog, Enhanced by default, since the user's
+   client is Enhanced.
+4. **A failed or interrupted download.** Recommended: the folder is left as it is and reported,
+   and Retry resumes it (SteamCMD resumes). Mosaic never deletes it.
+5. **Mount from a path, what is picked.** Recommended: a `.db` file. It is copied with any `-wal`
+   and `-shm` beside it into staging, folded and checked on the copy as a capture is
+   (`conan-saves.md` §3). The source is never written to, and `serveruid.txt` never comes along.
+6. **A source a server is using.** Recommended: refused when a running Conan server's install holds
+   the file, which the census already sees. Its build is shown as unknown, which a confirm accepts,
+   like a build mismatch (`conan-saves.md` §4.2).
+7. **A modded world on an install without those mods.** What Conan does to modded items then is
+   *verify*. Recommended: a warning in the confirm, nothing more; the source and the snapshot both
+   survive whatever the first start does.
+
+**Later the same day, the user approved how point 1 is built** ("Yes", asked whether to add a "Not
+installed" state). An Overwatch serves a folder without the stub only when it was laid for a new
+server (`slipway.rs`): `DLO serve --lay enhanced|legacy` checks the folder is empty or new, puts
+the branch in the standing orders and marks the lay in the quarters; a restarted Overwatch serves
+the marked folder, and nothing else without a stub. While the stub is missing the state is
+**Not installed** (protocol `not_installed`): Start, settings, mount, wipe and Update are refused
+with `not_installed`, and only `provision` is allowed. `provision` is the update operation with the
+branch's latest build as its plan and no snapshot (there is no world); it is verified by Steam's
+manifest as an update is. The mark goes when that first download verifies (journal `server_installed`), not when the stub
+appears: SteamCMD writes the stub before the download is whole.

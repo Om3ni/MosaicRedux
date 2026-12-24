@@ -169,6 +169,10 @@ pub enum Source {
     ConanBackup(String),
     /// An archived copy of one of Conan's backups, by its archived name.
     Archived(String),
+    /// A world file anywhere on the machine, by its absolute path: another install's, or one
+    /// brought from elsewhere (`build-plan.md`, amendment of 2026-12-24, items 3, 5 and 6). It's
+    /// only read; its build isn't known.
+    Path(String),
 }
 
 impl Source {
@@ -177,6 +181,7 @@ impl Source {
             Source::Slot(name) => format!("slot {name}"),
             Source::ConanBackup(file) => format!("Conan's backup {file}"),
             Source::Archived(file) => format!("archived copy {file}"),
+            Source::Path(path) => format!("the world at {path}"),
         }
     }
 }
@@ -309,6 +314,7 @@ impl Hold {
                 let upgrade = archived_backup(file).ok_or_else(|| no_such_slot(file))?;
                 (self.dir.join(ARCHIVE).join(file), None, upgrade)
             }
+            Source::Path(path) => (self.outside_world(path)?, None, false),
         };
         if !exists(&path)? {
             return Err(no_such_slot(&source.describe()));
@@ -337,6 +343,29 @@ impl Hold {
             remove_file(&companion)?;
         }
         fs::rename(&incoming, &self.world).map_err(|error| Error::file(Code::OsCall, "put the mount's source in place as", &self.world, &error))
+    }
+
+    /// A world file named by path, checked as one a mount may read: an absolute path to a `.db`
+    /// file that isn't this install's own world.
+    fn outside_world(&self, path: &str) -> Result<PathBuf> {
+        let named = Path::new(path);
+        if !named.is_absolute() {
+            return Err(path_invalid(path, "it isn't an absolute path"));
+        }
+        if !named.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("db")) {
+            return Err(path_invalid(path, "it isn't a .db file"));
+        }
+        if !exists(named)? {
+            return Err(path_invalid(path, "there's no file there"));
+        }
+        let found = crate::os::path::final_path(named)?;
+        if !fs::metadata(&found).map_err(|error| Error::file(Code::OsCall, "read", &found, &error))?.is_file() {
+            return Err(path_invalid(path, "it isn't a file"));
+        }
+        if exists(&self.world)? && crate::os::path::final_path(&self.world)? == found {
+            return Err(path_invalid(path, "it's this install's own world"));
+        }
+        Ok(found)
     }
 
     /// Whether a prepared source still waits beside the world for `op_id`.
@@ -680,6 +709,10 @@ fn in_use() -> Error {
     Error::new(Code::WorldInUse, "A server from the install may have the world open, or it changed while it was copied")
 }
 
+fn path_invalid(path: &str, why: &str) -> Error {
+    Error::new(Code::WorldPathInvalid, format!("{path:?} can't be mounted: {why}")).with("path", path)
+}
+
 fn no_such_slot(name: &str) -> Error {
     Error::new(Code::NoSuchSlot, format!("There's no slot or backup {name:?}")).with("name", name)
 }
@@ -894,6 +927,30 @@ mod tests {
         assert_eq!(bench.hold.prepare(&Source::Slot("nope".into()), "mount-3").expect_err("refused").code(), Code::NoSuchSlot);
         bench.hold.unprepare("mount-1").expect("unprepare");
         assert!(!bench.hold.prepared("mount-1").expect("check"));
+    }
+
+    #[test]
+    fn a_world_named_by_path_is_only_read_and_a_path_that_isn_t_one_is_refused() {
+        let bench = Bench::new("path");
+        bench.world(3);
+        let elsewhere = bench.install.root().parent().expect("scratch").join("elsewhere");
+        fs::create_dir_all(&elsewhere).expect("elsewhere");
+        let source = elsewhere.join("live.db");
+        fs::copy(bench.install.world(), &source).expect("plant");
+        let before = fs::read(&source).expect("read");
+        let path = source.display().to_string();
+        let prepared = bench.hold.prepare(&Source::Path(path.clone()), "mount-1").expect("prepare");
+        assert_eq!((prepared.check, prepared.server_build, prepared.upgrade), (Assay::Sound, None, false), "no build is known");
+        assert_eq!(fs::read(&source).expect("read"), before, "the source stays as it was");
+        assert_eq!(Source::Path(path).describe(), format!("the world at {}", source.display()));
+        fs::write(elsewhere.join("modlist.txt"), b"x").expect("plant");
+        let own = bench.install.world().display().to_string();
+        let modlist = elsewhere.join("modlist.txt").display().to_string();
+        let missing = elsewhere.join("gone.db").display().to_string();
+        for crafted in [own.as_str(), modlist.as_str(), missing.as_str(), "live.db", r"..\elsewhere\live.db"] {
+            assert_eq!(bench.hold.prepare(&Source::Path(crafted.into()), "mount-2").expect_err("refused").code(), Code::WorldPathInvalid, "{crafted}");
+        }
+        bench.hold.unprepare("mount-1").expect("unprepare");
     }
 
     #[test]

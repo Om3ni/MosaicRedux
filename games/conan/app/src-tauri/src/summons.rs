@@ -56,15 +56,28 @@ enum Heard {
 /// (it started between the window's look and this) counts as served. Its refusal is the result,
 /// as its typed error.
 pub async fn summon(install: &Install) -> Result<(), WireError> {
+    summon_at(install.root(), &[]).await
+}
+
+/// Starts an Overwatch that first lays `folder` as a new install on `branch` (`enhanced` or
+/// `legacy`; `conan_dlo::slipway`), then serves it. The Overwatch checks the folder is empty and
+/// refuses otherwise; that refusal is the result.
+pub async fn lay(folder: &Path, branch: &str) -> Result<(), WireError> {
+    summon_at(folder, &["--lay", branch]).await
+}
+
+async fn summon_at(folder: &Path, extra: &[&str]) -> Result<(), WireError> {
     let program = overwatch_program()?;
-    let root = install.root().to_path_buf();
+    let root = folder.to_path_buf();
+    let mut arguments: Vec<std::ffi::OsString> = vec!["serve".into(), "--install".into(), root.clone().into_os_string()];
+    arguments.extend(extra.iter().map(std::ffi::OsString::from));
     let elevated = security::is_elevated().map_err(|error| error.wire().clone())?;
     let heard = if elevated {
-        tokio::task::spawn_blocking(move || hear_unelevated(&program, &root))
+        tokio::task::spawn_blocking(move || hear_unelevated(&program, &arguments))
             .await
             .map_err(|error| WireError::new(code::OVERWATCH_UNREPORTED, format!("Reading the Overwatch's report failed: {error}")))??
     } else {
-        hear_detached(&program, &root).await?
+        hear_detached(&program, &arguments).await?
     };
     match heard {
         Heard::Line(line) => match serde_json::from_str::<StartReport>(&line) {
@@ -96,11 +109,9 @@ fn overwatch_program() -> Result<PathBuf, WireError> {
 }
 
 /// Starts the Overwatch detached and out of this window's job, and hears its report.
-async fn hear_detached(program: &Path, root: &Path) -> Result<Heard, WireError> {
+async fn hear_detached(program: &Path, arguments: &[std::ffi::OsString]) -> Result<Heard, WireError> {
     let mut child = Command::new(program)
-        .arg("serve")
-        .arg("--install")
-        .arg(root)
+        .args(arguments)
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -126,8 +137,8 @@ async fn hear_detached(program: &Path, root: &Path) -> Result<Heard, WireError> 
 
 /// Starts the Overwatch as the desktop's user, unelevated, and hears its report. Blocking: run off
 /// the async runtime.
-fn hear_unelevated(program: &Path, root: &Path) -> Result<Heard, WireError> {
-    let arguments = [OsStr::new("serve"), OsStr::new("--install"), root.as_os_str()];
+fn hear_unelevated(program: &Path, arguments: &[std::ffi::OsString]) -> Result<Heard, WireError> {
+    let arguments: Vec<&OsStr> = arguments.iter().map(std::ffi::OsString::as_os_str).collect();
     let started = unelevated::start(program, &arguments).map_err(|error| error.wire().clone())?;
     let mut line = String::new();
     match BufReader::new(started.stdout).read_line(&mut line) {
@@ -153,7 +164,7 @@ mod tests {
     async fn inside_a_job_that_keeps_its_children_no_overwatch_is_started() {
         let program = built_overwatch();
         assert!(program.is_file(), "build the Overwatch first: {}", program.display());
-        let refused = hear_detached(&program, Path::new(r"C:\no\such\install")).await.err().expect("refused inside cargo's job");
+        let refused = hear_detached(&program, &["serve".into(), "--install".into(), r"C:\no\such\install".into()]).await.err().expect("refused inside cargo's job");
         assert_eq!(refused.code, code::WINDOW_IN_JOB, "{refused:?}");
     }
 }

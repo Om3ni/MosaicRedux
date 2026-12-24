@@ -61,7 +61,7 @@ test("a row's warnings are the Overwatch's, as tags, never in its name", () => {
 
 test("each asks the mount for its own source, accepting only what its confirm names", () => {
   const [rolling, upgrade, archived, slot] = restorePoints(slots);
-  assert.deepEqual(rolling.params, { slot: null, conan_backup: "game_0_backup_1.db", archived: null, accept_damaged_world: true, accept_damaged_source: false, accept_other_build: false });
+  assert.deepEqual(rolling.params, { slot: null, conan_backup: "game_0_backup_1.db", archived: null, path: null, accept_damaged_world: true, accept_damaged_source: false, accept_other_build: false });
   assert.equal(upgrade.params.accept_other_build, true);
   assert.deepEqual(upgrade.warnings, ["it may be from another server build"]);
   assert.equal(archived.params.archived, "game_0_backup 2026-11-18T14-44-05Z.db");

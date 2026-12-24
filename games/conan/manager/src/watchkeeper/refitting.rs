@@ -96,7 +96,9 @@ impl Watchkeeper {
                     // downloaded: those are downloaded here too, and their lines added before the spawn.
                     let lines = super::quartermaster::workshop_wanted(&self.install, &self.quarters).unwrap_or_default();
                     let items = crate::papers::workshop(&self.install).unwrap_or_default();
-                    match refit::decide(installed.as_ref(), &lines, &items, &survey) {
+                    // A laid install has no server yet: the whole server is the plan.
+                    let fresh = self.unbuilt();
+                    match refit::decide(installed.as_ref(), &lines, &items, &survey, fresh) {
                         Decision::CheckFailed(why) => {
                             // An update alone has nothing to go ahead with: it fails, said why.
                             if operation.kind == OperationKind::Update {
@@ -111,7 +113,8 @@ impl Watchkeeper {
                             for warning in &plan.warnings {
                                 self.record("update_warning", json!({"op_id": operation.op_id, "warning": warning}));
                             }
-                            operation.stage = if plan.found { StartStage::Snapshotting } else { StartStage::Updating };
+                            // Nothing to snapshot before a first download: there's no world.
+                            operation.stage = if plan.found && !fresh { StartStage::Snapshotting } else { StartStage::Updating };
                             refit.plan = Some(plan);
                             self.keep_refit(&ledger, &mut operation, &refit)?;
                         }
@@ -182,6 +185,7 @@ impl Watchkeeper {
                     match self.verify_refit(&plan) {
                         Ok(()) => {
                             self.record("update_verified", json!({"op_id": operation.op_id, "server": plan.server, "workshop": plan.workshop.len()}));
+                            self.launch(&operation.op_id);
                             self.add_waiting_mods(&plan);
                             return self.refit_spawn(ledger, operation);
                         }
@@ -212,7 +216,10 @@ impl Watchkeeper {
         // An update alone, lost meanwhile: it ends with what the manifests say, nothing to resume.
         if operation.kind == OperationKind::Update {
             return match verified {
-                Some(Ok(())) => self.refit_spawn(ledger, operation),
+                Some(Ok(())) => {
+                    self.launch(&operation.op_id);
+                    self.refit_spawn(ledger, operation)
+                }
                 Some(Err(wrong)) => {
                     let error = WireError::new(code::UPDATE_FAILED, format!("The update didn't do what was asked: {}", wrong.join("; "))).with("op_id", &operation.op_id);
                     self.refit_failed(ledger, &operation, error)
@@ -296,6 +303,25 @@ impl Watchkeeper {
             return Ok(crate::protocol::UpdateRequested { op_id: operation.op_id.clone(), joined: true });
         }
         self.may_update().map_err(super::refusal)?;
+        self.begin_update("update_requested")
+    }
+
+    /// A laid install's server downloaded into it (`build-plan.md`, amendment of 2026-12-24,
+    /// decided points 1 to 4): the update operation, with the whole server as its plan and no
+    /// snapshot, since there's no world yet. A failed or interrupted one leaves the folder as it is,
+    /// and asking again resumes it.
+    pub(super) fn provision(&mut self) -> std::result::Result<crate::protocol::UpdateRequested, WireError> {
+        if let crate::ledger::Read::Fine(ledger) = &self.ledger
+            && let Some(operation) = ledger.operation.as_deref().filter(|operation| operation.kind == OperationKind::Update)
+        {
+            return Ok(crate::protocol::UpdateRequested { op_id: operation.op_id.clone(), joined: true });
+        }
+        self.may_provision().map_err(super::refusal)?;
+        self.begin_update("provision_requested")
+    }
+
+    /// The update operation on record, then its check begun.
+    fn begin_update(&mut self, event: &str) -> std::result::Result<crate::protocol::UpdateRequested, WireError> {
         let current = ledger_fine(&self.ledger).map_err(super::refusal)?.clone();
         let ports = crate::standing_orders::read(&self.quarters).map_err(|error| error.wire().clone())?.ports;
         let op_id = super::new_op_id("update");
@@ -309,7 +335,7 @@ impl Watchkeeper {
             refit: Some(Box::default()),
         };
         self.keep(Ledger { operation: Some(Box::new(operation)), ..current }).map_err(|error| error.wire().clone())?;
-        self.record("update_requested", json!({"op_id": op_id}));
+        self.record(event, json!({"op_id": op_id}));
         self.begin_refit(&op_id)?;
         Ok(crate::protocol::UpdateRequested { op_id, joined: false })
     }
@@ -317,6 +343,9 @@ impl Watchkeeper {
     /// Whether the Update button may run now: an install Steam's manifest records, and nothing
     /// running from it or under way (as for a start).
     pub(super) fn may_update(&self) -> std::result::Result<(), &'static str> {
+        if self.unbuilt() {
+            return Err(code::NOT_INSTALLED);
+        }
         if !matches!(crate::papers::server(&self.install), Ok(Some(_))) {
             return Err(code::NOT_STEAM_INSTALL);
         }

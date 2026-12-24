@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { ExitClass } from "../../bindings/ExitClass";
 import type { State } from "../../bindings/State";
-import { branchWords, conflictWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords, vitalsStrip } from "../src/presentation.ts";
+import { branchWords, conflictWords, exitLook, exitPhrase, originWords, stateLook, underWayWords, updateWords, vitalsStrip, bearingTag, mountPathWords, wipeWords } from "../src/presentation.ts";
 
 const STATES: readonly State[] = ["unknown", "stopped", "starting", "updating", "running", "stopping", "stalled", "foreign"];
 const EXITS: readonly ExitClass[] = ["stopped_by_mosaic", "stopped_outside_mosaic", "stopped_unverified", "crashed"];
@@ -97,4 +97,28 @@ test("the status strip reads the run's vitals, and leaves out what couldn't be r
     "37,072 reads (5.0 GiB), 2,152 writes (8.0 MiB), 24,423 other (258.0 KiB)",
   ]);
   assert.deepEqual(vitalsStrip({ ...metrics, io: null, machine_load_percent: null, working_set: null }), ["Server CPU 147 % of a core"]);
+});
+
+test("a Setup path is found, missing, or can't be read, and never the last as missing", () => {
+  const place = { name: "World", path: "C:\\Conan\\game_0.db", problem: null };
+  assert.equal(bearingTag({ ...place, found: "present" }).text, "found");
+  assert.equal(bearingTag({ ...place, found: "absent" }).text, "missing");
+  const unreadable = bearingTag({ ...place, found: "unreadable", problem: "Access is denied." });
+  assert.equal(unreadable.text, "can't be read");
+  assert.equal(unreadable.title, "Access is denied.");
+});
+
+test("the wipe's confirm says the world is kept in a slot, and what becomes of Conan's backups", () => {
+  assert.match(wipeWords(false), /moved into a new slot/);
+  assert.match(wipeWords(false), /rolling backups are kept/);
+  assert.match(wipeWords(true), /rolling backups are deleted after the world is in its slot; its upgrade snapshot is kept/);
+});
+
+test("the mount-from-path confirm names the file, that it's only read, and what isn't known", () => {
+  const words = mountPathWords("D:\\Live\\game_0.db");
+  assert.match(words, /D:\\Live\\game_0\.db is copied in/);
+  assert.match(words, /only read; the server's identity \(serveruid\.txt\) never comes along/);
+  assert.match(words, /moved into a slot first/);
+  assert.match(words, /build isn't known/);
+  assert.match(words, /mods this install doesn't have/);
 });

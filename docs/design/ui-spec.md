@@ -664,3 +664,15 @@ with a clear separation". The lines each view keeps are from `docs/evidence/cona
 4. **The status strip carries the run's vitals** while a run is watched: the machine's load (all
    cores), the server's CPU and memory with its peak, and its reads, writes and other I/O since it
    started, all from the Overwatch's look at the process. Uptime stays the chip beside the state.
+
+## Amendment — user direction, 2026-12-24: the Setup & paths box (step A8)
+
+1. **Setup sits under the settings in Home's left column, at their width,** not across both
+   columns (user: "Reduce it's width to match the box above it"). This replaces the Setup rows of
+   the 2026-11-19 tables above.
+2. **It is collapsible and starts closed,** as the old launcher's box: a chevron before the title,
+   the whole head opens it, and the install's path shows at the right while closed (user: "Make
+   the section collapseable"). Its paths are read each time it opens.
+3. **Its danger controls are red at rest:** the "also delete Conan's rolling backups" switch and
+   Wipe world, in the same danger red (user: "Red out the toggle and wipe world"). The shared look
+   gains a danger switch and a `hazard` button for it.

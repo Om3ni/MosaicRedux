@@ -191,7 +191,7 @@ export const button = style({
     "&:disabled": { opacity: 0.42, cursor: "not-allowed" },
   },
 });
-export type ButtonVariant = "plain" | "primary" | "success" | "danger";
+export type ButtonVariant = "plain" | "primary" | "success" | "danger" | "hazard";
 export const buttonVariant = styleVariants({
   plain: {},
   primary: {
@@ -214,6 +214,13 @@ export const buttonVariant = styleVariants({
     selectors: { "&:hover": { background: vars.ok.glow, borderColor: vars.ok.edge } },
   },
   danger: {
+    selectors: { "&:hover": { background: vars.danger.glow, borderColor: vars.danger.edge, color: vars.danger.onGlow } },
+  },
+  /** A destructive control drawn in the danger tone at rest, not only on hover: Wipe world. The same tone as a
+   * danger switch. */
+  hazard: {
+    color: vars.danger.base,
+    borderColor: vars.danger.edge,
     selectors: { "&:hover": { background: vars.danger.glow, borderColor: vars.danger.edge, color: vars.danger.onGlow } },
   },
 });
@@ -244,6 +251,10 @@ export const panelHead = style({
   borderBottom: `1px solid ${vars.surface.borderSoft}`,
 });
 export const panelTitle = style({ margin: 0, display: "flex", alignItems: "center", gap: "9px", fontSize: "14px", fontWeight: 650, letterSpacing: ".2px" });
+/** A collapsible panel's head: the whole head is its button. */
+export const panelHeadToggle = style({ width: "100%", background: "none", border: "none", color: "inherit", font: "inherit", textAlign: "left", cursor: "pointer" });
+export const panelChevron = style({ color: vars.text.textFaint, flex: "0 0 auto", transition: "transform .16s" });
+export const panelChevronOpen = style([panelChevron, { transform: "rotate(90deg)" }]);
 /** A panel title's icon, in the accent (the original's `.fsection > h3 svg`). */
 export const panelIcon = style({ color: vars.accent.accent, flex: "0 0 auto" });
 export const badge = style({
@@ -716,6 +727,13 @@ export const switchThumb = style({
   transition: ".16s",
   selectors: { [`${switchInput}:checked + ${switchTrack} > &`]: { background: vars.accent.accent, transform: "translateX(18px)" } },
 });
+/** A danger switch: the danger tone where a switch is otherwise the accent, on and off. */
+export const switchDanger = style({});
+globalStyle(`${switchDanger} > ${switchTrack}`, { borderColor: vars.danger.edge });
+globalStyle(`${switchDanger} > ${switchInput}:checked + ${switchTrack}`, { background: vars.danger.glow, borderColor: vars.danger.base });
+globalStyle(`${switchDanger} > ${switchInput}:focus-visible + ${switchTrack}`, { boxShadow: `0 0 0 3px ${vars.danger.glow}` });
+globalStyle(`${switchDanger} ${switchThumb}`, { background: vars.danger.edge });
+globalStyle(`${switchDanger} > ${switchInput}:checked + ${switchTrack} > ${switchThumb}`, { background: vars.danger.base });
 /** The form's foot: its Save, whether anything is unsaved, a pointer elsewhere. */
 export const formBar = style({ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "10px" });
 /** After a save that waits for the next stop: what it means, then Later and Restart now. */
