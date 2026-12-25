@@ -109,3 +109,21 @@ Overwatch (never seen, logged or journaled). One search through the Overwatch's
 - **Updated the same day: an id is found by the search.** `search_text=864199675` answers
   `total` 2, the first item being 864199675 ("Pickup+") itself; `search_text=Pickup` answers 40,
   the same item first. So a search box covers what an "add by id" box did.
+
+**Updated 2026-12-24: the search refuses a request without a key.** One `GET` of
+`IPublishedFileService/QueryFiles/v1/` with `appid=440900`, `query_type=0`, `numperpage=1` and
+`search_text=map`, no `key`, answered HTTP 403: "Access is denied. Retrying will not help. Please
+verify your `key=` parameter." SteamCMD's anonymous login has no search command; it downloads
+and reads app info only (`steamcmd.rs`). The keyless `GetPublishedFileDetails` (§ above) answers
+for ids already known, so only the search needs the key.
+
+**Updated later on 2026-12-24: Steam's own Workshop page answers a search signed out, with no
+gate.** The user said he browses Conan's Workshop on Steam's site without signing in. One signed-out
+`GET` of `https://steamcommunity.com/workshop/browse/?appid=440900&searchtext=map&browsesort=trend&section=readytouseitems`
+(a browser user agent, no cookies) returned 324 KB of HTML titled "The Steam Workshop for Conan
+Exiles Enhanced". The page is drawn by script; its results come in a `valve-ssr-data` JSON block
+(`loaderData`, strings within strings): 30 results for page 1, each with `publishedfileid`,
+`title`, `preview_url` and more, and `total_count` 803, `total_pages` 27, `num_per_page` 30. No
+content gate appeared, unlike the browser seen on 2026-11-20 (amendment of that date in
+`conan-mods.md`). *Verify* before building on it: whether a mature-tagged item is held back signed
+out, and how stable the block's shape is. It is an undocumented page format, not an API.

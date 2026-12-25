@@ -68,7 +68,11 @@
   }
 
   // Read when opened, and again at each opening: the paths are never kept.
+  // Read again whenever the box opens, another install is shown, or this one changes state: a
+  // download, a start or a wipe moves what's on disk, and a list read before it would go stale.
   $effect(() => {
+    void client;
+    void snapshot.state;
     if (open) void read();
   });
 </script>

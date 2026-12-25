@@ -116,8 +116,17 @@ pub struct SearchPage {
 pub const PER_PAGE: u32 = 30;
 const SEARCH_PATH: &str = "/IPublishedFileService/QueryFiles/v1/";
 
-/// One page (from 1) of the Workshop for `text`, or the most popular when it's empty.
-pub fn search(key: &str, text: &str, page: u32) -> Result<SearchPage> {
+/// One page (from 1) of the Workshop for `text`, or the most popular when it's empty: through the
+/// Web API with the user's key when one is kept, else through Steam's own Workshop page, which
+/// answers signed out (`conan-mods.md`, amendment of 2026-12-24).
+pub fn search(key: Option<&str>, text: &str, page: u32) -> Result<SearchPage> {
+    match key {
+        Some(key) => search_with_key(key, text, page),
+        None => browse(text, page),
+    }
+}
+
+fn search_with_key(key: &str, text: &str, page: u32) -> Result<SearchPage> {
     // The key travels only to Steam, over HTTPS; it's never logged.
     let query = format!(
         "{SEARCH_PATH}?key={key}&appid={CONAN_APP}&query_type=0&numperpage={PER_PAGE}&page={}&return_previews=true&return_metadata=true&search_text={}",
@@ -132,6 +141,91 @@ pub fn search(key: &str, text: &str, page: u32) -> Result<SearchPage> {
         return Err(Error::new(Code::WorkshopUnanswered, format!("Steam's Workshop search answered {}", answer.status)).with("status", answer.status));
     }
     read_page(&answer.body)
+}
+
+const PAGE_HOST: &str = "steamcommunity.com";
+/// The most of Steam's Workshop page read: one page of 30 results was 325 KB on 2026-12-24.
+const PAGE_MOST: usize = 8 * 1024 * 1024;
+/// Where the page carries its data (`docs/evidence/conan-branches-2026-11-19.md`, update of
+/// 2026-12-24): one JSON script block.
+const PAGE_DATA: &str = "id=\"valve-ssr-data\"";
+/// The query in that block that holds the results.
+const BROWSE_QUERY: &str = "workshop_browse";
+
+/// One page of Steam's own Workshop browser for Conan, signed out, most popular this week first.
+/// Undocumented: a page whose shape has changed is an error saying so, never an empty result.
+fn browse(text: &str, page: u32) -> Result<SearchPage> {
+    let path = format!(
+        "/workshop/browse/?appid={CONAN_APP}&searchtext={}&browsesort=trend&section=readytouseitems&p={}",
+        form_encode(&search_words(text)),
+        page.max(1)
+    );
+    let answer = web::ask(PAGE_HOST, &path, Ask::Get, PAGE_MOST)?;
+    if answer.status != 200 {
+        return Err(Error::new(Code::WorkshopUnanswered, format!("Steam's Workshop page answered {}", answer.status)).with("status", answer.status));
+    }
+    read_browse(&answer.body)
+}
+
+/// The results in the page's data block. Only the fields Mosaic shows are read; the authors'
+/// Steam ids and names in the same block are never kept.
+fn read_browse(body: &[u8]) -> Result<SearchPage> {
+    let changed = |why: &str| Error::new(Code::WorkshopUnanswered, format!("Steam's Workshop page has changed and its results can't be read: {why}"));
+    let html = std::str::from_utf8(body).map_err(|_| changed("it isn't text"))?;
+    let at = html.find(PAGE_DATA).ok_or_else(|| changed("its data block is missing"))?;
+    let open = at + html[at..].find('>').ok_or_else(|| changed("its data block doesn't open"))? + 1;
+    let close = open + html[open..].find("</script>").ok_or_else(|| changed("its data block doesn't close"))?;
+    let block: PageBlock = serde_json::from_str(&html[open..close]).map_err(|error| changed(&error.to_string()))?;
+    let queries: PageQueries = serde_json::from_str(&block.render_context.query_data).map_err(|error| changed(&error.to_string()))?;
+    // The page's other queries hold data of their own shapes; only the search's is read.
+    let state = queries
+        .queries
+        .into_iter()
+        .find(|query| query.query_key.first().and_then(serde_json::Value::as_str) == Some(BROWSE_QUERY))
+        .ok_or_else(|| changed("no search in its data"))?
+        .state;
+    let data = serde_json::from_value::<PageState>(state).map_err(|error| changed(&error.to_string()))?.data;
+    if data.eresult != FOUND {
+        return Err(Error::new(Code::WorkshopUnanswered, format!("Steam's Workshop page refused the search (result {})", data.eresult)).with("result", data.eresult));
+    }
+    Ok(SearchPage { total: data.total_count, items: data.results.into_iter().filter_map(found).collect() })
+}
+
+#[derive(Deserialize)]
+struct PageBlock {
+    #[serde(rename = "renderContext")]
+    render_context: RenderContext,
+}
+
+#[derive(Deserialize)]
+struct RenderContext {
+    /// JSON within the JSON.
+    #[serde(rename = "queryData")]
+    query_data: String,
+}
+
+#[derive(Deserialize)]
+struct PageQueries {
+    queries: Vec<PageQuery>,
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    #[serde(rename = "queryKey")]
+    query_key: Vec<serde_json::Value>,
+    state: serde_json::Value,
+}
+
+#[derive(Deserialize)]
+struct PageState {
+    data: BrowseData,
+}
+
+#[derive(Deserialize)]
+struct BrowseData {
+    eresult: u32,
+    total_count: u64,
+    results: Vec<SearchDetail>,
 }
 
 /// What's searched for: a pasted Workshop link is searched by its id, which Steam's search finds
@@ -167,19 +261,18 @@ struct SearchDetail {
 fn read_page(body: &[u8]) -> Result<SearchPage> {
     let answer: SearchAnswer = serde_json::from_slice(body)
         .map_err(|error| Error::new(Code::WorkshopUnanswered, format!("Steam's Workshop search answer can't be read: {error}")))?;
-    let items = answer
-        .response
-        .publishedfiledetails
-        .into_iter()
-        .filter(|detail| !detail.publishedfileid.is_empty() && detail.publishedfileid.bytes().all(|byte| byte.is_ascii_digit()))
-        .map(|detail| Found {
-            id: detail.publishedfileid,
-            title: detail.title,
-            picture: detail.preview_url.filter(|url| url.starts_with(PICTURE_HOST)),
-            size: detail.file_size.and_then(|size| size.parse().ok()),
-        })
-        .collect();
+    let items = answer.response.publishedfiledetails.into_iter().filter_map(found).collect();
     Ok(SearchPage { total: answer.response.total, items })
+}
+
+/// One result, as either search answers it: only an id of digits is one.
+fn found(detail: SearchDetail) -> Option<Found> {
+    (!detail.publishedfileid.is_empty() && detail.publishedfileid.bytes().all(|byte| byte.is_ascii_digit())).then(|| Found {
+        id: detail.publishedfileid,
+        title: detail.title,
+        picture: detail.preview_url.filter(|url| url.starts_with(PICTURE_HOST)),
+        size: detail.file_size.and_then(|size| size.parse().ok()),
+    })
 }
 
 /// `application/x-www-form-urlencoded` for a query value.
@@ -249,6 +342,28 @@ mod tests {
         assert_eq!(items[1], Published { id: "1".into(), content: None, title: None, result: 9, app: None, picture: None });
         let elsewhere = ANSWER.replace("https://images.steamusercontent.com/", "https://cdn.example/");
         assert_eq!(read(elsewhere.as_bytes(), &ids).expect("read")[0].picture, None, "only Steam's image host");
+    }
+
+    /// Steam's Workshop page of 2026-12-24, cut to its data block's shape: one result, the fields
+    /// read, and a made-up author left in to show it isn't kept.
+    fn page(data: &str) -> String {
+        let queries = format!(r#"{{"mutations":[],"queries":[{{"queryKey":["app_admin_access",440900],"state":{{"data":false}}}},{{"queryKey":["workshop_browse",{{"page":1}},1],"state":{{"data":{data}}}}}]}}"#);
+        let block = serde_json::json!({"route": "/workshop/browse", "loaderData": [], "renderContext": {"queryData": queries}});
+        format!(r#"<html><body><script type="application/json" id="valve-ssr-data" nonce="n">{block}</script></body></html>"#)
+    }
+
+    #[test]
+    fn steam_s_own_page_is_read_for_its_results_and_a_changed_page_is_said_to_be() {
+        let html = page(r#"{"eresult":1,"current_page":1,"total_pages":27,"total_count":803,"creator_player_link_details":[{"public_data":{"steamid":"1","persona_name":"someone"}}],"results":[{"publishedfileid":"3858585382","creator":"1","title":"Roleplay_MasterMap_01","file_size":"6090526769","preview_url":"https://images.steamusercontent.com/ugc/1/"},{"publishedfileid":"","title":"no id"}]}"#);
+        let found = read_browse(html.as_bytes()).expect("read");
+        assert_eq!(found.total, 803);
+        assert_eq!(found.items, vec![Found { id: "3858585382".into(), title: Some("Roleplay_MasterMap_01".into()), picture: Some("https://images.steamusercontent.com/ugc/1/".into()), size: Some(6_090_526_769) }]);
+        let refused = read_browse(page(r#"{"eresult":2,"total_count":0,"results":[]}"#).as_bytes()).expect_err("refused");
+        assert_eq!(refused.code(), Code::WorkshopUnanswered);
+        for changed in ["<html>no data</html>".to_string(), page(r#"{"eresult":1}"#), html.replace("workshop_browse", "something_else")] {
+            let error = read_browse(changed.as_bytes()).expect_err("a changed page");
+            assert!(error.to_string().contains("has changed"), "{error}");
+        }
     }
 
     #[test]

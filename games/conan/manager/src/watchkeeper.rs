@@ -104,7 +104,7 @@ enum Order {
     ModLines(crate::protocol::ModLinesParams, Reply<crate::protocol::ModLinesPage>),
     SetSteamKey(crate::protocol::SetSteamKeyParams, Reply<crate::protocol::SteamKeyKept>),
     ForgetSteamKey(Reply<crate::protocol::SteamKeyKept>),
-    SteamKey(Reply<String>),
+    SteamKey(Reply<Option<String>>),
     Update(Reply<crate::protocol::UpdateRequested>),
     Provision(Reply<crate::protocol::UpdateRequested>),
     RconCommand(crate::protocol::RconCommandParams, Reply<crate::protocol::RconReply>),
@@ -302,8 +302,9 @@ impl Orders {
         self.ask(Order::Bearings).await
     }
 
-    /// The kept Steam Web API key, for a search made off the watch. Never sent to a client.
-    pub async fn steam_key(&self) -> std::result::Result<String, WireError> {
+    /// The kept Steam Web API key, if one is, for a search made off the watch. Never sent to a
+    /// client.
+    pub async fn steam_key(&self) -> std::result::Result<Option<String>, WireError> {
         self.ask(Order::SteamKey).await
     }
 
@@ -1794,11 +1795,7 @@ impl Watchkeeper {
                 let _ = reply.send(self.provision());
             }
             Order::SteamKey(reply) => {
-                let key = match crate::steam_key::read(&self.quarters) {
-                    Ok(Some(key)) => Ok(key),
-                    Ok(None) => Err(WireError::new(code::NO_STEAM_KEY, "No Steam Web API key is kept; add yours on the Mods screen")),
-                    Err(error) => Err(error.wire().clone()),
-                };
+                let key = crate::steam_key::read(&self.quarters).map_err(|error| error.wire().clone());
                 let _ = reply.send(key);
             }
             Order::ForgetSteamKey(reply) => {

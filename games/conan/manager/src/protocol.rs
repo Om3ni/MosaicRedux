@@ -821,8 +821,6 @@ pub mod code {
     /// No picture for that line: it isn't on the list, it isn't a Dev Kit cook, or its mod has no
     /// readable `preview.png`.
     pub const NO_PICTURE: &str = "no_picture";
-    /// No Steam Web API key is kept, so the Workshop can't be searched.
-    pub const NO_STEAM_KEY: &str = "no_steam_key";
     /// An update is under way; a start, a mount or another update waits for it.
     pub const UPDATING: &str = "updating";
     /// The install is laid and its server isn't downloaded yet: only `provision` is allowed.
@@ -2444,11 +2442,12 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
             METHODS.bearings.result(method, Bearings { places })
         }
         "search_workshop" => {
-            // Asked here, off the watchkeeper's thread: Steam may take seconds. The key comes from
-            // the watchkeeper and goes only to Steam.
+            // Asked here, off the watchkeeper's thread: Steam may take seconds. The key, when one is
+            // kept, comes from the watchkeeper and goes only to Steam; without one, Steam's own
+            // Workshop page is read.
             let params = METHODS.search_workshop.params(method, params)?;
             let key = orders.steam_key().await?;
-            let found = tokio::task::spawn_blocking(move || crate::workshop::search(&key, &params.text, params.page))
+            let found = tokio::task::spawn_blocking(move || crate::workshop::search(key.as_deref(), &params.text, params.page))
                 .await
                 .map_err(|error| Error::new(conduit_code::INTERNAL, format!("The Workshop search couldn't be made: {error}")))?
                 .map_err(|error| error.wire().clone())?;

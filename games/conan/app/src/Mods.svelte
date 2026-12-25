@@ -319,14 +319,12 @@
     </Panel>
   {/if}
 
-  {#if list.steam_key}
-    <WorkshopSearch {client} disabled={!editable} onadd={(link) => void addWorkshop(link)} />
-  {/if}
+  <WorkshopSearch {client} disabled={!editable} onadd={(link) => void addWorkshop(link)} />
 
   <Panel title="Steam Web API key">
     {#if list.steam_key}
       <div class={buttonGroup}>
-        <span class={hint}>A key is kept for searching the Workshop. It's never shown.</span>
+        <span class={hint}>A key is kept: the Workshop is searched through Steam's Web API with it. It's never shown.</span>
         <Button onclick={() => void run(() => client.call("forget_steam_key", {}), { ok: "The key was forgotten" })}>Forget it</Button>
       </div>
     {:else}
@@ -345,7 +343,7 @@
         />
         <Button variant="primary" disabled={steamKey.trim() === ""} onclick={() => void keepKey()}>Keep</Button>
       </div>
-      <p class={hint}>For searching the Workshop from this screen. Kept by the Overwatch, never shown, logged or sent anywhere but Steam.</p>
+      <p class={hint}>Optional. Without one, the search reads Steam's own Workshop page; with one, it asks Steam's Web API instead. Kept by the Overwatch, never shown, logged or sent anywhere but Steam.</p>
     {/if}
   </Panel>
 </div>

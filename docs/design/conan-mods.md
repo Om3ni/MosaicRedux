@@ -390,3 +390,20 @@ running. The user approved both fixes ("yes", 2026-12-23).
    (`fetch_waiting`, at each look). That includes mods added while the server ran, once it has
    stopped. A failed download stops the chain and is shown as the download's problem; a later
    successful download clears it. The rest still go with the next start's update, as before.
+
+## Amendment — user decision, 2026-12-24: the search works without a key
+
+Amends item 1 of the amendment of 2026-11-20. The content gate behind that decision no longer
+appears: signed out, Steam's own Workshop page for Conan answers a search with its results in the
+page's data (`docs/evidence/conan-branches-2026-11-19.md`, updates of 2026-12-24). Of three
+options (the page only, the key only, both) the user chose both ("3, because its the smallest
+change").
+
+1. **With a key kept, the search asks the Web API with it,** as before.
+2. **With none, it reads Steam's Workshop page,** signed out: `steamcommunity.com/workshop/browse/`
+   for Conan's app, most popular this week first, 30 a page. Only the ids, titles, pictures and
+   sizes are read; the authors' Steam ids and names on the same page are never kept.
+3. **The page is undocumented.** A page whose shape has changed is an error that says so, never an
+   empty result. Pasting a link or an id still works either way.
+4. **The key is optional:** the Mods screen shows the search whether or not one is kept.
+5. *Verify:* whether a signed-out search holds back mature-tagged items.
