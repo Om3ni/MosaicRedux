@@ -375,3 +375,15 @@ What this doc calls "the manager" is the Overwatch. Its Conan program is `DLO.ex
 The wire's `manager_*` names are `overwatch_*`, at protocol version 2. The mutex and pipe names,
 the data folder and every record on disk are unchanged. The text above keeps the old names as
 history. Details: `conan-lifecycle.md`, amendment of the same date.
+
+## Amendment — user decision, 2026-12-26: the remote adapter is the Gangway
+
+§1's "remote control later adds a WebSocket adapter, with auth, carrying the same protocol" is built as
+its own program, the **Gangway** (`remote-access.md`, LOCKED 2026-12-26). It joins §1's table of clients:
+
+| Client | Role | Can send commands |
+|---|---|---|
+| The Gangway (relays for signed-in browsers) | operator | yes, each checked first against the signed-in account's permissions |
+
+It connects to the pipe as the current Windows user, as the window's shell does, so the pipe and its
+trust (amendment of 2026-10-25) are unchanged. Sign-in, sub-users and permissions are the Gangway's.

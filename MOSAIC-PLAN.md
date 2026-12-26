@@ -98,6 +98,13 @@ Mosaic/
     terrible feature to plan"). It's the remote access `CLAUDE.md` §8 names, so authentication
     comes first; today the Overwatch's pipe is local and current-user only.
 
+### Amendment — user decision, 2026-12-26: website access comes before the Hub
+
+Reaching Mosaic from a browser and a phone is no longer "possible, not scoped". It is designed in
+`docs/design/remote-access.md` (LOCKED 2026-12-26) and is **built after Milestone A and before the Hub**
+(the user: "Build this before the hub as the hub is for launching multiple games adn this is ops for the
+launcher"). The rest of this section stands.
+
 ## 4. Shared code placement — LOCKED (2026-10-17)
 
 RotD §5, carried over. **The rule's text now lives in `CLAUDE.md` §5** (moved 2026-10-18 so

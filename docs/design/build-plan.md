@@ -688,3 +688,13 @@ with `not_installed`, and only `provision` is allowed. `provision` is the update
 branch's latest build as its plan and no snapshot (there is no world); it is verified by Steam's
 manifest as an update is. The mark goes when that first download verifies (journal `server_installed`), not when the stub
 appears: SteamCMD writes the stub before the download is whole.
+
+## Amendment — user decision, 2026-12-26: step A10 is cut
+
+Asked whether A10 is still needed: the cook guard has nothing left to block since A11 took Mosaic's
+Cook button away, a cook in the Dev Kit doesn't reach a running server (mods are extracted at boot,
+`CLAUDE.md` §9), and the Dev Kit launch existed for a memory fight with the server. The user: the
+memory fight "isn't" real on the upgraded PC; "I think it's safe to cut it." (2026-12-26).
+**A10 is not built:** the Dev Kit launch and its reopen watcher, the cook guard, and the
+build-identity panel (the rest of slice 9.3; `conan-dev-workflow.md` decisions 7 and 15,
+`conan-mods.md` §5). **Milestone A ends at A9.** The step table above stays as history.
