@@ -2,7 +2,8 @@
      later; the user, 2026-11-22): check for mod updates; a broadcast to everyone on the server, and
      the 10, 5 and 1 minute restart warnings, through RCON (`conan-rcon.md`, decision 6). The
      warnings' words are the original's. Broadcasts are greyed only by the Overwatch's
-     `can.broadcast`; schedules' own warnings (A9) use the same call. Launching the game client waits
+     `can.broadcast`; the schedule's own warnings are the Overwatch's, sent by RCON broadcast too.
+     Under them, the Scheduled actions box (A9). Launching the game client waits
      (`conan-dev-workflow.md`, decision 6). -->
 <script lang="ts">
   import type { OverwatchClient } from "@mosaic/ui/client.ts";
@@ -15,6 +16,7 @@
 
   import type { Methods } from "../../bindings/Methods";
   import type { Snapshot } from "../../bindings/Snapshot";
+  import ScheduledActions from "./ScheduledActions.svelte";
 
   type Props = { client: OverwatchClient<Methods, Snapshot>; snapshot: Snapshot };
 
@@ -45,9 +47,9 @@
   }
 </script>
 
-<!-- The original's shape (`ServerPanel.svelte` at `pz-frozen`, the user's screenshot, 2026-11-23). Its
-     title becomes "Quick and Scheduled Actions" when the schedules (A9) join it. -->
-<Panel title="Quick actions">
+<!-- The original's shape (`ServerPanel.svelte` at `pz-frozen`, the user's screenshot, 2026-11-23),
+     titled "Quick and Scheduled Actions" now the schedule has joined it (amendment of 2026-12-25). -->
+<Panel title="Quick and Scheduled Actions">
   <div class={quickActions}>
     <Button size="sm" disabled={checking} title={checking ? "A check is under way" : "Asks Steam whether the server or a Workshop mod has an update; nothing is downloaded"} onclick={() => void run(() => client.call("check_updates", {}), { ok: "Checking Steam for server and mod updates" })}><Icon name="restart" />{checking ? "Checking mods…" : "Check for mod updates"}</Button>
     <div class={quickRow}>
@@ -70,5 +72,6 @@
       {/each}
     </div>
     {#if !allowed}<p class={hint}>Broadcasts need RCON enabled and the server running (the mod check works anytime).</p>{/if}
+    <ScheduledActions {client} {snapshot} />
   </div>
 </Panel>

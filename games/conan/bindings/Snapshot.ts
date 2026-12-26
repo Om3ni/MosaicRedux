@@ -15,6 +15,7 @@ import type { RconFacts } from "./RconFacts";
 import type { ReachFacts } from "./ReachFacts";
 import type { ReportFacts } from "./ReportFacts";
 import type { RestartFacts } from "./RestartFacts";
+import type { ScheduleFacts } from "./ScheduleFacts";
 import type { ServerFacts } from "./ServerFacts";
 import type { StallFacts } from "./StallFacts";
 import type { StartFacts } from "./StartFacts";
@@ -132,4 +133,4 @@ stall: StallFacts | null, rcon: RconFacts, essentials: EssentialsFacts,
  * Queued setting edits the server's own change met at the stop, each waiting for the user to
  * keep one value: the window's rail calls the Settings screen to them.
  */
-setting_conflicts: number, can: Can, };
+setting_conflicts: number, schedule: ScheduleFacts, can: Can, };

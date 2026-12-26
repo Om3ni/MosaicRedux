@@ -45,6 +45,16 @@ struct Stall {
 }
 
 impl Watchkeeper {
+    /// How many players the server query last answered for the watched run, if it answered at or
+    /// after `since`: an older answer, a failed one or another run's says nothing.
+    pub(super) fn players_since(&self, since: Ticks) -> Option<usize> {
+        let pid = self.watched.as_ref()?.run.pid;
+        match &self.lookout.roll {
+            Some((asked_of, at, Ok(aboard))) if *asked_of == pid && at.0 >= since.0 => Some(aboard.len()),
+            _ => None,
+        }
+    }
+
     /// The stall question (`conan-lifecycle.md`, amendment of 2026-11-21, item 4): the managed run
     /// Stalled without a break for the install's `stall_ask_minutes` makes the window ask whether
     /// to scuttle. A settings file that can't be read asks at once, and says why: never the
@@ -199,13 +209,7 @@ impl Watchkeeper {
         let branch_differs = matches!((&installed_branch, branch), (Some(from), Some(kept)) if from != kept.steam_name());
         let last = self.last_check();
         let latest = last.and_then(|checked| checked.survey.server_latest.as_ref().ok().cloned());
-        // Found as a start's update stage would find it: a newer build, or a Workshop line whose
-        // content differs or is missing (`refit::decide`).
-        let update_found = last.is_some_and(|checked| {
-            let lines = super::quartermaster::workshop_wanted(&self.install, &self.quarters).unwrap_or_default();
-            let items = crate::papers::workshop(&self.install).unwrap_or_default();
-            matches!(crate::refit::decide(installed.as_ref(), &lines, &items, &checked.survey, self.unbuilt()), crate::refit::Decision::Run(plan) if plan.found)
-        });
+        let update_found = last.is_some_and(|checked| self.update_waiting(&checked.survey).is_some());
         let installed = installed.map(|build| build.build);
         BuildFacts {
             installed,

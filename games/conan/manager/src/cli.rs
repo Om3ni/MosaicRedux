@@ -43,6 +43,9 @@ Usage: DLO status --install <folder>
        DLO set-launch --install <folder> --game-port <n> --query-port <n>
        DLO read-log --install <folder> --source (server | errors | players | chat | mods | journal | steamcmd)
        DLO tot-chat --install <folder>
+       DLO schedule --install <folder>
+       DLO set-schedule --install <folder> --file <schedule.json>
+       DLO abort-countdown --install <folder>
        DLO search-workshop --install <folder> --text <words> [--page <n>]
 
   serve       Run as this install's Overwatch until Ctrl+C. Refused if another
@@ -151,6 +154,14 @@ Usage: DLO status --install <folder>
               Requires serve.
   tot-chat    Print what's been said in ToT Chat, from ToT's own file, oldest first
               (ToT keeps no times). Requires serve.
+  schedule    Print the Scheduled actions box as the Overwatch keeps it, as JSON.
+              Requires serve.
+  set-schedule
+              Save the Scheduled actions box whole, from a JSON file in the shape
+              schedule prints: checked, then kept now in any state. Requires serve.
+  abort-countdown
+              End the restart countdown under way; everyone is told the restart is
+              aborted, by RCON broadcast. Requires serve.
   set-launch  The game and query ports, Mosaic's own settings: used from the next
               start. Max players is a setting (set-setting). Requires serve.
   set-rcon    Turn RCON on or off in Game.ini, while the server is stopped. A new
@@ -202,6 +213,9 @@ pub enum Command {
     SetLaunch { install: PathBuf, game_port: u16, query_port: u16 },
     ReadLog { install: PathBuf, source: String },
     TotChat { install: PathBuf },
+    Schedule { install: PathBuf },
+    SetSchedule { install: PathBuf, file: PathBuf },
+    AbortCountdown { install: PathBuf },
     SearchWorkshop { install: PathBuf, text: String, page: u32 },
     Help,
 }
@@ -326,6 +340,13 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Command> {
             Ok(Command::ReadLog { install: given.install, source })
         }
         Some(word) if word == "tot-chat" => Ok(Command::TotChat { install: install_argument("tot-chat", args)? }),
+        Some(word) if word == "schedule" => Ok(Command::Schedule { install: install_argument("schedule", args)? }),
+        Some(word) if word == "abort-countdown" => Ok(Command::AbortCountdown { install: install_argument("abort-countdown", args)? }),
+        Some(word) if word == "set-schedule" => {
+            let given = HoldArguments::parse("set-schedule", args, &["--file"], &[])?;
+            let file = given.values.get("--file").map(PathBuf::from).ok_or_else(|| usage("set-schedule needs --file <schedule.json>"))?;
+            Ok(Command::SetSchedule { install: given.install, file })
+        }
         Some(word) if word == "set-launch" => {
             let given = HoldArguments::parse("set-launch", args, &["--game-port", "--query-port"], &[])?;
             let number = |name: &str| -> Result<Option<u64>> {
@@ -572,6 +593,20 @@ pub fn run(args: impl IntoIterator<Item = OsString>) -> ExitCode {
         }
         Command::ResolveModList { install, keep } => {
             print_json(&ask(&install, "resolve_mod_list", json!({"keep": keep}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Schedule { install } => {
+            print_json(&ask(&install, "schedule", json!({}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::SetSchedule { install, file } => {
+            let text = std::fs::read_to_string(&file).map_err(|error| CliError::Local(Error::file(Code::Usage, "read", &file, &error)))?;
+            let schedule: Value = serde_json::from_str(&text).map_err(|error| CliError::Local(usage(format!("{} isn't JSON: {error}", file.display()))))?;
+            print_json(&ask(&install, "set_schedule", json!({"schedule": schedule}))?)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::AbortCountdown { install } => {
+            print_json(&ask(&install, "abort_countdown", json!({}))?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::TotChat { install } => {

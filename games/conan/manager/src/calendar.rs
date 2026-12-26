@@ -33,6 +33,16 @@ impl Ticks {
         })
     }
 
+    /// Whole seconds on the UTC count: a clock daylight saving never moves.
+    pub fn whole_seconds(self) -> u64 {
+        self.0 / TICKS_PER_SECOND
+    }
+
+    /// This moment plus whole seconds.
+    pub fn after_seconds(self, seconds: u64) -> Ticks {
+        Ticks(self.0.saturating_add(seconds.saturating_mul(TICKS_PER_SECOND)))
+    }
+
     /// For a file name: `2026-10-25T19-42-50Z`.
     pub fn compact(self) -> String {
         self.to_string()[..19].replace(':', "-") + "Z"
@@ -103,7 +113,7 @@ impl LocalTime {
 
 /// Days since 1970-01-01 → (year, month, day), proleptic Gregorian (Howard Hinnant's
 /// `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
+pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

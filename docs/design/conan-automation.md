@@ -421,3 +421,73 @@ Then `spawning` and the rest, unchanged.
    a second. Live, on the DSL install with approval: a start with nothing found (validate only),
    then a branch switch to Legacy and back, which is a real download of a whole build (the
    installed one is 4.6 GB on disk) and so asked for separately.
+
+## Amendment — user decisions, 2026-12-25: step A9 opening, the Scheduled actions box (LOCKED)
+
+Decided (user, 2026-12-25: "All 3 as recommended."): A, B and C below as recommended. For step A9 (`build-plan.md`: 10.1 to 10.3). The user's direction (2026-12-25): "Look at
+how we handle scheduling on project zomboids launcher in Mosaic, and let's mirror that flow." The
+frozen app's flow, read from `pz-frozen` (`src/lib/schedule.svelte.ts`,
+`src/lib/components/ScheduledActions.svelte`, `src-tauri/src/config.rs`), is mirrored below, with
+one change of place: the frozen app ran it on a 1-second tick inside the window, and here the
+Overwatch runs it with every window closed (§0). Where the frozen flow and a decision already
+locked here differed, the user chose as A, B and C say.
+
+**The box,** under Quick actions on Home, which then takes the title "Quick and Scheduled Actions"
+(`ui-spec.md`, amendment of 2026-11-23, item 4), in the frozen box's order:
+
+1. **Scheduled restarts:** a switch, the schedule's summary beside it ("Mon–Fri 04:00 · Sat–Sun
+   06:00", or "off"), and **Edit times & warnings**, which opens:
+   - **Weekday / Weekend** or **Every day**; two times a day, 24-hour, server-local; one left blank
+     is skipped. Kept as slots, one per time with its weekdays.
+   - **Warnings,** each a time before the restart (m:ss) and a message, `{t}` the time left;
+     removed with ✕, added with **+ Add warning**. The largest is the lead. Default the frozen
+     app's: 5:00, 2:00, 1:00, 0:30, 0:10, each "Server restarting in {t}.".
+2. **Auto-check mods:** a switch, **every N min** (default 30, at least 5) and **restart on
+   change** (default on). The check is the A4 check (server build and Workshop), never a download,
+   only while Running.
+3. **Skip a scheduled restart within N min** (default 120, 0 never). See A.
+4. **Save automation,** lit only when something changed. Nothing applies before it.
+
+**The flow,** as the frozen tick ran it:
+
+- **A slot arms** when it comes within the lead, the server is Running and nothing else is under
+  way. The countdown shows beside the state pill as m:ss, with **Abort**.
+- **Each warning goes out once** as the countdown passes it, by RCON broadcast; one already past
+  when the countdown arms isn't sent. With RCON off the box says players won't be warned in-game;
+  the restart still saves by `WM_CLOSE` (`CLAUDE.md` §4).
+- **At zero:** the restart path (§1, and the amendment of 2026-11-18: stop verified, check, update
+  if found, start).
+- **Abort** broadcasts "Restart aborted — carry on!" and that slot doesn't arm again; the next
+  day's does.
+- **The server stops mid-countdown:** the countdown is cancelled and said so, and the slot isn't
+  spent: it arms again if the server is back before it.
+- **A slot passed while the Overwatch couldn't act** (the PC asleep): fired if at most 15 min late,
+  otherwise reported as missed.
+- **An update found by the check,** with restart on change, arms the countdown at the lead. One
+  countdown at a time; a second reason joins it (§1).
+- **Daylight saving:** §2's rule.
+
+**Where the frozen flow and this doc differ:**
+
+- **A. The skip. Decided: this doc's rule.** Frozen: a slot is skipped if it falls within N min after a mod or config
+  restart. Here (§2, decided): a slot is skipped if the server process was created less than N min
+  ago, which also covers a manual start, a crash recovery and a reboot. Shown in the frozen box's field,
+  worded "skip a scheduled restart if the server has been up
+  less than N min".
+- **B. An edit saved while the server runs. Decided: it waits for the next stop.** Frozen: it arms the countdown, once per saved set,
+  and Abort leaves it waiting for the next stop. Here (amendment of 2026-11-18, item 10, the
+  user's): settings and mod-list edits never arm a restart; they wait for the next stop. An edit doesn't restart a live server by itself. Mirroring the frozen app would
+  mean every saved setting starts a 5-minute countdown.
+- **C. Ending early with nobody on. Decided: kept.** The frozen app always counted down in full. Here (§1,
+  locked): the rest of the countdown is skipped when the server reports no players (A2S_PLAYER,
+  `roll_call.rs`; *verify* the count). Nobody is warned for nothing.
+- **Out of A9,** as in the frozen box's other sections: Discord (10.6) and dev sync.
+- *Verify* on a real server, approval each time: a slot that fires and restarts cleanly, its
+  warnings in game chat, an Abort, a skip, and a countdown cancelled by a stop.
+- **Built to move to PZ** (the user, 2026-12-25: "most of this is generalized to Mosaic, not the
+  game"). Under `CLAUDE.md` §5 the PZ Overwatch isn't a consumer yet, so the schedule stays in
+  `games/conan`, but its rules (the slots' next time, missed slots, daylight saving, the skip, the
+  countdown and its warnings) are written with no Conan knowledge and no dependencies, as the
+  save-slot engine was, so that promoting them to `core/` is a file move when PZ's Overwatch is
+  built. The Conan parts (RCON broadcast, the player count, the restart path) stay beside the
+  watchkeeper and reach the rules only through plain data.

@@ -173,6 +173,15 @@ pub struct Methods {
     /// What's been said in ToT Chat, which the server never logs (`scuttlebutt`): read from ToT's
     /// own file, off the watch.
     pub tot_chat: Method<NoParams, TotChat>,
+    /// The Scheduled actions box as the Overwatch keeps it (`conan-automation.md`, amendment of
+    /// 2026-12-25): restart times, warnings, the update-check timer and the least uptime.
+    pub schedule: Method<NoParams, crate::standing_orders::Schedule>,
+    /// Save the Scheduled actions box whole: checked, then written now in any state (Mosaic's own
+    /// file), and run from the next look. An edit never arms a restart by itself (item B).
+    pub set_schedule: Method<SetScheduleParams, ScheduleSet>,
+    /// End the restart countdown under way: "Restart aborted — carry on!" is broadcast, its slot
+    /// doesn't arm again, and an update it was for waits for the next stop (§1).
+    pub abort_countdown: Method<NoParams, CountdownAborted>,
     /// Where every part of the install is, and whether it's there, for Home's Setup box
     /// (`bearings`). Read off the watch.
     pub bearings: Method<NoParams, Bearings>,
@@ -679,6 +688,26 @@ pub struct WorkshopPage {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 #[ts(export, export_to = "games/conan/bindings/")]
+pub struct SetScheduleParams {
+    pub schedule: crate::standing_orders::Schedule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ScheduleSet {
+    pub schedule: crate::standing_orders::Schedule,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct CountdownAborted {
+    /// Whether "Restart aborted — carry on!" can reach players: RCON is on.
+    pub announced: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+#[ts(export, export_to = "games/conan/bindings/")]
 pub struct SetSteamKeyParams {
     pub key: String,
 }
@@ -748,6 +777,9 @@ pub const METHODS: Methods = Methods {
     save_raw_file: Method::NEW,
     read_log: Method::NEW,
     tot_chat: Method::NEW,
+    schedule: Method::NEW,
+    set_schedule: Method::NEW,
+    abort_countdown: Method::NEW,
     bearings: Method::NEW,
 };
 
@@ -901,6 +933,10 @@ pub mod code {
     pub const MEMORY_UNREADABLE: &str = "memory_unreadable";
     /// `Game.ini` turns RCON off.
     pub const RCON_OFF: &str = "rcon_off";
+    /// No restart countdown is under way.
+    pub const NO_COUNTDOWN: &str = "no_countdown";
+    /// The schedule asked for can't run (params: `why`).
+    pub const SCHEDULE_INVALID: &str = "schedule_invalid";
     /// RCON talks only to a server that's Running.
     pub const RCON_NOT_RUNNING: &str = "rcon_not_running";
     /// The command ends or restarts the server: Stop or Restart does that, and verifies the save.
@@ -1118,7 +1154,58 @@ pub struct Snapshot {
     /// Queued setting edits the server's own change met at the stop, each waiting for the user to
     /// keep one value: the window's rail calls the Settings screen to them.
     pub setting_conflicts: u32,
+    pub schedule: ScheduleFacts,
     pub can: Can,
+}
+
+/// The schedule as it runs (`conan-automation.md`, amendment of 2026-12-25).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct ScheduleFacts {
+    /// The next scheduled restart, server-local, while scheduled restarts are on.
+    pub next: Option<LocalMinute>,
+    pub countdown: Option<CountdownFacts>,
+    /// The last thing the schedule did that it says: a skip, a miss, a cancel, an abort or a
+    /// refusal, in words. Until the next countdown arms.
+    pub notice: Option<String>,
+    /// The schedule can't be read, or the local time can't: nothing is armed while it lasts.
+    pub problem: Option<String>,
+}
+
+/// A wall-clock minute, server-local.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct LocalMinute {
+    /// `2026-12-26`.
+    pub date: String,
+    /// `04:00`, 24-hour.
+    pub time: String,
+    /// 0 for Sunday to 6 for Saturday.
+    pub weekday: u8,
+}
+
+/// A restart countdown under way: one at a time, every reason joined to it (§1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+pub struct CountdownFacts {
+    /// Seconds until the restart is asked for, as of this snapshot.
+    pub seconds_left: u64,
+    /// When it ends, ISO 8601 UTC: for display between snapshots.
+    pub ends_at: String,
+    pub reasons: Vec<CountdownReason>,
+    /// RCON is on, so the warnings reach players; off, they aren't warned in-game, and the
+    /// restart still saves by `WM_CLOSE`.
+    pub warned: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[ts(export, export_to = "games/conan/bindings/")]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum CountdownReason {
+    /// A scheduled restart time.
+    Scheduled { at: LocalMinute },
+    /// An update the check found.
+    Update,
 }
 
 /// A stall of the managed run, and the question it brings (`conan-lifecycle.md`, amendment of
@@ -1896,6 +1983,8 @@ pub struct Can {
     pub set_rcon: Permission,
     /// Saving Home's Essentials (written or queued) and the launch settings.
     pub set_settings: Permission,
+    /// A restart countdown is under way to abort.
+    pub abort_countdown: Permission,
 }
 
 /// A mount or a wipe on record, as the snapshot shows it.
@@ -2250,6 +2339,7 @@ impl Snapshot {
             rcon: RconFacts { enabled: None, port: None, password_set: false, standing: RconStanding::Waiting, problem: None, refusals: 0, sheet: Vec::new() },
             essentials: EssentialsFacts { rows: Vec::new(), applies: EditApplies::AtNextStop, problem: None, second_join_password: false },
             setting_conflicts: 0,
+            schedule: ScheduleFacts { next: None, countdown: None, notice: None, problem: None },
             mod_list: ModListFacts {
                 lines: 0,
                 revision: String::new(),
@@ -2293,6 +2383,7 @@ impl Snapshot {
                 broadcast: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 set_rcon: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
                 set_settings: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
+                abort_countdown: Permission::denied(crate::reckoning::Unknown::Reconciling.code()),
             },
         }
     }
@@ -2457,6 +2548,18 @@ pub async fn answer(role: Role, method: &str, params: Value, snapshot: &Snapshot
         "set_steam_key" => {
             let params = METHODS.set_steam_key.params(method, params)?;
             METHODS.set_steam_key.result(method, orders.set_steam_key(params).await?)
+        }
+        "schedule" => {
+            let NoParams {} = METHODS.schedule.params(method, params)?;
+            METHODS.schedule.result(method, orders.schedule().await?)
+        }
+        "set_schedule" => {
+            let params = METHODS.set_schedule.params(method, params)?;
+            METHODS.set_schedule.result(method, orders.set_schedule(params).await?)
+        }
+        "abort_countdown" => {
+            let NoParams {} = METHODS.abort_countdown.params(method, params)?;
+            METHODS.abort_countdown.result(method, orders.abort_countdown().await?)
         }
         "forget_steam_key" => {
             let NoParams {} = METHODS.forget_steam_key.params(method, params)?;
@@ -2633,7 +2736,7 @@ mod tests {
     #[tokio::test]
     async fn every_method_in_the_table_is_routed_and_every_query_is_a_method() {
         let names = method_names();
-        assert_eq!(names.len(), 43);
+        assert_eq!(names.len(), 46);
         for name in &names {
             let reply = ask(Role::Operator, name, Value::Null).await;
             assert!(!matches!(&reply, Err(error) if error.code == conduit_code::UNKNOWN_METHOD), "{name} is in the table but not routed");

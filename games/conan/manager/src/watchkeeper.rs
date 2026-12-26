@@ -65,6 +65,7 @@ mod outfitting;
 mod purser;
 mod provisioning;
 mod quartermaster;
+mod bosun;
 mod refitting;
 mod signalman;
 mod stowing;
@@ -99,6 +100,9 @@ enum Order {
     DiscardModListEdit(Reply<ModListEditDiscarded>),
     ResolveModList(ResolveModListParams, Reply<ModListResolved>),
     CheckUpdates(Reply<UpdateCheckRequested>),
+    Schedule(Reply<crate::standing_orders::Schedule>),
+    SetSchedule(crate::protocol::SetScheduleParams, Reply<crate::protocol::ScheduleSet>),
+    AbortCountdown(Reply<crate::protocol::CountdownAborted>),
     AddWorkshopMod(AddWorkshopModParams, Reply<WorkshopModAdded>),
     ModPicture(crate::protocol::ModPictureParams, Reply<crate::protocol::ModPicture>),
     ModLines(crate::protocol::ModLinesParams, Reply<crate::protocol::ModLinesPage>),
@@ -217,6 +221,18 @@ impl Orders {
 
     pub async fn check_updates(&self) -> std::result::Result<UpdateCheckRequested, WireError> {
         self.ask(Order::CheckUpdates).await
+    }
+
+    pub async fn schedule(&self) -> std::result::Result<crate::standing_orders::Schedule, WireError> {
+        self.ask(Order::Schedule).await
+    }
+
+    pub async fn set_schedule(&self, params: crate::protocol::SetScheduleParams) -> std::result::Result<crate::protocol::ScheduleSet, WireError> {
+        self.ask(|reply| Order::SetSchedule(params, reply)).await
+    }
+
+    pub async fn abort_countdown(&self) -> std::result::Result<crate::protocol::CountdownAborted, WireError> {
+        self.ask(Order::AbortCountdown).await
     }
 
     pub async fn add_workshop_mod(&self, params: AddWorkshopModParams) -> std::result::Result<WorkshopModAdded, WireError> {
@@ -471,6 +487,8 @@ struct Watchkeeper {
     refitting: Option<refitting::Refitting>,
     /// What the last Workshop download couldn't do, until the next succeeds (`provisioning`).
     fetch_problem: Option<String>,
+    /// The schedule as it runs: the watch bill, the countdown and its warnings (`bosun`).
+    bosun: bosun::Bosun,
 }
 
 impl Watchkeeper {
@@ -515,6 +533,7 @@ impl Watchkeeper {
             settings_problem: None,
             refitting: None,
             fetch_problem: None,
+            bosun: bosun::Bosun::default(),
         };
         keeper.refresh_orphans();
         keeper
@@ -599,6 +618,7 @@ impl Watchkeeper {
         self.settle_fetch();
         self.fetch_waiting();
         self.hear_signalman();
+        self.keep_schedule();
         self.publish();
         if kind == Look::Tick
             && let Some(progress) = self.progress()
@@ -1406,6 +1426,7 @@ impl Watchkeeper {
         let reach = self.reach_facts(&lines);
         let build = self.build_facts();
         let stall = self.stall_facts();
+        let schedule = self.schedule_facts();
         self.bulletin.revise(|snapshot| {
             snapshot.state = state;
             snapshot.reason = reason.map(str::to_string);
@@ -1433,6 +1454,7 @@ impl Watchkeeper {
             snapshot.rcon = rcon;
             snapshot.essentials = essentials;
             snapshot.setting_conflicts = setting_conflicts;
+            snapshot.schedule = schedule;
         });
     }
 
@@ -1541,6 +1563,7 @@ impl Watchkeeper {
             broadcast: permission(self.may_rcon_command()),
             set_rcon: permission(self.may_set_rcon()),
             set_settings: permission(self.may_set_settings()),
+            abort_countdown: permission(self.may_abort_countdown()),
         }
     }
 
@@ -1767,6 +1790,15 @@ impl Watchkeeper {
             }
             Order::ResolveModList(params, reply) => {
                 let _ = reply.send(self.resolve_mod_list(params));
+            }
+            Order::Schedule(reply) => {
+                let _ = reply.send(self.schedule());
+            }
+            Order::SetSchedule(params, reply) => {
+                let _ = reply.send(self.set_schedule(params));
+            }
+            Order::AbortCountdown(reply) => {
+                let _ = reply.send(self.abort_countdown());
             }
             Order::CheckUpdates(reply) => {
                 let _ = reply.send(self.check_updates());

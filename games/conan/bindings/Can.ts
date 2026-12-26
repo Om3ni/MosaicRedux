@@ -52,4 +52,8 @@ set_rcon: Permission,
 /**
  * Saving Home's Essentials (written or queued) and the launch settings.
  */
-set_settings: Permission, };
+set_settings: Permission, 
+/**
+ * A restart countdown is under way to abort.
+ */
+abort_countdown: Permission, };

@@ -38,6 +38,13 @@ struct Running {
     try_number: Option<u32>,
 }
 
+/// An update a check found waiting: the build and the Workshop contents it would bring.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Waiting {
+    pub server: Option<String>,
+    pub expected: Vec<(String, String)>,
+}
+
 /// A finished check: when, and what it found.
 pub(super) struct Checked {
     pub at: Ticks,
@@ -127,6 +134,20 @@ impl Watchkeeper {
 
     pub(super) fn last_check(&self) -> Option<&Checked> {
         self.quartermaster.last.as_ref()
+    }
+
+    /// What a check found that a start's update stage would download, as that stage finds it: a
+    /// newer build, or a Workshop line whose content differs or is missing (`refit::decide`). The
+    /// build and the contents wanted name it, so the schedule can tell a new find from one an
+    /// Abort already set aside (`conan-automation.md` §1). None: nothing, or the check failed.
+    pub(super) fn update_waiting(&self, survey: &Survey) -> Option<Waiting> {
+        let installed = crate::papers::server(&self.install).ok().flatten();
+        let lines = workshop_wanted(&self.install, &self.quarters).unwrap_or_default();
+        let items = crate::papers::workshop(&self.install).unwrap_or_default();
+        match crate::refit::decide(installed.as_ref(), &lines, &items, survey, self.unbuilt()) {
+            crate::refit::Decision::Run(plan) if plan.found => Some(Waiting { server: plan.server, expected: plan.expected }),
+            _ => None,
+        }
     }
 
     /// Whether a check runs now.

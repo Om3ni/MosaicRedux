@@ -22,6 +22,7 @@
     buttonGroup,
     columns,
     content,
+    countdownChip,
     emblem,
     placeholder,
     placeholderTitle,
@@ -54,6 +55,7 @@
   import Settings from "./Settings.svelte";
   import StallQuestion from "./StallQuestion.svelte";
   import { tidings } from "./tidings.ts";
+  import { countdownTitle, countdownWords } from "./watchbill.ts";
   import { choose, installs, watch } from "./transport.ts";
 
   let roster = $state<Roster | undefined>();
@@ -202,6 +204,16 @@
     <Picker items={items} {selected} empty="No install yet" onselect={(id) => void select(id)} add={{ label: "Add an install…", onadd: () => void add() }} />
     <StatusPill tone={look.tone} label={look.label} {meta} title={snapshot?.state === "stopped" && snapshot.last_exit ? exitPhrase(snapshot.last_exit.class) : undefined} pulsing={look.pulsing && snapshot !== undefined} />
     {#if uptime}<span class={uptimeChip} title="Server uptime"><Icon name="clock" class={uptimeIcon} />{uptime}</span>{/if}
+    <!-- The restart countdown, the Overwatch's, beside the pill as the frozen app drew it, with Abort
+         greyed only by `can.abort_countdown` (amendment of 2026-12-25). -->
+    {#if client && snapshot?.schedule.countdown}
+      {@const countdown = snapshot.schedule.countdown}
+      {@const aborting = client}
+      <span class={countdownChip} title={countdownTitle(countdown)}>
+        <Icon name="restart" />Restart in {countdownWords(countdown.ends_at, now)}
+        <Button size="sm" disabled={!snapshot.can.abort_countdown.allowed} onclick={() => void run(() => aborting.call("abort_countdown", {}), { ok: "Restart aborted" })}>Abort</Button>
+      </span>
+    {/if}
     <span class={spacer}></span>
     {#if client && snapshot}
       <Controls {client} {snapshot} asked={(opId) => asked.add(opId)} starting={() => (screen = "logs")} />

@@ -166,6 +166,8 @@ export const uptimeChip = style({
   fontWeight: 550,
 });
 export const uptimeIcon = style({ color: vars.text.textFaint });
+/** A restart counting down, beside the pill: the uptime chip's shape in the warn tone, its Abort inside. */
+export const countdownChip = style([uptimeChip, { borderColor: vars.warn.edge, color: vars.warn.base, paddingRight: "4px" }]);
 
 // ---- buttons ---------------------------------------------------------------------------
 
@@ -840,6 +842,11 @@ export const textInput = style({
     "&:disabled": { opacity: 0.5 },
   },
 });
+/** A time of day typed in place, `HH:MM`: the text input's look at a time's width. */
+export const timeInput = style([textInput, { flex: "0 0 auto", width: "104px", fontFamily: vars.font.mono }]);
+/** A row of the Scheduled actions box: its label a fixed width, then its fields. */
+export const scheduleLabel = style({ flex: "0 0 64px", fontSize: "12px", color: vars.text.textDim });
+
 /** Search results as tiles, as many to a row as fit. */
 export const searchGrid = style({ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: "12px", marginTop: "12px" });
 export const searchTile = style({

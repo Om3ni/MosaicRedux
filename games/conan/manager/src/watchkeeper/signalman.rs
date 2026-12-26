@@ -88,6 +88,12 @@ pub(super) fn entry_of(entry: serde_json::Map<String, serde_json::Value>) -> Opt
 /// console's history.
 const SHEET: &str = "sheet";
 
+/// A message as `broadcast` sends it: trimmed, one line of 1 to `MOST_BROADCAST` bytes.
+fn broadcast_line(message: &str) -> Option<&str> {
+    let message = message.trim();
+    (!message.is_empty() && !message.contains(['\r', '\n']) && message.len() <= MOST_BROADCAST).then_some(message)
+}
+
 /// The thread: one connection, one request at a time.
 fn work(requests: &Receiver<Request>, tell: &Sender<Heard>, wake: &SyncSender<Order>) {
     let mut line: Option<Line> = None;
@@ -266,11 +272,26 @@ impl Watchkeeper {
             Ok(target) => target,
             Err(why) => return drop(reply.send(Err(super::refusal(why)))),
         };
-        let message = params.message.trim();
-        if message.is_empty() || message.contains(['\r', '\n']) || message.len() > MOST_BROADCAST {
+        let Some(message) = broadcast_line(&params.message) else {
             return drop(reply.send(Err(WireError::new(code::RCON_LINE_INVALID, format!("A broadcast is one line of 1 to {MOST_BROADCAST} characters")))));
-        }
+        };
         self.send_line(target, format!("broadcast {message}"), "broadcast", reply);
+    }
+
+    /// One of the schedule's lines to everyone (`bosun`): sent if RCON may be talked to now, its
+    /// outcome journaled with the others' as `by` "schedule". `RCON_BUSY` means try again.
+    pub(super) fn broadcast_for_schedule(&mut self, message: &str) -> std::result::Result<(), &'static str> {
+        self.hear_signalman();
+        let target = self.may_rcon()?;
+        let message = broadcast_line(message).ok_or(code::RCON_LINE_INVALID)?;
+        let (reply, _) = tokio::sync::oneshot::channel();
+        self.send_line(target, format!("broadcast {message}"), "schedule", reply);
+        Ok(())
+    }
+
+    /// Whether RCON is switched on in `Game.ini`, so the schedule's warnings can reach players.
+    pub(super) fn rcon_switched_on(&self) -> bool {
+        matches!(Target::resolve(&self.install), Ok(Switch::On(_)))
     }
 
     fn send_line(&mut self, target: Target, command: String, by: &'static str, reply: Reply<RconReply>) {

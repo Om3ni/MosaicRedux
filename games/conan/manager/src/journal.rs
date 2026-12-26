@@ -51,6 +51,11 @@ impl Journal {
             Value::Null => Map::new(),
             other => Map::from_iter([("facts".to_string(), other)]),
         };
+        // A fact named like the entry's own keys would write a line with the key twice, and the
+        // reader would keep one: refused, so the caller's mistake is seen.
+        if let Some(key) = ["at", "event"].into_iter().find(|key| facts.contains_key(*key)) {
+            return Err(Error::new(Code::DataFolder, format!("A journal fact can't be named `{key}`: the entry's own key ({event})")));
+        }
         let line = serde_json::to_string(&Entry { at: Ticks::now().to_string(), event, facts })
             .map_err(|error| Error::new(Code::DataFolder, format!("Can't encode a journal entry: {error}")))?;
         self.file.append(&line).map_err(|error| {
@@ -122,6 +127,16 @@ impl Journal {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_fact_named_like_the_entry_s_own_keys_is_refused() {
+        let (root, quarters) = Quarters::scratch("journal-reserved");
+        let mut journal = Journal::open(&quarters).expect("open");
+        assert!(journal.record("schedule_skipped", json!({"at": "21:11"})).is_err());
+        assert!(journal.record("schedule_skipped", json!({"event": "x"})).is_err());
+        assert!(journal.record("schedule_skipped", json!({"slot": "21:11"})).is_ok());
+        std::fs::remove_dir_all(root).expect("clean up");
+    }
 
     #[test]
     fn each_decision_is_one_json_line_with_its_time_event_and_facts() {

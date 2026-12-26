@@ -9,6 +9,7 @@ import type { Bearings } from "./Bearings";
 import type { BroadcastParams } from "./BroadcastParams";
 import type { CaptureParams } from "./CaptureParams";
 import type { Captured } from "./Captured";
+import type { CountdownAborted } from "./CountdownAborted";
 import type { DeleteSlotParams } from "./DeleteSlotParams";
 import type { Discarded } from "./Discarded";
 import type { LaunchSet } from "./LaunchSet";
@@ -40,11 +41,14 @@ import type { ResolveSettingParams } from "./ResolveSettingParams";
 import type { RestartRequested } from "./RestartRequested";
 import type { RestoreDismissed } from "./RestoreDismissed";
 import type { SaveRawFileParams } from "./SaveRawFileParams";
+import type { Schedule } from "./Schedule";
+import type { ScheduleSet } from "./ScheduleSet";
 import type { ScuttleParams } from "./ScuttleParams";
 import type { SearchWorkshopParams } from "./SearchWorkshopParams";
 import type { SetLaunchParams } from "./SetLaunchParams";
 import type { SetModListParams } from "./SetModListParams";
 import type { SetRconParams } from "./SetRconParams";
+import type { SetScheduleParams } from "./SetScheduleParams";
 import type { SetSettingsParams } from "./SetSettingsParams";
 import type { SetSteamKeyParams } from "./SetSteamKeyParams";
 import type { SettingResolved } from "./SettingResolved";
@@ -296,6 +300,21 @@ read_log: Method<ReadLogParams, LogPiece>,
  * own file, off the watch.
  */
 tot_chat: Method<NoParams, TotChat>, 
+/**
+ * The Scheduled actions box as the Overwatch keeps it (`conan-automation.md`, amendment of
+ * 2026-12-25): restart times, warnings, the update-check timer and the least uptime.
+ */
+schedule: Method<NoParams, Schedule>, 
+/**
+ * Save the Scheduled actions box whole: checked, then written now in any state (Mosaic's own
+ * file), and run from the next look. An edit never arms a restart by itself (item B).
+ */
+set_schedule: Method<SetScheduleParams, ScheduleSet>, 
+/**
+ * End the restart countdown under way: "Restart aborted — carry on!" is broadcast, its slot
+ * doesn't arm again, and an update it was for waits for the next stop (§1).
+ */
+abort_countdown: Method<NoParams, CountdownAborted>, 
 /**
  * Where every part of the install is, and whether it's there, for Home's Setup box
  * (`bearings`). Read off the watch.
